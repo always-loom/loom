@@ -30,5 +30,6 @@
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
-- Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (stub; desain: docs/PLATFORMS.md)
+- Provider streaming LLM (Anthropic Messages, OpenAI-compatible), retry, registry, mock: crates/provider + crates/protocol
+- Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (implementasi; desain: docs/PLATFORMS.md)
 - Cek kompilasi lintas target: scripts/check_platforms.sh (`just platforms`)

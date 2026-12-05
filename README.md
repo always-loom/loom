@@ -2,17 +2,19 @@
 
 Agent AI berbasis CLI/TUI yang ditulis dengan Rust (terinspirasi Codex CLI, Gemini CLI, OpenCode, Hermes Agent, OpenClaw).
 
-**Status**: fondasi selesai (protokol, runtime sesi, katalog model, retry, migrasi DB); sisanya masih kerangka.
+**Status**: fondasi dan adapter provider (Anthropic Messages, OpenAI-compatible) tersedia; konfigurasi, agent loop,
+dan CLI masih dalam pengembangan. CI native macOS/Windows belum diverifikasi.
 Lihat `docs/STATUS.md` dan `docs/ROADMAP.md`.
 
 ## Mulai
 ```
-cargo test --workspace      # baseline: 26 tes
+cargo test --workspace      # baseline lokal saat ini: 63 tes
 just check                  # fmt + clippy + test
 just status                 # crate terisi vs stub
 just deps                   # cek versi dependensi terbaru
 ```
 
+`cargo run -p loom-cli` saat ini hanya membangun binary placeholder; CLI agent belum selesai.
 
 ## Melanjutkan pengembangan dengan AI
 

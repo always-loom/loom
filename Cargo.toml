@@ -22,6 +22,9 @@ all = { level = "warn", priority = -1 }
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
 async-trait = "0.1"
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

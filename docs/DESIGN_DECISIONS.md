@@ -34,3 +34,8 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 19. **Gambar masuk lewat clipboard native / `Alt+V` / `/paste-image` / `@path`**, bukan lewat paste terminal (hanya teks).
 20. **CI native 3 OS adalah bukti perilaku; `just platforms` hanya cek kompilasi.** Agent dilarang mengklaim "teruji di macOS/Windows"
     bila hanya dijalankan di Linux.
+21. **5 Des 2026 — Provider memakai kontrak stream netral di `protocol`; adapter menerjemahkan format vendor.** Retry hanya mengulang
+    pembukaan request sampai respons HTTP diterima. Setelah delta mulai dikirim, error diteruskan tanpa membuka ulang stream
+    agar output parsial tidak terduplikasi. Parser SSE membatasi ukuran baris dan event.
+22. **5 Des 2026 — Provider HTTP memakai reqwest dengan rustls.** `aws-lc-sys` memerlukan toolchain C untuk target asing, sehingga
+    `loom-provider` dikecualikan dari cross-check cepat; build dan tes provider tetap dicakup oleh CI native per OS.

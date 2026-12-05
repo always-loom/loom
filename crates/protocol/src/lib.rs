@@ -2,17 +2,52 @@
 //!
 //! Crate ini tidak bergantung pada crate loom lain.
 pub mod attachment;
+pub mod chat;
 pub mod error;
 pub mod event;
 pub mod message;
 pub mod op;
 
+pub use chat::{ChatRequest, StreamEvent, ToolDefinition};
 pub use error::{LoomError, Result};
+pub use event::TokenUsage;
+pub use message::{ContentBlock, Message, Role};
 
 #[cfg(test)]
 mod tests {
+    use super::chat::*;
     use super::event::*;
+    use super::message::*;
     use super::op::*;
+
+    #[test]
+    fn chat_request_round_trip_includes_content_blocks() {
+        let request = ChatRequest {
+            model: "model-a".into(),
+            messages: vec![Message::with_content(
+                Role::Assistant,
+                vec![
+                    ContentBlock::Text {
+                        text: "jalankan tool".into(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call-1".into(),
+                        name: "lookup".into(),
+                        input: serde_json::json!({"key": "value"}),
+                    },
+                ],
+            )],
+            max_tokens: Some(512),
+            temperature: Some(0.2),
+            tools: vec![ToolDefinition {
+                name: "lookup".into(),
+                description: "Cari data".into(),
+                input_schema: serde_json::json!({"type": "object"}),
+            }],
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert_eq!(serde_json::from_str::<ChatRequest>(&json).unwrap(), request);
+    }
 
     #[test]
     fn op_round_trip_json() {

@@ -13,11 +13,11 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
 - [x] `prompt.md` + dokumen pendukung
 
 ## Fase 1 — Agent pertama berjalan (CLI, tanpa TUI)
-- [ ] **1.0 platform** *(menunggu CI 3 OS)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
+- [x] **1.0 platform** *(implementasi lokal selesai; CI native 3 OS ditunda atas keputusan pemilik)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
       env disuntikkan), `shell` (pilih shell per OS; quoting murni per `ShellKind`), `terminal` (deteksi terminal dari env),
       `paths` (`resolve_dropped`: kutip, escape spasi, `file://`, `C:\`, UNC), `process` (antarmuka kill pohon proses).
       *Selesai bila*: tes untuk ketiga gaya berjalan di Linux; `just platforms` lulus; CI 3 OS hijau.
-- [ ] **1.1 provider**: tipe `ChatRequest`/`StreamEvent`/blok konten di `protocol`; trait `LlmProvider` (stream);
+- [x] **1.1 provider**: tipe `ChatRequest`/`StreamEvent`/blok konten di `protocol`; trait `LlmProvider` (stream);
       `mock` (skrip respons deterministik); `capabilities`; `registry` (pilih dari config);
       adapter pertama: format API Anthropic Messages (SSE) dan adapter "kompatibel OpenAI"
       (mencakup Ollama/OpenRouter/dll); semua dibungkus `retry`.
