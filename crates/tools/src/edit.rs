@@ -1,1 +1,149 @@
-//! TODO: tools::edit
+//! Tool edit berbasis penggantian teks yang harus cocok tepat satu kali.
+
+use crate::{
+    ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path, tool_error,
+    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+};
+use async_trait::async_trait;
+use loom_protocol::Result;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+const NAME: &str = "edit";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditArguments {
+    path: String,
+    old_text: String,
+    new_text: String,
+}
+
+pub struct EditTool;
+
+#[async_trait]
+impl Tool for EditTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: NAME.into(),
+            description: "Mengganti satu potongan teks unik di file workspace.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old_text": {"type": "string"},
+                    "new_text": {"type": "string"}
+                },
+                "required": ["path", "old_text", "new_text"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
+        let arguments: EditArguments = parse_arguments(NAME, arguments)?;
+        if arguments.old_text.is_empty() {
+            return Err(tool_error(NAME, "old_text tidak boleh kosong"));
+        }
+        let path = resolve_existing_path(context, &arguments.path, NAME).await?;
+        let contents = read_text_file(context, &path, NAME).await?;
+        let newline = if contents.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let old_text = normalize_newlines(&arguments.old_text, newline);
+        let new_text = normalize_newlines(&arguments.new_text, newline);
+        let matches = contents.match_indices(&old_text).count();
+        if matches == 0 {
+            return Err(tool_error(NAME, "old_text tidak ditemukan di file"));
+        }
+        if matches > 1 {
+            return Err(tool_error(
+                NAME,
+                "old_text harus cocok tepat satu kali; sertakan konteks yang lebih spesifik",
+            ));
+        }
+
+        ensure_not_cancelled(context)?;
+        let updated = contents.replacen(&old_text, &new_text, 1);
+        context.authorize_file_write(NAME, &path)?;
+        write_file_atomically(context, &path, updated.as_bytes(), NAME).await?;
+        Ok(ToolOutput::new(format!(
+            "File '{}' berhasil diperbarui.",
+            arguments.path
+        )))
+    }
+}
+
+fn normalize_newlines(text: &str, newline: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', newline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{context, TempDir};
+    use loom_protocol::LoomError;
+    use serde_json::json;
+    use std::fs;
+
+    #[tokio::test]
+    async fn edits_unique_text_preserves_crlf_and_removes_bom() {
+        let temp = TempDir::new();
+        fs::write(
+            temp.path().join("source.txt"),
+            b"\xEF\xBB\xBFfirst\r\nsecond\r\n",
+        )
+        .unwrap();
+        let context = context(temp.path());
+
+        EditTool
+            .execute(
+                json!({
+                    "path": "source.txt",
+                    "old_text": "first\nsecond",
+                    "new_text": "updated\nvalue"
+                }),
+                &context,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fs::read(temp.path().join("source.txt")).unwrap(),
+            b"updated\r\nvalue\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_missing_or_ambiguous_text_without_modifying_file() {
+        let temp = TempDir::new();
+        fs::write(temp.path().join("source.txt"), "repeat repeat").unwrap();
+        let context = context(temp.path());
+
+        let error = EditTool
+            .execute(
+                json!({"path": "source.txt", "old_text": "repeat", "new_text": "once"}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("tepat satu kali"));
+        assert_eq!(
+            fs::read_to_string(temp.path().join("source.txt")).unwrap(),
+            "repeat repeat"
+        );
+
+        let missing = EditTool
+            .execute(
+                json!({"path": "source.txt", "old_text": "missing", "new_text": "value"}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(missing, LoomError::Tool { .. }));
+    }
+}

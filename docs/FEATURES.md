@@ -2,7 +2,11 @@
 - Checkpoint/undo: crates/checkpoint, tool checkpoint_tool, command /undo /rewind
 - Mode plan: crates/agent/modes.rs + plan_approval.rs
 - Subagent paralel: crates/agent/subagent.rs + parallel.rs, tool task
-- Compaction: crates/prompt/compaction.rs
+- Prompt builder (instruksi dasar, `AGENTS.md`, skema tool, konteks runtime, gaya jawaban): crates/prompt/builder.rs
+- Konteks proyek terbatas dan validasi path `AGENTS.md`: crates/prompt/project_context.rs
+- Estimasi token, pemilihan riwayat, dan input ringkasan compaction: crates/prompt/compaction.rs
+- Session SQLite (CRUD, pesan, usage, migrasi v1-v3): crates/session/src/store.rs + migrations.rs
+- Pencarian FTS5, estimasi biaya, resume, ekspor JSON: crates/session/{history,cost,resume,export}.rs
 - Prompt caching: crates/provider/cache.rs
 - Router model & fallback: crates/provider/router.rs, fallback.rs
 - Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
@@ -28,8 +32,11 @@
 - Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
+- Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
 - Provider streaming LLM (Anthropic Messages, OpenAI-compatible), retry, registry, mock: crates/provider + crates/protocol
 - Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (implementasi; desain: docs/PLATFORMS.md)
+- Tool registry dan tool workspace (read/write/edit, grep/glob, shell, apply_patch): crates/tools
+- Permission/sandbox (policy, approval sesi, execpolicy, Landlock, Seatbelt, path policy Windows): crates/permission, crates/sandbox
 - Cek kompilasi lintas target: scripts/check_platforms.sh (`just platforms`)

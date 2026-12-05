@@ -12,3 +12,4 @@ loom-protocol = { workspace = true }
 loom-models = { workspace = true }
 loom-skills = { workspace = true }
 loom-workspace = { workspace = true }
+serde_json = { workspace = true }

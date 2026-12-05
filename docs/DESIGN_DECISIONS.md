@@ -39,3 +39,28 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     agar output parsial tidak terduplikasi. Parser SSE membatasi ukuran baris dan event.
 22. **5 Des 2026 — Provider HTTP memakai reqwest dengan rustls.** `aws-lc-sys` memerlukan toolchain C untuk target asing, sehingga
     `loom-provider` dikecualikan dari cross-check cepat; build dan tes provider tetap dicakup oleh CI native per OS.
+23. **5 Des 2026 — Konfigurasi menggabungkan global → proyek → `.env` → environment proses tanpa memutasi environment proses.**
+    Ini mempertahankan prioritas environment yang mudah diprediksi sekaligus membuat pemuatan deterministik untuk tes. API key
+    hanya dirujuk lewat nama variabel `api_key_env`, dan tampilan Debug meredaksi nilai; alternatif menulis secret langsung di
+    TOML ditolak.
+24. **5 Des 2026 — Migrasi konfigurasi versi 0 ke versi 1 menambahkan versi saat file dibaca, sedangkan harga model dipetakan
+    ke `Catalog` dari crate `models`.** `config` berada di lapisan fondasi dan tidak bergantung ke `models`; arah dependensi ini
+    menjaga batas arsitektur. Konfigurasi versi lebih baru ditolak agar tidak diam-diam kehilangan opsi.
+25. **5 Des 2026 — Shell tool terkunci kecuali pemanggil memberikan izin eksplisit; pembatalan/timeout menghentikan process group
+    atau Windows Job Object melalui `command-group`.** Batas izin terlihat pada kontrak tool; sandbox OS diterapkan oleh
+    `loom-sandbox`, sementara peminta approval runtime dihubungkan oleh agent loop.
+26. **5 Des 2026 — Permission manager bergantung pada `protocol::Approval`, bukan `runtime`; approval sekali pakai dikonsumsi
+    oleh request tool yang cocok, sedangkan approval sesi dibatasi pada tool, aksi, dan resource yang sama.** Agent loop roadmap 1.7
+    menjadi penghubung dengan `ApprovalBroker`, menjaga arah dependensi.
+27. **5 Des 2026 — Landlock dijalankan pada thread launcher khusus, bukan thread aplikasi; filesystem dan TCP/UDP memakai
+    persyaratan ABI v10 hard dan eksekusi ditolak bila penerapan tidak penuh.** Landlock melekat pada thread serta turunannya,
+    sehingga membatasi worker thread aplikasi dapat membatasi proses Loom sendiri. macOS memakai profil Seatbelt melalui
+    `sandbox-exec` deprecated dan Windows melaporkan path-policy-only; keduanya tidak mengklaim isolasi OS yang tidak ada.
+28. **5 Des 2026 — Prompt dibangun deterministik dari instruksi dasar, `AGENTS.md` di akar proyek, skema tool, dan konteks runtime.**
+    File instruksi dibatasi 64 KiB dan symlink yang keluar dari akar proyek ditolak. Compaction memakai estimator token yang
+    sudah ada di `models`, mempertahankan pesan terbaru, dan menyiapkan permintaan ringkasan tanpa memanggil provider; agent loop
+    roadmap 1.7 bertanggung jawab menjalankan ringkasan dan mengganti riwayat.
+29. **5 Des 2026 — Session store mempertahankan migrasi v1/v2 dan menambah v3 untuk blok pesan terstruktur.** Kolom `content`
+    tetap berisi teks yang dicari FTS5, sedangkan blok terserialisasi dengan penanda format disimpan terpisah; pesan legacy
+    yang belum memiliki kolom blok tetap dibaca sebagai teks. Pencatatan usage dan ekspor menggunakan model netral `protocol`.
+    Estimasi biaya menjadi `None` bila harga salah satu model tidak diketahui, bukan total parsial yang menyesatkan.

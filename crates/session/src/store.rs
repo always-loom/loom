@@ -1,1 +1,442 @@
-//! TODO: session::store
+//! Penyimpanan sesi, pesan, dan pemakaian token di SQLite.
+
+use crate::migrations::{self, MigrateError};
+use loom_protocol::{ContentBlock, Message, Role, TokenUsage};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    path::Path,
+    time::{SystemTime, SystemTimeError, UNIX_EPOCH},
+};
+use thiserror::Error;
+
+const CONTENT_PREFIX: &str = "loom:blocks:v1:";
+
+pub type Result<T> = std::result::Result<T, SessionError>;
+
+#[derive(Debug, Error)]
+pub enum SessionError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("migrasi database: {0}")]
+    Migration(#[from] MigrateError),
+    #[error("serialisasi JSON: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("permintaan sesi tidak valid: {0}")]
+    InvalidInput(String),
+    #[error("sesi '{0}' tidak ditemukan")]
+    SessionNotFound(String),
+    #[error("jam sistem tidak valid: {0}")]
+    Clock(#[from] SystemTimeError),
+    #[error("timestamp sesi melebihi rentang SQLite")]
+    TimestampOutOfRange,
+    #[error("role pesan tidak dikenal: {0}")]
+    UnknownRole(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: String,
+    pub title: Option<String>,
+    pub cwd: String,
+    pub model: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSession {
+    pub id: String,
+    pub cwd: String,
+    pub model: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredMessage {
+    pub id: i64,
+    pub session_id: String,
+    pub message: Message,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRecord {
+    pub id: i64,
+    pub session_id: String,
+    pub model: Option<String>,
+    pub usage: TokenUsage,
+    pub created_at: i64,
+}
+
+pub struct SessionStore {
+    pub(crate) connection: Connection,
+}
+
+impl SessionStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let mut connection = Connection::open(path)?;
+        migrations::migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        let mut connection = Connection::open_in_memory()?;
+        migrations::migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    pub fn create_session(&mut self, new_session: NewSession) -> Result<Session> {
+        if new_session.id.trim().is_empty() {
+            return Err(SessionError::InvalidInput(
+                "id sesi tidak boleh kosong".into(),
+            ));
+        }
+        if new_session.cwd.trim().is_empty() {
+            return Err(SessionError::InvalidInput(
+                "direktori kerja sesi tidak boleh kosong".into(),
+            ));
+        }
+        let now = timestamp_now()?;
+        self.connection.execute(
+            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            params![
+                new_session.id,
+                new_session.title,
+                new_session.cwd,
+                new_session.model,
+                now
+            ],
+        )?;
+        self.get_session(&new_session.id)?
+            .ok_or_else(|| SessionError::SessionNotFound(new_session.id))
+    }
+
+    pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
+        self.connection
+            .query_row(
+                "SELECT id, title, cwd, model, created_at, updated_at
+                 FROM sessions WHERE id = ?1",
+                [id],
+                session_from_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn list_sessions(&self) -> Result<Vec<Session>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, title, cwd, model, created_at, updated_at
+             FROM sessions ORDER BY updated_at DESC, id ASC",
+        )?;
+        let sessions = statement
+            .query_map([], session_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(sessions)
+    }
+
+    /// Mengganti judul, direktori kerja, dan model; `created_at` tetap dipertahankan.
+    pub fn update_session(&mut self, session: &Session) -> Result<bool> {
+        if session.id.trim().is_empty() || session.cwd.trim().is_empty() {
+            return Err(SessionError::InvalidInput(
+                "id dan direktori kerja sesi tidak boleh kosong".into(),
+            ));
+        }
+        let changed = self.connection.execute(
+            "UPDATE sessions SET title = ?1, cwd = ?2, model = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![
+                session.title,
+                session.cwd,
+                session.model,
+                timestamp_now()?,
+                session.id
+            ],
+        )?;
+        Ok(changed != 0)
+    }
+
+    pub fn delete_session(&mut self, id: &str) -> Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM sessions WHERE id = ?1", [id])?
+            != 0)
+    }
+
+    pub fn append_message(&mut self, session_id: &str, message: Message) -> Result<StoredMessage> {
+        let role = role_to_db(message.role);
+        let content = searchable_text(&message.content);
+        let content_blocks = format!(
+            "{CONTENT_PREFIX}{}",
+            serde_json::to_string(&message.content)?
+        );
+        let created_at = timestamp_now()?;
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![session_id, role, content, content_blocks, created_at],
+        )?;
+        let id = transaction.last_insert_rowid();
+        transaction.execute(
+            "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+            params![created_at, session_id],
+        )?;
+        transaction.commit()?;
+
+        Ok(StoredMessage {
+            id,
+            session_id: session_id.into(),
+            message,
+            created_at,
+        })
+    }
+
+    pub fn messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, session_id, role, content, content_blocks, created_at
+             FROM messages WHERE session_id = ?1 ORDER BY id ASC",
+        )?;
+        let messages = statement
+            .query_map([session_id], stored_message_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(messages)
+    }
+}
+
+pub(crate) fn timestamp_now() -> Result<i64> {
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    i64::try_from(seconds).map_err(|_| SessionError::TimestampOutOfRange)
+}
+
+pub(crate) fn session_from_row(row: &Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        cwd: row.get(2)?,
+        model: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
+}
+
+pub(crate) fn stored_message_from_row(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let role_text: String = row.get(2)?;
+    let role = role_from_db(&role_text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    let searchable_content: String = row.get(3)?;
+    let stored_content: Option<String> = row.get(4)?;
+    let content = match stored_content {
+        Some(stored_content) => {
+            let encoded = stored_content.strip_prefix(CONTENT_PREFIX).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(SessionError::InvalidInput(
+                        "penanda format blok pesan tidak dikenal".into(),
+                    )),
+                )
+            })?;
+            serde_json::from_str::<Vec<ContentBlock>>(encoded).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?
+        }
+        None => vec![ContentBlock::Text {
+            text: searchable_content,
+        }],
+    };
+
+    Ok(StoredMessage {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        message: Message::with_content(role, content),
+        created_at: row.get(5)?,
+    })
+}
+
+fn searchable_text(content: &[ContentBlock]) -> String {
+    let mut parts = Vec::new();
+    for block in content {
+        match block {
+            ContentBlock::Text { text } | ContentBlock::ToolResult { content: text, .. } => {
+                parts.push(text.clone());
+            }
+            ContentBlock::Image { .. } => {}
+            ContentBlock::ToolUse { name, input, .. } => {
+                parts.push(name.clone());
+                collect_searchable_value(input, &mut parts);
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+fn collect_searchable_value(value: &Value, parts: &mut Vec<String>) {
+    match value {
+        Value::String(value) => parts.push(value.clone()),
+        Value::Number(value) => parts.push(value.to_string()),
+        Value::Bool(value) => parts.push(value.to_string()),
+        Value::Array(values) => {
+            for value in values {
+                collect_searchable_value(value, parts);
+            }
+        }
+        Value::Object(values) => {
+            for value in values.values() {
+                collect_searchable_value(value, parts);
+            }
+        }
+        Value::Null => {}
+    }
+}
+
+pub(crate) fn role_to_db(role: Role) -> &'static str {
+    match role {
+        Role::System => "system",
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::Tool => "tool",
+    }
+}
+
+pub(crate) fn role_from_db(role: &str) -> std::result::Result<Role, SessionError> {
+    match role {
+        "system" => Ok(Role::System),
+        "user" => Ok(Role::User),
+        "assistant" => Ok(Role::Assistant),
+        "tool" => Ok(Role::Tool),
+        _ => Err(SessionError::UnknownRole(role.into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_protocol::ContentBlock;
+    use serde_json::json;
+
+    fn new_session(id: &str) -> NewSession {
+        NewSession {
+            id: id.into(),
+            cwd: "/workspace".into(),
+            model: Some("model-a".into()),
+            title: Some("Tugas".into()),
+        }
+    }
+
+    #[test]
+    fn creates_reads_updates_and_deletes_sessions_and_messages() {
+        let mut store = SessionStore::in_memory().unwrap();
+        let created = store.create_session(new_session("s1")).unwrap();
+        assert_eq!(store.get_session("s1").unwrap(), Some(created.clone()));
+        assert_eq!(store.list_sessions().unwrap(), vec![created.clone()]);
+
+        let message = Message::with_content(
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "selesai".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: "call-1".into(),
+                    name: "read_file".into(),
+                    input: json!({"path": "src/lib.rs"}),
+                },
+            ],
+        );
+        let saved_message = store.append_message("s1", message.clone()).unwrap();
+        assert_eq!(saved_message.message, message);
+        assert_eq!(store.messages("s1").unwrap(), vec![saved_message]);
+
+        let mut changed = created.clone();
+        changed.title = Some("Judul baru".into());
+        changed.cwd = "/workspace/loom".into();
+        changed.model = None;
+        assert!(store.update_session(&changed).unwrap());
+        let updated = store.get_session("s1").unwrap().unwrap();
+        assert_eq!(updated.title.as_deref(), Some("Judul baru"));
+        assert_eq!(updated.cwd, "/workspace/loom");
+        assert_eq!(updated.model, None);
+        assert_eq!(updated.created_at, created.created_at);
+
+        assert!(store.delete_session("s1").unwrap());
+        assert!(!store.delete_session("s1").unwrap());
+        assert!(store.messages("s1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_and_duplicate_sessions_and_missing_message_parent() {
+        let mut store = SessionStore::in_memory().unwrap();
+        assert!(matches!(
+            store.create_session(NewSession {
+                id: " ".into(),
+                cwd: "/workspace".into(),
+                model: None,
+                title: None,
+            }),
+            Err(SessionError::InvalidInput(_))
+        ));
+
+        store.create_session(new_session("s1")).unwrap();
+        assert!(matches!(
+            store.create_session(new_session("s1")),
+            Err(SessionError::Sqlite(_))
+        ));
+        assert!(matches!(
+            store.append_message("missing", Message::new(Role::User, "halo")),
+            Err(SessionError::Sqlite(_))
+        ));
+        assert!(!store
+            .update_session(&Session {
+                id: "missing".into(),
+                title: None,
+                cwd: "/workspace".into(),
+                model: None,
+                created_at: 0,
+                updated_at: 0,
+            })
+            .unwrap());
+    }
+
+    #[test]
+    fn reads_legacy_plain_text_message_content() {
+        let mut store = SessionStore::in_memory().unwrap();
+        store.create_session(new_session("s1")).unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO messages(session_id, role, content, created_at)
+                 VALUES ('s1', 'user', 'teks lama', 1)",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(
+            store.messages("s1").unwrap()[0].message,
+            Message::new(Role::User, "teks lama")
+        );
+    }
+
+    #[test]
+    fn reports_corrupt_versioned_message_content() {
+        let mut store = SessionStore::in_memory().unwrap();
+        store.create_session(new_session("s1")).unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
+                 VALUES ('s1', 'user', 'corrupt text', 'loom:blocks:v1:not-json', 1)",
+                [],
+            )
+            .unwrap();
+
+        assert!(matches!(store.messages("s1"), Err(SessionError::Sqlite(_))));
+    }
+}

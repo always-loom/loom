@@ -66,6 +66,27 @@ impl Catalog {
         Self::default()
     }
 
+    /// Membentuk katalog dari model dan harga yang dimuat oleh konfigurasi.
+    pub fn from_config(config: &loom_config::Config) -> Self {
+        let mut catalog = Self::new();
+        for (id, model) in &config.models {
+            catalog.register(ModelInfo {
+                id: id.clone(),
+                provider: model.provider.clone(),
+                context_window: model.context_window,
+                max_output: model.max_output,
+                input_usd_per_mtok: model.input_usd_per_mtok,
+                output_usd_per_mtok: model.output_usd_per_mtok,
+                cache_read_usd_per_mtok: model.cache_read_usd_per_mtok,
+                cache_write_usd_per_mtok: model.cache_write_usd_per_mtok,
+                supports_images: model.supports_images,
+                supports_pdf: model.supports_pdf,
+                supports_tools: model.supports_tools,
+            });
+        }
+        catalog
+    }
+
     pub fn register(&mut self, info: ModelInfo) {
         self.models.insert(info.id.clone(), info);
     }
@@ -87,5 +108,30 @@ impl Catalog {
         self.get(id)
             .cloned()
             .unwrap_or_else(|| ModelInfo::fallback(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_model_prices_from_configuration_into_catalog() {
+        let mut config = loom_config::Config::default();
+        config.models.insert(
+            "model-x".into(),
+            loom_config::ModelConfig {
+                provider: "openai".into(),
+                input_usd_per_mtok: Some(2.5),
+                output_usd_per_mtok: Some(10.0),
+                ..loom_config::ModelConfig::default()
+            },
+        );
+
+        let model = Catalog::from_config(&config).resolve("model-x");
+
+        assert_eq!(model.provider, "openai");
+        assert_eq!(model.input_usd_per_mtok, Some(2.5));
+        assert_eq!(model.output_usd_per_mtok, Some(10.0));
     }
 }

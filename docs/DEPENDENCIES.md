@@ -12,6 +12,8 @@ quick-xml, keyring, oauth2, notify, ignore, walkdir, similar, tracing, tracing-s
 tracing-appender, axum, rmcp, lsp-types, git2, regex, wasmtime (opsional).
 
 Catatan: dependensi yang dipakai di `Cargo.toml` tiap crate harus lewat `[workspace.dependencies]`.
+Landlock diverifikasi dengan `cargo search`/`cargo info`: versi 0.4.8, lisensi MIT OR Apache-2.0,
+MSRV 1.77; workspace MSRV 1.85. Dependensi hanya diaktifkan untuk target Linux.
 
 Lintas platform (cek pemeliharaan dan versi terbaru dulu): `which` (resolusi PATHEXT di Windows), `landlock` (sandbox Linux),
 `home`/`dirs`, crate pembungkus aman untuk process group/Job Object (`unsafe` dilarang di workspace), `keyring`, `arboard`

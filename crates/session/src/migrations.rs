@@ -62,6 +62,13 @@ pub const MIGRATIONS: &[Migration] = &[
         INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
         ",
     },
+    Migration {
+        version: 3,
+        name: "structured_message_content",
+        sql: "
+        ALTER TABLE messages ADD COLUMN content_blocks TEXT;
+        ",
+    },
 ];
 
 #[derive(Debug)]
@@ -201,5 +208,49 @@ mod tests {
         c.pragma_update(None, "user_version", latest_version() + 1)
             .unwrap();
         assert!(matches!(migrate(&mut c), Err(MigrateError::TooNew { .. })));
+    }
+
+    #[test]
+    fn migration_from_v2_preserves_existing_fts_and_adds_content_blocks() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        for migration in MIGRATIONS.iter().take(2) {
+            connection.execute_batch(migration.sql).unwrap();
+            connection
+                .pragma_update(None, "user_version", migration.version)
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO sessions(id, cwd, created_at, updated_at)
+                 VALUES ('s1', '/workspace', 1, 1)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO messages(session_id, role, content, created_at)
+                 VALUES ('s1', 'user', 'legacy search phrase', 1)",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(migrate(&mut connection).unwrap(), 3);
+        let content_blocks_column: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('messages')
+             WHERE name = 'content_blocks'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(content_blocks_column, 1);
+        let legacy_hit: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'phrase'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_hit, 1);
     }
 }

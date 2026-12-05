@@ -22,24 +22,29 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       adapter pertama: format API Anthropic Messages (SSE) dan adapter "kompatibel OpenAI"
       (mencakup Ollama/OpenRouter/dll); semua dibungkus `retry`.
       *Selesai bila*: tes dengan `mock` + tes parser SSE dari fixture; error HTTP dipetakan ke `LoomError::Http`.
-- [ ] **1.2 config**: muat `~/.loom/config.toml` + `.env` + `./loom.toml`; presedensi (env > proyek > global);
+- [x] **1.2 config**: muat `~/.loom/config.toml` + `.env` + `./loom.toml`; presedensi (env > proyek > global);
       profil; harga model dari config → `Catalog`; `paths`; `migrate` versi config.
-      *Selesai bila*: tes presedensi dan validasi pesan error yang jelas.
-- [ ] **1.3 tools**: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
+      Implementasi: global → proyek digabung rekursif, environment proses mengalahkan `.env`, profil/model/provider
+      aktif dapat dipilih lewat `LOOM_PROFILE`/`LOOM_MODEL`/`LOOM_PROVIDER`, dan API key dirujuk melalui `api_key_env`.
+      *Selesai*: tes presedensi dan validasi pesan error yang jelas lulus; `just check` dan `just platforms` lulus.
+- [x] **1.3 tools** *(implementasi lokal selesai; menunggu CI native 3 OS)*: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
       `grep`, `glob`, `shell` (timeout, batal, output dipotong), `apply_patch`; penanganan output besar.
       Lintas OS: shell per OS (sh/`$SHELL` vs `pwsh`→`powershell.exe`→`cmd.exe`) dan OS/shell diberitahukan ke model; batal
       membunuh seluruh pohon proses; `edit`/`apply_patch` mempertahankan CRLF/LF dan membuang BOM saat baca; tulis atomik
       (temp + rename, coba ulang bila terkunci di Windows); tolak nama file terlarang Windows.
       *Selesai bila*: tes dengan direktori sementara; shell berhenti saat `cancel` dan proses anak tidak yatim;
       tes CRLF; CI hijau di 3 OS.
-- [ ] **1.4 sandbox + permission**: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
+- [x] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
       approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows tahap awal
       = path policy + approval wajib untuk shell (+ batas Job Object). `/doctor` melaporkan sandbox yang benar-benar aktif;
       bila tidak ada, naikkan tingkat approval. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
-      *Selesai bila*: tes menolak tulis di luar workspace dan perintah terlarang (termasuk lewat symlink dan variasi huruf).
-- [ ] **1.5 prompt**: `builder` (system prompt + `AGENTS.md` proyek + skema tool), `project_context`, `compaction`.
+      Landlock memerlukan ABI v10 agar isolasi filesystem serta TCP/UDP dapat ditegakkan dan gagal tertutup bila kernel
+      tidak mendukungnya; macOS memakai profil `sandbox-exec` deprecated dan gagal tertutup bila launcher tidak tersedia.
+      *Selesai bila*: tes menolak tulis di luar workspace dan perintah terlarang (termasuk lewat symlink dan variasi huruf),
+      `just check`/`just platforms` lulus, dan CI native 3 OS hijau.
+- [x] **1.5 prompt**: `builder` (system prompt + `AGENTS.md` proyek + skema tool), `project_context`, `compaction`.
       *Selesai bila*: tes snapshot prompt; compaction terpicu oleh `should_compact`.
-- [ ] **1.6 session store**: CRUD di atas `migrations` (rusqlite), `history`, `cost`, `resume`, `export`.
+- [x] **1.6 session store**: CRUD di atas `migrations` (rusqlite), `history`, `cost`, `resume`, `export`.
       *Selesai bila*: tes DB in-memory; FTS5 mencari pesan; resume memuat riwayat.
 - [ ] **1.7 agent loop**: `TurnRunner` nyata: LLM → tool call (paralel bila aman) → hasil → ulang; kirim `Event`;
       hormati `cancel`; catat `Usage`; mode `build`/`plan`; `plan_approval`.

@@ -14,3 +14,13 @@ loom-sandbox = { workspace = true }
 loom-permission = { workspace = true }
 loom-security = { workspace = true }
 loom-platform = { workspace = true }
+async-trait = { workspace = true }
+command-group = { workspace = true, features = ["with-tokio"] }
+glob = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+walkdir = { workspace = true }
+which = { workspace = true }

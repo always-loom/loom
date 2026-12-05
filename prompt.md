@@ -116,7 +116,8 @@ RetryPolicy{max_attempts, base_delay, max_delay, max_retry_after}; retry(policy,
 is_retryable(&LoomError); parse_retry_after(&str)   // tanpa jitter (sengaja)
 
 // loom-session::migrations
-MIGRATIONS (v1 sessions/messages/usage, v2 messages_fts FTS5); migrate(&mut Connection)->Result<u32, MigrateError>
+MIGRATIONS (v1 sessions/messages/usage, v2 messages_fts FTS5, v3 structured message blocks);
+migrate(&mut Connection)->Result<u32, MigrateError>
 // Jangan ubah migrasi yang sudah ada; tambah versi baru di akhir.
 ```
 

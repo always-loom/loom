@@ -22,6 +22,8 @@ Aturan:
   agar bisa diuji di Linux (lihat `docs/PLATFORMS.md`).
 - Semua tool call lewat `permission` dan `sandbox`; semua jalur keluar ke
   LLM melewati `security` (deteksi secret).
+- `permission` memakai `protocol::Approval` dan tidak bergantung pada `runtime`; agent loop meneruskan
+  keputusan `ApprovalBroker` ke `PermissionManager`. Launcher sandbox berada di `sandbox`, bukan frontend.
 
 Kontrak core <-> frontend (crate `runtime`):
 - `spawn_session(runner) -> SessionHandle`

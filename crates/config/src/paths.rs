@@ -1,1 +1,95 @@
-//! TODO: paths
+//! Resolusi lokasi konfigurasi global, proyek, dan environment.
+
+use crate::env::Environment;
+use loom_platform::{dirs::loom_home, os::Os};
+use loom_protocol::{LoomError, Result};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConfigPaths {
+    pub global_config: Option<PathBuf>,
+    pub dotenv: Option<PathBuf>,
+    pub project_config: Option<PathBuf>,
+}
+
+impl ConfigPaths {
+    /// Membentuk lokasi berkas dari direktori data Loom dan akar proyek.
+    pub fn from_roots(global_home: Option<&Path>, project_root: Option<&Path>) -> Self {
+        Self {
+            global_config: global_home.map(|home| home.join("config.toml")),
+            dotenv: project_root.map(|root| root.join(".env")),
+            project_config: project_root.map(|root| root.join("loom.toml")),
+        }
+    }
+
+    /// Menemukan lokasi konfigurasi dengan environment dan direktori proyek yang diberikan.
+    pub fn discover(environment: &Environment, project_root: Option<&Path>) -> Result<Self> {
+        let home = Os::current().and_then(|os| loom_home(os, environment));
+        let current_dir;
+        let project_root = match project_root {
+            Some(root) => Some(root),
+            None => {
+                current_dir = std::env::current_dir().map_err(|error| {
+                    LoomError::Config(format!(
+                        "tidak dapat menentukan direktori proyek saat ini: {error}"
+                    ))
+                })?;
+                Some(current_dir.as_path())
+            }
+        };
+        Ok(Self::from_roots(home.as_deref(), project_root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_global_and_project_configuration_paths() {
+        let paths = ConfigPaths::from_roots(
+            Some(Path::new("/home/test/.loom")),
+            Some(Path::new("/work/project")),
+        );
+
+        assert_eq!(
+            paths.global_config.as_deref(),
+            Some(Path::new("/home/test/.loom/config.toml"))
+        );
+        assert_eq!(
+            paths.dotenv.as_deref(),
+            Some(Path::new("/work/project/.env"))
+        );
+        assert_eq!(
+            paths.project_config.as_deref(),
+            Some(Path::new("/work/project/loom.toml"))
+        );
+    }
+
+    #[test]
+    fn can_resolve_only_project_paths_when_home_is_unavailable() {
+        let paths = ConfigPaths::from_roots(None, Some(Path::new("project")));
+
+        assert_eq!(paths.global_config, None);
+        assert_eq!(paths.dotenv, Some(PathBuf::from("project/.env")));
+        assert_eq!(
+            paths.project_config,
+            Some(PathBuf::from("project/loom.toml"))
+        );
+    }
+
+    #[test]
+    fn discovery_uses_loom_home_override() {
+        let environment = Environment::from([("LOOM_HOME".into(), "custom-home".into())]);
+        let paths = ConfigPaths::discover(&environment, Some(Path::new("workspace"))).unwrap();
+
+        assert_eq!(
+            paths.global_config,
+            Some(PathBuf::from("custom-home/config.toml"))
+        );
+        assert_eq!(
+            paths.project_config,
+            Some(PathBuf::from("workspace/loom.toml"))
+        );
+    }
+}
