@@ -1,1 +1,1502 @@
-//! TODO: app
+//! TUI state, event handling, and screen rendering.
+
+use crate::{
+    dialogs,
+    file_picker::{FilePickerState, PickerAction},
+    image_chip,
+    input::InputBuffer,
+    keymap::{self, KeyAction},
+    markdown_render::render_markdown,
+    mentions,
+    model_picker::{ModelPickerAction, ModelPickerState},
+    paste::PasteBuffer,
+    scroll::ScrollState,
+    selection::{ScreenMap, Selection, TextPosition},
+    session_picker::{SessionPickerAction, SessionPickerState},
+    spinner::Spinner,
+    statusbar::{Activity, StatusBar},
+    theme::Theme,
+};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use loom_core::BuiltinCommand;
+use loom_protocol::{
+    attachment::Attachment,
+    event::{Event, FinishReason},
+    op::Approval,
+    ContentBlock, Message, Role,
+};
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, Borders, Paragraph, Wrap},
+    Frame,
+};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingApproval {
+    pub call_id: String,
+    pub tool: String,
+    pub summary: String,
+    pub diff: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AppAction {
+    None,
+    Submit(String),
+    SearchFiles(String),
+    InsertFileMention(String),
+    Interrupt,
+    ApprovalDecision { call_id: String, decision: Approval },
+    CopyLast,
+    CopyText(String),
+    SaveCopy,
+    PasteFromClipboard,
+    PasteImage,
+    Doctor,
+    OpenModelPicker,
+    OpenSessionPicker,
+    SwitchModel(String),
+    ResumeSession(String),
+    Quit,
+}
+
+#[derive(Clone, Copy)]
+enum MessageRole {
+    User,
+    Assistant,
+    Notice,
+    Error,
+}
+
+struct ChatMessage {
+    role: MessageRole,
+    content: String,
+}
+
+pub struct App {
+    input: InputBuffer,
+    input_history: Vec<String>,
+    history_index: Option<usize>,
+    history_draft: Option<String>,
+    file_picker: Option<FilePickerState>,
+    model_picker: Option<ModelPickerState>,
+    session_picker: Option<SessionPickerState>,
+    messages: Vec<ChatMessage>,
+    status: StatusBar,
+    scroll: ScrollState,
+    spinner: Spinner,
+    pending_approval: Option<PendingApproval>,
+    tool_calls: HashMap<String, String>,
+    paste_buffer: PasteBuffer,
+    pending_attachments: Vec<Attachment>,
+    last_ctrl_c: Option<Instant>,
+    copy_on_select: bool,
+    transcript_area: Option<Rect>,
+    transcript_lines: Vec<String>,
+    transcript_map: Option<ScreenMap>,
+    transcript_scroll: usize,
+    selection: Option<Selection>,
+    selection_anchor: Option<TextPosition>,
+    last_click: Option<(Instant, TextPosition, u8)>,
+    busy: bool,
+    should_quit: bool,
+}
+
+impl App {
+    #[cfg(test)]
+    pub fn new() -> Self {
+        Self::with_copy_on_select(false)
+    }
+
+    pub fn with_copy_on_select(copy_on_select: bool) -> Self {
+        Self {
+            input: InputBuffer::new(),
+            input_history: Vec::new(),
+            history_index: None,
+            history_draft: None,
+            file_picker: None,
+            model_picker: None,
+            session_picker: None,
+            messages: Vec::new(),
+            status: StatusBar::default(),
+            scroll: ScrollState::new(),
+            spinner: Spinner::default(),
+            pending_approval: None,
+            tool_calls: HashMap::new(),
+            paste_buffer: PasteBuffer::default(),
+            pending_attachments: Vec::new(),
+            last_ctrl_c: None,
+            copy_on_select,
+            transcript_area: None,
+            transcript_lines: Vec::new(),
+            transcript_map: None,
+            transcript_scroll: 0,
+            selection: None,
+            selection_anchor: None,
+            last_click: None,
+            busy: false,
+            should_quit: false,
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
+        self.handle_key_with_picker_trigger(key, false)
+    }
+
+    pub fn handle_key_with_picker_trigger(
+        &mut self,
+        key: KeyEvent,
+        file_picker_trigger: bool,
+    ) -> AppAction {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return AppAction::None;
+        }
+
+        let is_ctrl_c =
+            key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if !is_ctrl_c {
+            self.last_ctrl_c = None;
+        }
+        if is_ctrl_c {
+            if let Some(text) = self.selected_text() {
+                self.selection = None;
+                self.selection_anchor = None;
+                return AppAction::CopyText(text);
+            }
+            if self
+                .last_ctrl_c
+                .is_some_and(|last| last.elapsed() <= Duration::from_millis(900))
+            {
+                self.last_ctrl_c = None;
+                return AppAction::Quit;
+            }
+            self.last_ctrl_c = Some(Instant::now());
+            if self.busy {
+                self.pending_approval = None;
+                self.status.set_activity(Activity::Running);
+                return AppAction::Interrupt;
+            }
+            self.push_notice("Press Ctrl+C again to exit.".into());
+            return AppAction::None;
+        }
+
+        if let Some(approval) = self.pending_approval.as_ref() {
+            if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
+                let decision = match key.code {
+                    KeyCode::Char('y') | KeyCode::Char('Y') => Some(Approval::Allow),
+                    KeyCode::Char('s') | KeyCode::Char('S') => Some(Approval::AllowForSession),
+                    KeyCode::Char('n') | KeyCode::Char('N') => Some(Approval::Deny),
+                    _ => None,
+                };
+                if let Some(decision) = decision {
+                    let call_id = approval.call_id.clone();
+                    self.pending_approval = None;
+                    self.status.set_activity(Activity::Running);
+                    return AppAction::ApprovalDecision { call_id, decision };
+                }
+            }
+            return AppAction::None;
+        }
+
+        if self.model_picker.is_some() || self.session_picker.is_some() {
+            let Some(action) = keymap::map_key(key) else {
+                return AppAction::None;
+            };
+            return if self.model_picker.is_some() {
+                self.handle_model_picker_key(action)
+            } else {
+                self.handle_session_picker_key(action)
+            };
+        }
+
+        if self.busy {
+            return AppAction::None;
+        }
+        if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return AppAction::PasteFromClipboard;
+        }
+        if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::ALT) {
+            return AppAction::PasteImage;
+        }
+
+        let Some(action) = keymap::map_key(key) else {
+            return AppAction::None;
+        };
+        if self.busy {
+            return self.handle_busy_key(action);
+        }
+        if self.file_picker.is_some() {
+            return self.handle_picker_key(action);
+        }
+
+        match action {
+            KeyAction::Submit => self.submit_input(),
+            KeyAction::Newline => {
+                self.input.insert_newline();
+                self.reset_history_navigation();
+                AppAction::None
+            }
+            KeyAction::Insert('@') if file_picker_trigger => {
+                self.input.insert_char('@');
+                self.file_picker = Some(FilePickerState::default());
+                AppAction::SearchFiles(String::new())
+            }
+            KeyAction::Insert(character) => {
+                self.input.insert_char(character);
+                self.reset_history_navigation();
+                AppAction::None
+            }
+            KeyAction::Indent => {
+                self.input.insert_indent();
+                self.reset_history_navigation();
+                AppAction::None
+            }
+            KeyAction::Backspace => {
+                if self.input.backspace() {
+                    self.reset_history_navigation();
+                }
+                AppAction::None
+            }
+            KeyAction::Delete => {
+                if self.input.delete() {
+                    self.reset_history_navigation();
+                }
+                AppAction::None
+            }
+            KeyAction::Left => {
+                self.input.move_left();
+                AppAction::None
+            }
+            KeyAction::Right => {
+                self.input.move_right();
+                AppAction::None
+            }
+            KeyAction::Up => self.move_input_or_history_up(),
+            KeyAction::Down => self.move_input_or_history_down(),
+            KeyAction::Home => {
+                self.input.move_home();
+                AppAction::None
+            }
+            KeyAction::End => {
+                self.input.move_end();
+                AppAction::None
+            }
+            KeyAction::PageUp => {
+                self.scroll.scroll_up(10);
+                AppAction::None
+            }
+            KeyAction::PageDown => {
+                self.scroll.scroll_down(10);
+                AppAction::None
+            }
+            KeyAction::Escape if self.selection.take().is_some() => {
+                self.selection_anchor = None;
+                AppAction::None
+            }
+            KeyAction::Escape | KeyAction::ControlC => AppAction::Quit,
+        }
+    }
+
+    pub fn handle_mouse(&mut self, event: MouseEvent) -> AppAction {
+        if matches!(event.kind, MouseEventKind::ScrollUp) {
+            self.scroll.scroll_up(3);
+            return AppAction::None;
+        }
+        if matches!(event.kind, MouseEventKind::ScrollDown) {
+            self.scroll.scroll_down(3);
+            return AppAction::None;
+        }
+        let Some(position) = self.mouse_position(event.column, event.row) else {
+            return AppAction::None;
+        };
+        match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let now = Instant::now();
+                let click_count = self
+                    .last_click
+                    .as_ref()
+                    .filter(|(at, previous, _)| {
+                        *previous == position
+                            && now.duration_since(*at) <= Duration::from_millis(500)
+                    })
+                    .map_or(1, |(_, _, count)| *count % 3 + 1);
+                self.last_click = Some((now, position, click_count));
+                let selection = match click_count {
+                    2 => self
+                        .transcript_map
+                        .as_ref()
+                        .and_then(|map| map.word_selection(&self.transcript_lines, position)),
+                    3 => self
+                        .transcript_map
+                        .as_ref()
+                        .and_then(|map| map.line_selection(&self.transcript_lines, position.line)),
+                    _ => None,
+                };
+                if let Some(selection) = selection {
+                    self.selection = Some(selection);
+                    self.selection_anchor = None;
+                } else {
+                    self.selection = Some(Selection {
+                        anchor: position,
+                        focus: position,
+                    });
+                    self.selection_anchor = Some(position);
+                }
+                AppAction::None
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(anchor) = self.selection_anchor {
+                    self.selection = Some(Selection {
+                        anchor,
+                        focus: position,
+                    });
+                }
+                AppAction::None
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(anchor) = self.selection_anchor.take() {
+                    self.selection = Some(Selection {
+                        anchor,
+                        focus: position,
+                    });
+                    if self.copy_on_select {
+                        return self
+                            .selected_text()
+                            .map(AppAction::CopyText)
+                            .unwrap_or(AppAction::None);
+                    }
+                }
+                AppAction::None
+            }
+            _ => AppAction::None,
+        }
+    }
+
+    fn mouse_position(&self, x: u16, y: u16) -> Option<TextPosition> {
+        let area = self.transcript_area?;
+        if x < area.x || y < area.y || x >= area.right() || y >= area.bottom() {
+            return None;
+        }
+        let row = self.transcript_scroll + usize::from(y - area.y);
+        let column = usize::from(x - area.x);
+        self.transcript_map
+            .as_ref()
+            .map(|map| map.position_at(row, column))
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let selection = self.selection?;
+        let map = self.transcript_map.as_ref()?;
+        Some(map.selected_text(&self.transcript_lines, selection)).filter(|text| !text.is_empty())
+    }
+
+    fn handle_busy_key(&mut self, action: KeyAction) -> AppAction {
+        match action {
+            KeyAction::Up => self.scroll.scroll_up(3),
+            KeyAction::Down => self.scroll.scroll_down(3),
+            KeyAction::PageUp => self.scroll.scroll_up(10),
+            KeyAction::PageDown => self.scroll.scroll_down(10),
+            _ => {}
+        }
+        AppAction::None
+    }
+
+    fn handle_picker_key(&mut self, action: KeyAction) -> AppAction {
+        let picker_action = self
+            .file_picker
+            .as_mut()
+            .map(|picker| picker.handle_key(action))
+            .unwrap_or(PickerAction::None);
+        match picker_action {
+            PickerAction::None => AppAction::None,
+            PickerAction::Search(query) => AppAction::SearchFiles(query),
+            PickerAction::Select(path) => {
+                self.file_picker = None;
+                AppAction::InsertFileMention(path)
+            }
+            PickerAction::Cancel => {
+                self.file_picker = None;
+                AppAction::None
+            }
+        }
+    }
+
+    fn handle_model_picker_key(&mut self, action: KeyAction) -> AppAction {
+        let outcome = self
+            .model_picker
+            .as_mut()
+            .map(|picker| picker.handle_key(action))
+            .unwrap_or(ModelPickerAction::None);
+        match outcome {
+            ModelPickerAction::None => AppAction::None,
+            ModelPickerAction::Select(model) => {
+                self.model_picker = None;
+                AppAction::SwitchModel(model)
+            }
+            ModelPickerAction::Cancel => {
+                self.model_picker = None;
+                AppAction::None
+            }
+        }
+    }
+
+    fn handle_session_picker_key(&mut self, action: KeyAction) -> AppAction {
+        let outcome = self
+            .session_picker
+            .as_mut()
+            .map(|picker| picker.handle_key(action))
+            .unwrap_or(SessionPickerAction::None);
+        match outcome {
+            SessionPickerAction::None => AppAction::None,
+            SessionPickerAction::Select(session_id) => {
+                self.session_picker = None;
+                AppAction::ResumeSession(session_id)
+            }
+            SessionPickerAction::Cancel => {
+                self.session_picker = None;
+                AppAction::None
+            }
+        }
+    }
+
+    fn submit_input(&mut self) -> AppAction {
+        let text = self.input.text();
+        let task = text.trim();
+        if task.is_empty() {
+            return AppAction::None;
+        }
+        let visible = task.to_owned();
+        self.add_history(visible.clone());
+        self.input.clear();
+        self.reset_history_navigation();
+        match visible.as_str() {
+            "/copy" => AppAction::CopyLast,
+            "/save-copy" => AppAction::SaveCopy,
+            "/paste-image" => AppAction::PasteImage,
+            "/doctor" => AppAction::Doctor,
+            "/model" | "/models" => AppAction::OpenModelPicker,
+            "/resume" | "/sessions" => AppAction::OpenSessionPicker,
+            _ => AppAction::Submit(self.paste_buffer.expand(&visible)),
+        }
+    }
+
+    pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
+        match command {
+            BuiltinCommand::Help => self.push_notice(
+                "Commands: /help, /clear, /exit, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command.".into(),
+            ),
+            BuiltinCommand::Clear => {
+                self.messages.clear();
+                self.scroll = ScrollState::new();
+            }
+            BuiltinCommand::Exit => return AppAction::Quit,
+            BuiltinCommand::Unknown(command) => self.push_message(
+                MessageRole::Error,
+                format!("Unknown command: {command}. Use /help."),
+            ),
+        }
+        AppAction::None
+    }
+
+    pub fn input_error(&mut self, message: String) {
+        self.push_message(MessageRole::Error, message);
+    }
+
+    pub fn attachment_warning(&mut self, message: String) {
+        self.push_notice(message);
+    }
+
+    pub fn open_model_picker(&mut self, models: Vec<String>, current: &str) {
+        if models.is_empty() {
+            self.input_error("No models are configured.".into());
+            return;
+        }
+        self.model_picker = Some(ModelPickerState::new(models, current));
+    }
+
+    pub fn open_session_picker(&mut self, sessions: Vec<loom_core::SessionSummary>) {
+        if sessions.is_empty() {
+            self.push_notice("There are no saved sessions to resume.".into());
+            return;
+        }
+        self.session_picker = Some(SessionPickerState::new(sessions));
+    }
+
+    pub fn model_switched(&mut self, model: &str) {
+        self.push_notice(format!("Switched to model {model}."));
+    }
+
+    pub fn session_resumed(&mut self, model: &str, messages: Vec<Message>) {
+        self.messages.clear();
+        self.tool_calls.clear();
+        self.pending_approval = None;
+        self.selection = None;
+        self.selection_anchor = None;
+        self.busy = false;
+        self.status.set_activity(Activity::Ready);
+        self.load_history(messages);
+        self.push_notice(format!("Resumed session using model {model}."));
+    }
+
+    fn load_history(&mut self, messages: Vec<Message>) {
+        for message in messages {
+            let content = flatten_blocks(&message.content);
+            if content.trim().is_empty() {
+                continue;
+            }
+            match message.role {
+                Role::User => self.push_message(MessageRole::User, content),
+                Role::Assistant => self.push_message(MessageRole::Assistant, content),
+                Role::System => {
+                    self.push_message(MessageRole::Notice, format!("System: {content}"))
+                }
+                Role::Tool => self.push_message(MessageRole::Notice, format!("Tool: {content}")),
+            }
+        }
+    }
+
+    pub fn char_before_cursor(&self) -> Option<char> {
+        self.input.char_before_cursor()
+    }
+
+    pub fn insert_file_mention(&mut self, mention: &str) {
+        if mentions::insert_file_mention(&mut self.input, mention) {
+            self.reset_history_navigation();
+        }
+    }
+
+    pub fn insert_paste(&mut self, text: &str) {
+        let display_text = self.paste_buffer.display_text(text);
+        self.input.insert_text(&display_text);
+        self.reset_history_navigation();
+    }
+
+    pub fn add_image_attachment(&mut self, data: Vec<u8>, model_supports_images: bool) {
+        if !model_supports_images {
+            self.push_notice(
+                "The active model does not accept images; use a text description or switch models."
+                    .into(),
+            );
+            return;
+        }
+        let index = self.pending_attachments.len() + 1;
+        let attachment = Attachment::Image {
+            mime: "image/png".into(),
+            data,
+        };
+        let label = image_chip::label(index, &attachment);
+        self.pending_attachments.push(attachment);
+        self.push_notice(format!(
+            "{label} attached. It will be sent with the next task."
+        ));
+    }
+
+    pub fn take_attachments(&mut self) -> Vec<Attachment> {
+        std::mem::take(&mut self.pending_attachments)
+    }
+
+    pub fn last_assistant_text(&self) -> Option<String> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| matches!(message.role, MessageRole::Assistant))
+            .map(|message| message.content.clone())
+            .filter(|text| !text.trim().is_empty())
+    }
+
+    pub fn clipboard_result(&mut self, message: String, success: bool) {
+        if success {
+            self.push_notice(message);
+        } else {
+            self.input_error(message);
+        }
+    }
+
+    pub fn show_doctor_report(&mut self, checks: Vec<loom_core::DoctorCheck>) {
+        for check in checks {
+            self.push_notice(format!(
+                "{} ({:?}): {}",
+                check.name, check.status, check.detail
+            ));
+        }
+    }
+
+    fn add_history(&mut self, task: String) {
+        if self.input_history.last() != Some(&task) {
+            self.input_history.push(task);
+            if self.input_history.len() > 100 {
+                self.input_history.remove(0);
+            }
+        }
+    }
+
+    fn history_up(&mut self) -> bool {
+        if self.input_history.is_empty() {
+            return false;
+        }
+        let index = match self.history_index {
+            Some(0) => return false,
+            Some(index) => index - 1,
+            None => {
+                self.history_draft = Some(self.input.text());
+                self.input_history.len() - 1
+            }
+        };
+        self.history_index = Some(index);
+        self.input.set_text(&self.input_history[index]);
+        true
+    }
+
+    fn history_down(&mut self) -> bool {
+        let Some(index) = self.history_index else {
+            return false;
+        };
+        if index + 1 < self.input_history.len() {
+            self.history_index = Some(index + 1);
+            self.input.set_text(&self.input_history[index + 1]);
+        } else {
+            self.history_index = None;
+            self.input
+                .set_text(self.history_draft.take().as_deref().unwrap_or_default());
+        }
+        true
+    }
+
+    fn move_input_or_history_up(&mut self) -> AppAction {
+        if !self.input.move_up() && !self.history_up() {
+            self.scroll.scroll_up(3);
+        }
+        AppAction::None
+    }
+
+    fn move_input_or_history_down(&mut self) -> AppAction {
+        if !self.input.move_down() && !self.history_down() {
+            self.scroll.scroll_down(3);
+        }
+        AppAction::None
+    }
+
+    fn reset_history_navigation(&mut self) {
+        self.history_index = None;
+        self.history_draft = None;
+    }
+
+    pub fn set_file_results(&mut self, results: Vec<String>) {
+        if let Some(picker) = self.file_picker.as_mut() {
+            picker.set_results(results);
+        }
+    }
+
+    pub fn file_search_failed(&mut self, error: String) {
+        self.set_file_results(Vec::new());
+        self.push_message(
+            MessageRole::Error,
+            format!("Could not search workspace files: {error}"),
+        );
+    }
+
+    pub fn begin_turn(&mut self, task: String) {
+        self.busy = true;
+        self.status.set_activity(Activity::Running);
+        self.messages.push(ChatMessage {
+            role: MessageRole::User,
+            content: task,
+        });
+    }
+
+    pub fn submission_failed(&mut self, error: String) {
+        self.busy = false;
+        self.status.set_activity(Activity::Failed);
+        self.push_message(
+            MessageRole::Error,
+            format!("Could not submit task: {error}"),
+        );
+    }
+
+    pub fn apply_event(&mut self, event: Event) {
+        match event {
+            Event::TurnStarted { .. } => self.status.set_activity(Activity::Running),
+            Event::TextDelta { text, .. } => {
+                if let Some(last) = self
+                    .messages
+                    .last_mut()
+                    .filter(|message| matches!(message.role, MessageRole::Assistant))
+                {
+                    last.content.push_str(&text);
+                } else {
+                    self.messages.push(ChatMessage {
+                        role: MessageRole::Assistant,
+                        content: text,
+                    });
+                }
+            }
+            Event::ToolCallBegin { call_id, name, .. } => {
+                self.tool_calls.insert(call_id, name.clone());
+                self.push_notice(format!("Running tool: {name}"));
+            }
+            Event::ToolCallEnd { call_id, ok, .. } => {
+                let name = self
+                    .tool_calls
+                    .remove(&call_id)
+                    .unwrap_or_else(|| "tool".into());
+                let result = if ok { "completed" } else { "failed" };
+                self.push_notice(format!("Tool {name} {result}."));
+            }
+            Event::ApprovalRequested {
+                call_id,
+                tool,
+                summary,
+                diff,
+            } => {
+                self.pending_approval = Some(PendingApproval {
+                    call_id,
+                    tool: tool.clone(),
+                    summary: summary.clone(),
+                    diff,
+                });
+                self.status.set_activity(Activity::WaitingForApproval);
+                self.push_notice(format!("Approval requested for {tool}: {summary}"));
+            }
+            Event::Usage { usage, .. } => self.status.add_usage(&usage),
+            Event::Error { message } => {
+                self.status.set_activity(Activity::Failed);
+                self.push_message(MessageRole::Error, format!("Error: {message}"));
+            }
+            Event::TurnFinished { reason, .. } => {
+                self.busy = false;
+                self.pending_approval = None;
+                let activity = match reason {
+                    FinishReason::Completed => Activity::Completed,
+                    FinishReason::Interrupted => Activity::Interrupted,
+                    FinishReason::Failed => Activity::Failed,
+                };
+                self.status.set_activity(activity);
+            }
+            Event::ShutdownComplete => self.should_quit = true,
+        }
+    }
+
+    pub fn tick(&mut self) {
+        if self.busy {
+            self.spinner.tick();
+        }
+    }
+
+    pub fn should_quit(&self) -> bool {
+        self.should_quit
+    }
+
+    pub fn set_should_quit(&mut self) {
+        self.should_quit = true;
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let picker_height = self
+            .file_picker
+            .as_ref()
+            .map(|picker| picker.results().len().clamp(1, 5) as u16 + 3)
+            .unwrap_or(0);
+        let input_height = if self.pending_approval.is_some() || self.busy {
+            3
+        } else {
+            self.input.line_count().min(5) as u16 + 2
+        };
+        let areas = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(vec![
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(picker_height),
+                Constraint::Length(input_height),
+                Constraint::Length(1),
+            ])
+            .split(frame.area());
+        let theme = Theme::default();
+
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(" Loom ", theme.title),
+                Span::styled("terminal coding assistant", theme.muted),
+            ])),
+            areas[0],
+        );
+
+        let transcript = self.transcript(&theme);
+        let transcript_block = Block::default()
+            .title(" Conversation ")
+            .borders(Borders::ALL)
+            .border_style(theme.border);
+        let transcript_inner = transcript_block.inner(areas[1]);
+        let transcript_lines = transcript
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>();
+        let transcript_map = ScreenMap::new(&transcript_lines, usize::from(transcript_inner.width));
+        self.scroll
+            .update_bounds(transcript_map.row_count(), transcript_inner.height);
+        self.transcript_area = Some(transcript_inner);
+        self.transcript_lines = transcript_lines;
+        self.transcript_map = Some(transcript_map);
+        self.transcript_scroll = usize::from(self.scroll.offset());
+        let transcript = self.highlight_selection(transcript);
+        frame.render_widget(
+            Paragraph::new(transcript)
+                .block(transcript_block)
+                .wrap(Wrap { trim: false })
+                .scroll((self.scroll.offset(), 0)),
+            areas[1],
+        );
+
+        if let Some(picker) = &self.file_picker {
+            self.render_file_picker(frame, areas[2], picker, &theme);
+        }
+        let attachments = self
+            .pending_attachments
+            .iter()
+            .enumerate()
+            .map(|(index, attachment)| image_chip::label(index + 1, attachment))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let input_title = if self.busy {
+            " Task ".to_owned()
+        } else {
+            format!(" Task · Enter: newline, Ctrl+Enter: submit {attachments} ")
+        };
+        let input_block = Block::default()
+            .title(input_title)
+            .borders(Borders::ALL)
+            .border_style(theme.border);
+        let input_inner = input_block.inner(areas[3]);
+        let input_scroll =
+            self.input
+                .cursor_row()
+                .saturating_sub(input_inner.height.saturating_sub(1) as usize) as u16;
+        let input_text = if self.pending_approval.is_some() {
+            Text::from(Line::from(Span::styled(
+                "Choose y to allow, s to allow for this session, or n to deny.",
+                theme.notice,
+            )))
+        } else if self.busy {
+            Text::from(Line::from(Span::styled("Working…", theme.muted)))
+        } else {
+            self.render_input(&theme)
+        };
+        frame.render_widget(
+            Paragraph::new(input_text)
+                .block(input_block)
+                .wrap(Wrap { trim: false })
+                .scroll((input_scroll, 0)),
+            areas[3],
+        );
+        frame.render_widget(self.status.line(&theme, &self.spinner), areas[4]);
+
+        if let Some(approval) = &self.pending_approval {
+            dialogs::render_approval(
+                frame,
+                frame.area(),
+                &approval.tool,
+                &approval.summary,
+                approval.diff.as_deref(),
+                &theme,
+            );
+        }
+        if let Some(picker) = &self.model_picker {
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                "Model",
+                "↑↓ select · Enter switch · Esc cancel",
+                picker.models(),
+                picker.selected(),
+                &theme,
+            );
+        }
+        if let Some(picker) = &self.session_picker {
+            let labels = picker.labels();
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                "Sessions",
+                "↑↓ select · Enter resume · Esc cancel",
+                &labels,
+                picker.selected(),
+                &theme,
+            );
+        }
+    }
+
+    fn render_input(&self, theme: &Theme) -> Text<'static> {
+        let mut lines = Vec::with_capacity(self.input.line_count());
+        for row in 0..self.input.line_count() {
+            let line = self.input.line(row).unwrap_or_default();
+            let prefix = if row == 0 { "› " } else { "  " };
+            if row == self.input.cursor_row() {
+                let offset = line
+                    .char_indices()
+                    .nth(self.input.cursor_col())
+                    .map_or(line.len(), |(offset, _)| offset);
+                lines.push(Line::from(vec![
+                    Span::styled(prefix, theme.title),
+                    Span::styled(line[..offset].to_owned(), theme.assistant),
+                    Span::styled("▌", theme.cursor),
+                    Span::styled(line[offset..].to_owned(), theme.assistant),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(prefix, theme.title),
+                    Span::styled(line.to_owned(), theme.assistant),
+                ]));
+            }
+        }
+        Text::from(lines)
+    }
+
+    fn highlight_selection(&self, mut text: Text<'static>) -> Text<'static> {
+        let Some(selection) = self.selection else {
+            return text;
+        };
+        let (start, end) = if (selection.anchor.line, selection.anchor.column)
+            <= (selection.focus.line, selection.focus.column)
+        {
+            (selection.anchor, selection.focus)
+        } else {
+            (selection.focus, selection.anchor)
+        };
+        let highlight = Style::default().fg(Color::White).bg(Color::Blue);
+        for (line_index, line) in text.lines.iter_mut().enumerate() {
+            let (selected_start, selected_end) = if line_index < start.line || line_index > end.line
+            {
+                continue;
+            } else if start.line == end.line {
+                (start.column, end.column.saturating_add(1))
+            } else if line_index == start.line {
+                (start.column, usize::MAX)
+            } else if line_index == end.line {
+                (0, end.column.saturating_add(1))
+            } else {
+                (0, usize::MAX)
+            };
+            let mut column = 0;
+            let mut spans = Vec::new();
+            for span in std::mem::take(&mut line.spans) {
+                let base_style = span.style;
+                let mut active_style = None;
+                let mut chunk = String::new();
+                for character in span.content.chars() {
+                    let style = if (selected_start..selected_end).contains(&column) {
+                        highlight
+                    } else {
+                        base_style
+                    };
+                    if let Some(active) = active_style {
+                        if active != style {
+                            spans.push(Span::styled(std::mem::take(&mut chunk), active));
+                        }
+                    }
+                    active_style = Some(style);
+                    chunk.push(character);
+                    column += 1;
+                }
+                if let Some(style) = active_style {
+                    spans.push(Span::styled(chunk, style));
+                }
+            }
+            line.spans = spans;
+        }
+        text
+    }
+
+    fn render_file_picker(
+        &self,
+        frame: &mut Frame,
+        area: ratatui::layout::Rect,
+        picker: &FilePickerState,
+        theme: &Theme,
+    ) {
+        let mut lines = vec![Line::from(vec![
+            Span::styled(format!("@{} ", picker.query()), theme.notice),
+            Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
+        ])];
+        if picker.results().is_empty() {
+            lines.push(Line::from(Span::styled("No matching files.", theme.muted)));
+        } else {
+            let start = picker.selected().saturating_sub(4);
+            for (index, path) in picker.results().iter().enumerate().skip(start).take(5) {
+                let style = if index == picker.selected() {
+                    theme.user
+                } else {
+                    theme.assistant
+                };
+                lines.push(Line::from(Span::styled(path.clone(), style)));
+            }
+        }
+        frame.render_widget(
+            Paragraph::new(Text::from(lines)).block(
+                Block::default()
+                    .title(" Files ")
+                    .borders(Borders::ALL)
+                    .border_style(theme.border),
+            ),
+            area,
+        );
+    }
+
+    fn transcript(&self, theme: &Theme) -> Text<'static> {
+        let mut lines = Vec::new();
+        for message in &self.messages {
+            let (label, style): (&str, Style) = match message.role {
+                MessageRole::User => ("You", theme.user),
+                MessageRole::Assistant => ("Loom", theme.title),
+                MessageRole::Notice => ("Info", theme.notice),
+                MessageRole::Error => ("Error", theme.error),
+            };
+            lines.push(Line::from(Span::styled(label, style)));
+            let body_style = match message.role {
+                MessageRole::User => theme.user,
+                MessageRole::Assistant => theme.assistant,
+                MessageRole::Notice => theme.notice,
+                MessageRole::Error => theme.error,
+            };
+            lines.extend(render_markdown(&message.content, body_style, theme));
+            lines.push(Line::default());
+        }
+
+        if lines.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Type a task. Enter adds a line; Ctrl+Enter submits.",
+                theme.muted,
+            )));
+        }
+        Text::from(lines)
+    }
+
+    fn push_notice(&mut self, content: String) {
+        self.push_message(MessageRole::Notice, content);
+    }
+
+    fn push_message(&mut self, role: MessageRole, content: String) {
+        self.messages.push(ChatMessage { role, content });
+    }
+}
+
+fn flatten_blocks(blocks: &[ContentBlock]) -> String {
+    blocks
+        .iter()
+        .map(|block| match block {
+            ContentBlock::Text { text } => text.clone(),
+            ContentBlock::Image { mime, .. } => format!("[image: {mime}]"),
+            ContentBlock::Document { filename, .. } => format!("[document: {filename}]"),
+            ContentBlock::ToolUse { name, .. } => format!("[tool call: {name}]"),
+            ContentBlock::ToolResult {
+                content, is_error, ..
+            } => {
+                let label = if *is_error {
+                    "[tool error]"
+                } else {
+                    "[tool result]"
+                };
+                format!("{label} {content}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+    use loom_protocol::event::TokenUsage;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn submits_single_line_input_and_ignores_empty_input() {
+        let mut app = App::new();
+        assert_eq!(app.handle_key(submit_key()), AppAction::None);
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Char('h')));
+        app.handle_key(key(KeyCode::Char('i')));
+        app.handle_key(key(KeyCode::Char(' ')));
+
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::Submit("hi".to_owned())
+        );
+    }
+
+    fn submit_key() -> KeyEvent {
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for character in text.chars() {
+            app.handle_key(key(KeyCode::Char(character)));
+        }
+    }
+
+    #[test]
+    fn supports_multiline_input_and_history_draft_restoration() {
+        let mut app = App::new();
+        type_text(&mut app, "first");
+        app.handle_key(key(KeyCode::Enter));
+        type_text(&mut app, "second");
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::Submit("first\nsecond".into())
+        );
+
+        type_text(&mut app, "draft");
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.input.text(), "first\nsecond");
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(app.input.text(), "draft");
+    }
+
+    #[test]
+    fn submits_shell_and_slash_inputs_for_core_classification() {
+        let mut app = App::new();
+        type_text(&mut app, "!cargo test");
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::Submit("!cargo test".into())
+        );
+        type_text(&mut app, "/help");
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::Submit("/help".into())
+        );
+        assert_eq!(
+            app.apply_builtin_command(BuiltinCommand::Help),
+            AppAction::None
+        );
+        assert!(app.messages.last().unwrap().content.contains("/clear"));
+        assert_eq!(
+            app.apply_builtin_command(BuiltinCommand::Unknown("/unknown".into())),
+            AppAction::None
+        );
+        assert!(matches!(
+            app.messages.last().unwrap().role,
+            MessageRole::Error
+        ));
+        assert_eq!(
+            app.apply_builtin_command(BuiltinCommand::Clear),
+            AppAction::None
+        );
+        assert!(app.messages.is_empty());
+        assert_eq!(
+            app.apply_builtin_command(BuiltinCommand::Exit),
+            AppAction::Quit
+        );
+    }
+
+    #[test]
+    fn file_picker_inserts_selected_mention_and_escape_keeps_trigger() {
+        let mut app = App::new();
+        assert_eq!(
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), true),
+            AppAction::SearchFiles(String::new())
+        );
+        app.set_file_results(vec!["src/main.rs".into()]);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::InsertFileMention("src/main.rs".into())
+        );
+        app.insert_file_mention("@src/main.rs ");
+        assert_eq!(app.input.text(), "@src/main.rs ");
+
+        app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), true);
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.input.text(), "@src/main.rs @");
+    }
+
+    #[test]
+    fn handles_streamed_text_usage_and_turn_completion() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::TextDelta {
+            turn_id: 1,
+            text: "first ".into(),
+        });
+        app.apply_event(Event::TextDelta {
+            turn_id: 1,
+            text: "second".into(),
+        });
+        app.apply_event(Event::Usage {
+            turn_id: 1,
+            usage: TokenUsage {
+                input_tokens: 10,
+                output_tokens: 4,
+                ..TokenUsage::default()
+            },
+        });
+        app.apply_event(Event::TurnFinished {
+            turn_id: 1,
+            reason: FinishReason::Completed,
+        });
+
+        assert!(!app.busy);
+        let status = app.status.line(&Theme::default(), &Spinner::default());
+        let status_text = status
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert!(status_text.contains("Completed"));
+        assert!(status_text.contains("in 10 / out 4 tokens"));
+        assert_eq!(app.messages[1].content, "first second");
+    }
+
+    #[test]
+    fn approval_choices_are_consumed_and_key_releases_are_ignored() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "call-1".into(),
+            tool: "write".into(),
+            summary: "Write a file".into(),
+            diff: None,
+        });
+
+        let mut release = key(KeyCode::Char('y'));
+        release.kind = KeyEventKind::Release;
+        assert_eq!(app.handle_key(release), AppAction::None);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('s'))),
+            AppAction::ApprovalDecision {
+                call_id: "call-1".into(),
+                decision: Approval::AllowForSession,
+            }
+        );
+        assert!(app.pending_approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_interrupts_while_waiting_for_approval() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "call-1".into(),
+            tool: "write".into(),
+            summary: "Write a file".into(),
+            diff: None,
+        });
+        let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+        assert_eq!(app.handle_key(interrupt), AppAction::Interrupt);
+        assert!(app.pending_approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_requires_a_second_press_to_exit_when_idle() {
+        let mut app = App::new();
+        let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(app.handle_key(interrupt), AppAction::None);
+        assert_eq!(app.handle_key(interrupt), AppAction::Quit);
+    }
+
+    #[test]
+    fn ctrl_c_presses_must_be_consecutive_to_exit() {
+        let mut app = App::new();
+        let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(app.handle_key(interrupt), AppAction::None);
+        app.handle_key(key(KeyCode::Char('x')));
+        assert_eq!(app.handle_key(interrupt), AppAction::None);
+    }
+
+    #[test]
+    fn ctrl_c_copies_selected_text_before_interrupt_or_exit() {
+        let mut app = App::new();
+        app.transcript_lines = vec!["hello world".into()];
+        app.transcript_map = Some(ScreenMap::new(&app.transcript_lines, 20));
+        app.selection = Some(Selection {
+            anchor: TextPosition { line: 0, column: 0 },
+            focus: TextPosition { line: 0, column: 4 },
+        });
+        let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(
+            app.handle_key(interrupt),
+            AppAction::CopyText("hello".into())
+        );
+        assert!(app.selection.is_none());
+    }
+
+    #[test]
+    fn expands_long_paste_when_submitting_and_attaches_only_supported_images() {
+        let mut app = App::new();
+        let original = (0..21)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.insert_paste(&original);
+        assert!(app.input.text().contains("[Pasted ~21 lines]"));
+        assert_eq!(app.handle_key(submit_key()), AppAction::Submit(original));
+
+        app.add_image_attachment(vec![1, 2, 3], false);
+        assert!(app.take_attachments().is_empty());
+        app.add_image_attachment(vec![1, 2, 3], true);
+        assert_eq!(
+            app.take_attachments(),
+            [Attachment::Image {
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+            }]
+        );
+    }
+
+    #[test]
+    fn slash_commands_are_routed_to_copy_save_and_diagnostics_actions() {
+        let mut app = App::new();
+        for (command, expected) in [
+            ("/copy", AppAction::CopyLast),
+            ("/save-copy", AppAction::SaveCopy),
+            ("/paste-image", AppAction::PasteImage),
+            ("/doctor", AppAction::Doctor),
+        ] {
+            type_text(&mut app, command);
+            assert_eq!(app.handle_key(submit_key()), expected);
+        }
+    }
+
+    #[test]
+    fn error_events_are_rendered_as_errors() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::Error {
+            message: "provider failed".into(),
+        });
+        app.apply_event(Event::TurnFinished {
+            turn_id: 1,
+            reason: FinishReason::Failed,
+        });
+
+        assert!(matches!(app.messages[1].role, MessageRole::Error));
+        let status = app.status.line(&Theme::default(), &Spinner::default());
+        assert!(status
+            .spans
+            .iter()
+            .any(|span| span.content.as_ref() == "Failed"));
+    }
+
+    #[test]
+    fn renders_the_initial_screen_with_a_test_backend() {
+        let mut app = App::new();
+        let backend = ratatui::backend::TestBackend::new(60, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        terminal.draw(|frame| app.render(frame)).unwrap();
+    }
+
+    #[test]
+    fn model_picker_selects_and_cancel_keeps_the_input_untouched() {
+        let mut app = App::new();
+        app.open_model_picker(vec!["alpha".into(), "beta".into()], "alpha");
+        type_text(&mut app, "ignored");
+        assert_eq!(app.input.text(), "");
+        assert_eq!(app.handle_key(key(KeyCode::Down)), AppAction::None);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::SwitchModel("beta".into())
+        );
+
+        app.open_model_picker(vec!["alpha".into()], "alpha");
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), AppAction::None);
+        app.input.clear();
+        type_text(&mut app, "hello");
+        assert_eq!(app.input.text(), "hello");
+    }
+
+    #[test]
+    fn session_picker_resumes_the_highlighted_session() {
+        let mut app = App::new();
+        app.open_session_picker(vec![
+            loom_core::SessionSummary {
+                id: "one".into(),
+                title: "First".into(),
+                model: Some("m1".into()),
+                updated_at: 2,
+            },
+            loom_core::SessionSummary {
+                id: "two".into(),
+                title: "Second".into(),
+                model: Some("m2".into()),
+                updated_at: 1,
+            },
+        ]);
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ResumeSession("two".into())
+        );
+    }
+
+    #[test]
+    fn resumed_history_replaces_the_transcript_and_flattens_blocks() {
+        let mut app = App::new();
+        app.begin_turn("current".into());
+        app.session_resumed(
+            "model-x",
+            vec![
+                Message::new(Role::User, "earlier question"),
+                Message::with_content(
+                    Role::Assistant,
+                    vec![
+                        ContentBlock::Text {
+                            text: "earlier answer".into(),
+                        },
+                        ContentBlock::Document {
+                            mime: "application/pdf".into(),
+                            filename: "report.pdf".into(),
+                            data: vec![1],
+                        },
+                    ],
+                ),
+            ],
+        );
+
+        assert_eq!(app.messages.len(), 3);
+        assert!(matches!(app.messages[0].role, MessageRole::User));
+        assert_eq!(app.messages[0].content, "earlier question");
+        assert_eq!(
+            app.messages[1].content,
+            "earlier answer\n[document: report.pdf]"
+        );
+        assert!(app.messages[2].content.contains("model-x"));
+        assert!(!app.busy);
+    }
+
+    #[test]
+    fn renders_the_approval_dialog_with_a_diff_preview() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "call-1".into(),
+            tool: "edit".into(),
+            summary: "Replace one line".into(),
+            diff: Some("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n".into()),
+        });
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_eq!(
+            app.pending_approval.as_ref().unwrap().diff.as_deref(),
+            Some("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n")
+        );
+    }
+}

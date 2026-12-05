@@ -1,6 +1,6 @@
 # Status proyek
 
-Terakhir diperbarui: 5 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 6 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Sudah diimplementasi (dengan tes)
@@ -10,25 +10,32 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent` | 4 |
 | Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink` | 7 |
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
-| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages, OpenAI-compatible, parser SSE, HTTP error mapping, retry | 26 |
+| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry | 27 |
 | Retry provider | `crates/provider/src/retry.rs` | backoff, Retry-After, klasifikasi error, batal; termasuk dalam total tes provider | — |
 | Session store | `crates/session` | migrasi v1-v3, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses | 17 |
-| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi | 10 |
+| Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
+| Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, aturan pemicu mention, menghormati filter hidden dan `.gitignore` | 5 |
+| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI | 12 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
-| Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval, sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 28 |
+| Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 28 |
+| Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention | 9 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
 | Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten; request provider wajib melewati outbound guard | 12 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools, session runtime, SQLite, diagnostics, dan guard secret outbound | 5 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools, session runtime, SQLite, diagnostics clipboard/TUI, guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi | 8 |
+| Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
 | CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, format JSON dan stream JSON | 4 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **171 tes lulus** setelah implementasi lokal 1.8. Diverifikasi di Linux dengan Rust 1.100.1
-(`just check` mencakup fmt, clippy, dan seluruh tes workspace). Implementasi permission dan sandbox 1.4 lulus tes lokal;
+Total: **248 tes** setelah implementasi lokal 2.4–2.5, dikonfirmasi dengan `just check` di Linux
+(fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) menggunakan Rust 1.100.1.
+`just platforms` juga lulus untuk Windows GNU dan dua target macOS dari Linux.
+Implementasi permission dan sandbox 1.4 lulus tes lokal;
 roadmap 1.3 dan 1.4 tetap menunggu CI native tiga OS.
 `just platforms` memeriksa Windows GNU dan dua target macOS dari Linux; provider, session, dan dependennya
 (termasuk agent) dikecualikan karena backend TLS serta SQLite bundled memerlukan compiler C target.
@@ -42,7 +49,7 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 `agent/{parallel,subagent}` (roadmap 4.2), `security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
 `provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
-seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
+`frontends/{exec,gateway,server}`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
 
 ## Celah yang sudah diketahui
 
@@ -56,11 +63,23 @@ seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `
 - `frontends/gateway` belum punya modul.
 - Format manifest plugin/marketplace masih draf (`docs/EXTENSIONS.md`); cocokkan dengan spesifikasi
   Claude terbaru sebelum implementasi.
-- Tes dijalankan hanya di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa
-  dependensi C) diverifikasi dari Linux dengan `scripts/check_platforms.sh` (5 Des 2026, Rust 1.100.1). **Perilaku native di
+-   Tes dijalankan di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa
+  dependensi C) diverifikasi dari Linux dengan `scripts/check_platforms.sh` (6 Des 2026, Rust 1.100.1). **Perilaku native di
   macOS/Windows belum diuji**; run CI GitHub sebelumnya tidak dimulai karena akun pemilik terkunci akibat billing.
-- Copy/paste TUI sudah didesain (`docs/KEYBINDINGS.md`) tetapi belum ada kodenya. Angka burst (10 ms / 3 karakter) hanya titik awal
-  dan harus diukur di Windows asli. Perilaku `Ctrl+V` di Windows Terminal/konsol legacy dan paste di tmux **belum diverifikasi**.
+- Copy/paste TUI kini diimplementasikan lokal; angka burst (10 ms / 3 karakter) hanya titik awal dan harus diukur di Windows asli.
+  Perilaku `Ctrl+V` di Windows Terminal/konsol legacy, OSC 52 di tmux, dan seluruh checklist manual **belum diverifikasi**.
+- Subtugas otomatis 2.3a–f sudah dibuat dan diuji di Linux; seluruh uji manual 2.3g serta CI native macOS/Windows masih menunggu.
+- TUI 2.2 menyediakan editor multiline (Enter membuat baris, Ctrl+Enter submit), riwayat, picker fuzzy `@` yang menghormati
+  `.gitignore`, `/help`/`/clear`/`/exit`, dan `!cmd` yang meminta agent menjalankan shell tool melalui approval/sandbox. Parsing
+  perintah berada di `commands`, mention/index di `workspace`, dan frontend tidak mengeksekusi proses secara langsung.
+  Copy/paste diimplementasikan pada 2.3; uji manual dan validasi native tiga OS masih menunggu.
+- 2.4 lampiran sudah terhubung ke TUI: mention `@path` gambar/PDF/office/CSV disiapkan lewat `attachments`, sedangkan file teks/kode
+  tetap dibaca agent lewat tool. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
+  yang dikirim. Riwayat sesi dapat menyimpan blok `Document`; resume dengan model/provider tanpa dukungan dokumen akan ditolak
+  adapter (mis. OpenAI-compatible), jadi pilih model yang kompatibel atau mulai sesi baru.
+- 2.5 dialog sudah tersedia: approval menampilkan diff dari `write`/`edit`/`apply_patch`, `/model` mengganti runner untuk sesi
+  aktif (tidak menulis config global), dan `/resume` memuat sesi tersimpan beserta riwayatnya. Uji manual lintas OS dan
+  interaksi terminal nyata belum dilakukan.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
 - Scanner security baru memblokir pola umum private key/token/credential, bukan deteksi menyeluruh; gambar tidak dipindai,
   dan tool output yang terdeteksi dapat tetap tersimpan lokal meski request provider diblokir. Audit log dan batas biaya masih 4.5.

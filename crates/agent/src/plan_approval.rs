@@ -19,6 +19,7 @@ pub async fn request_plan_approval(context: &TurnContext, plan: &str) -> Approva
             &format!("plan-{}", context.turn_id),
             "plan",
             &summary,
+            None,
         )
         .await
 }

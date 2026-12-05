@@ -11,5 +11,7 @@ workspace = true
 loom-core = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
-loom-clipboard = { workspace = true }
-loom-platform = { workspace = true }
+crossterm = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+ratatui = { workspace = true }
+futures-util = { workspace = true }

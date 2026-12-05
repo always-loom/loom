@@ -72,3 +72,22 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     adapter provider, tools, SQLite, agent, dan outbound guard; frontend hanya mengirim `Op` dan membaca `Event`. Secret scanner
     memblokir pola umum secara fail-closed, dan preflight input berjalan sebelum pesan disimpan. Auth CLI hanya memeriksa
     environment; keyring/OAuth, audit log, budget, serta deteksi secret menyeluruh tetap ditunda ke roadmap 4.5/4.6.
+32. **5 Des 2026 — TUI memakai Ratatui 0.30.2 + Crossterm 0.29 dan renderer Markdown subset internal.** Crossterm menangani
+    abstraksi terminal lintas OS; pemrosesan sesi tetap melalui `Core` dan kontrak `Op`/`Event`. Input satu baris dan approval
+    minimal dibutuhkan agar turn dapat dijalankan pada 2.1; editor multiline dan paste ditunda ke 2.2/2.3. MSRV workspace
+    dinaikkan ke Rust 1.88 sesuai kebutuhan Ratatui; native CI 3 OS tetap menjadi verifikasi yang belum terpenuhi.
+33. **6 Des 2026 — Input TUI memakai Enter untuk baris baru dan Ctrl+Enter untuk submit; parsing tetap di crate.**
+    Editor dan riwayat berada di TUI; klasifikasi slash command/`!cmd` ada di `commands`, sedangkan pemicu dan format mention
+    serta indeks file yang menghormati `.gitignore` ada di `workspace` dan diekspos melalui fasad Core. Perintah `!cmd`
+    dikirim sebagai permintaan shell ke agent agar approval dan sandbox tetap berlaku; frontend tidak menjalankan proses
+    secara langsung. Built-in `/help`, `/clear`, dan `/exit` tetap lokal.
+34. **6 Des 2026 — Lampiran memakai `Attachment::{Document,Text}` dan `ContentBlock::Document`, bukan hanya catatan teks.**
+    `attachments` mengekstrak teks PDF/Word/Excel/CSV dan meresize gambar; core memilih PDF inline saat model dan provider
+    sama-sama mendukung, selain itu memakai teks ekstraksi. Mention file teks/kode tidak dijadikan lampiran agar isi file tidak
+    menggandakan konteks; agent membacanya lewat tool. Adapter OpenAI-compatible menolak `Document` secara eksplisit karena API
+    chat completions tidak menerima dokumen inline.
+35. **6 Des 2026 — Diff approval dihitung di tool pemodifikasi, bukan di TUI atau `ApprovalBroker`.** Hanya `write`, `edit`, dan
+    `apply_patch` yang memiliki isi sebelum/sesudah; diff diteruskan sebagai parameter opsional `ToolApprovalHandler` dan
+    `Event::ApprovalRequested`, lalu dirender TUI dengan gaya baris tanpa mengubah kontrak `PermissionRequest`. Picker model/sesi
+    dan resume adalah fitur sesi TUI: resume memuat ulang runner dengan model tercatat dan memuat riwayat dari SQLite;
+    picker model tidak menulis konfigurasi global.

@@ -315,6 +315,7 @@ fn searchable_text(content: &[ContentBlock]) -> String {
                 parts.push(text.clone());
             }
             ContentBlock::Image { .. } => {}
+            ContentBlock::Document { filename, .. } => parts.push(filename.clone()),
             ContentBlock::ToolUse { name, input, .. } => {
                 parts.push(name.clone());
                 collect_searchable_value(input, &mut parts);

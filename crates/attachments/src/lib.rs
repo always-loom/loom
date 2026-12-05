@@ -5,3 +5,152 @@ pub mod limits;
 pub mod office;
 pub mod path_resolver;
 pub mod pdf;
+
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+pub type Result<T> = std::result::Result<T, AttachmentError>;
+
+#[derive(Debug, Error)]
+pub enum AttachmentError {
+    #[error("attachment path is unavailable: {0}")]
+    Path(String),
+    #[error("attachment is too large ({size} bytes; limit is {limit} bytes)")]
+    TooLarge { size: u64, limit: u64 },
+    #[error("unsupported or invalid attachment: {0}")]
+    Invalid(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PreparedAttachment {
+    Image {
+        mime: String,
+        data: Vec<u8>,
+    },
+    Pdf {
+        mime: String,
+        filename: String,
+        data: Vec<u8>,
+        extracted_text: String,
+    },
+    Text {
+        filename: String,
+        content: String,
+    },
+    Reference {
+        path: PathBuf,
+    },
+}
+
+pub fn prepare_file(
+    path: impl AsRef<std::path::Path>,
+    workspace_root: impl AsRef<std::path::Path>,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
+    let path = path_resolver::resolve_workspace_file(workspace_root, path)?;
+    let metadata = std::fs::metadata(&path)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    limits.validate_file_size(metadata.len())?;
+    if !metadata.is_file() {
+        return Err(AttachmentError::Path(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+
+    let bytes = read_bounded(&path, limits.max_file_bytes)?;
+    let filename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "attachment".into());
+    match detect::detect(&path) {
+        detect::AttachmentKind::Image { mime: _ } => Ok(PreparedAttachment::Image {
+            mime: "image/png".into(),
+            data: image_resize::resize_image(
+                &bytes,
+                limits.max_image_dimension,
+                limits.max_image_pixels,
+                limits.max_image_bytes,
+            )?,
+        }),
+        detect::AttachmentKind::Pdf => {
+            let extracted_text = pdf::extract_text(&bytes, limits.max_text_chars)?;
+            Ok(PreparedAttachment::Pdf {
+                mime: "application/pdf".into(),
+                filename,
+                data: bytes,
+                extracted_text,
+            })
+        }
+        detect::AttachmentKind::Word => Ok(PreparedAttachment::Text {
+            filename,
+            content: office::extract_word_text(&bytes, limits.max_text_chars)?,
+        }),
+        detect::AttachmentKind::Spreadsheet => Ok(PreparedAttachment::Text {
+            filename,
+            content: office::extract_spreadsheet_text(&path, limits)?,
+        }),
+        detect::AttachmentKind::Csv => Ok(PreparedAttachment::Text {
+            filename,
+            content: office::extract_csv_text(&bytes, limits.max_text_chars)?,
+        }),
+        detect::AttachmentKind::Text => Ok(PreparedAttachment::Text {
+            filename,
+            content: text::extract_text(&bytes, limits.max_text_chars)?,
+        }),
+        detect::AttachmentKind::Unsupported => Ok(PreparedAttachment::Reference { path }),
+    }
+}
+
+fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    if bytes.len() as u64 > limit {
+        return Err(AttachmentError::TooLarge {
+            size: bytes.len() as u64,
+            limit,
+        });
+    }
+    Ok(bytes)
+}
+
+pub mod text {
+    use crate::{AttachmentError, Result};
+
+    pub fn extract_text(bytes: &[u8], max_chars: usize) -> Result<String> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|error| AttachmentError::Invalid(format!("text is not UTF-8: {error}")))?;
+        Ok(truncate(text, max_chars))
+    }
+
+    pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
+        let mut chars = text.chars();
+        let prefix = chars.by_ref().take(max_chars).collect::<String>();
+        if chars.next().is_some() {
+            format!("{prefix}\n[Attachment text truncated]")
+        } else {
+            prefix
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn caps_extracted_text_at_character_boundaries() {
+            assert_eq!(
+                extract_text("a🦀c".as_bytes(), 2).unwrap(),
+                "a🦀\n[Attachment text truncated]"
+            );
+            assert!(extract_text(&[0xff], 10).is_err());
+        }
+    }
+}

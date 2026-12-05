@@ -27,6 +27,11 @@ impl CompactionPlan {
                         ContentBlock::Image { mime, .. } => {
                             serde_json::json!({"type": "image", "mime": mime, "payload": "[omitted]"})
                         }
+                        ContentBlock::Document { filename, .. } => serde_json::json!({
+                            "type": "document",
+                            "filename": filename,
+                            "payload": "[omitted]"
+                        }),
                         ContentBlock::ToolUse { id, name, input } => {
                             serde_json::json!({"type": "tool_use", "id": id, "name": name, "input": input})
                         }
@@ -86,6 +91,9 @@ pub fn estimate_prompt_tokens(
             let block_tokens = match block {
                 ContentBlock::Text { text } => estimate_tokens(text),
                 ContentBlock::Image { mime, .. } => estimate_tokens(mime).saturating_add(1),
+                ContentBlock::Document { mime, filename, .. } => estimate_tokens(mime)
+                    .saturating_add(estimate_tokens(filename))
+                    .saturating_add(1),
                 ContentBlock::ToolUse { id, name, input } => estimate_tokens(id)
                     .saturating_add(estimate_tokens(name))
                     .saturating_add(estimate_tokens(&input.to_string())),

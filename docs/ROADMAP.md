@@ -63,23 +63,30 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock) dan CI native 3 OS hijau.
 
 ## Fase 2 — TUI
-- [ ] **2.1 tui dasar**: ratatui; render `Event` streaming; `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`.
-- [ ] **2.2 input**: editor multi-baris, riwayat, `@` picker (`workspace/file_index`, fuzzy), `!cmd`, slash commands.
-- [ ] **2.3 copy/paste** (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
-  - [ ] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
+- [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
+      `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`; input satu baris dan pilihan approval tool.
+- [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
+      (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
+- [ ] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
+  - [x] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
         fallback; `Enter` di dalam burst = newline), sanitasi paste. *Selesai bila*: tes dengan waktu palsu.
-  - [ ] 2.3b model seleksi (sel layar → rentang teks sumber; wrap, karakter lebar, klik 2x/3x). *Selesai bila*: tes tanpa terminal.
-  - [ ] 2.3c `clipboard`: backend native (arboard) + OSC 52 dengan allowlist dari env + rantai fallback + toast hasil;
+  - [x] 2.3b model seleksi (sel layar → rentang teks sumber; wrap, karakter lebar, klik 2x/3x). *Selesai bila*: tes tanpa terminal.
+  - [x] 2.3c `clipboard`: backend native (arboard) + OSC 52 dengan allowlist dari env + rantai fallback + toast hasil;
         `Ctrl+C` salin/interupsi/keluar 2x; `/copy`. *Selesai bila*: tes rantai fallback dengan backend palsu.
-  - [ ] 2.3d `paste`: placeholder `[Pasted ~N lines]`, `Ctrl+V` membaca clipboard (file list → gambar → teks), `platform::paths`
+  - [x] 2.3d `paste`: placeholder `[Pasted ~N lines]`, `Ctrl+V` membaca clipboard (file list → gambar → teks), `platform::paths`
         menjadi `@path`. *Selesai bila*: tes per `PathStyle`.
-  - [ ] 2.3e gambar: `Alt+V`, `/paste-image`, pipeline RGBA→PNG→resize, peringatan kapabilitas model.
-  - [ ] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
+  - [x] 2.3e gambar: `Alt+V`, `/paste-image`, pipeline RGBA→PNG→resize, peringatan kapabilitas model.
+  - [x] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
   - [ ] 2.3g **uji manual** di macOS, Windows, Linux, SSH, tmux (daftar di `docs/KEYBINDINGS.md` §10) — dijalankan manusia;
         agent tidak boleh mencentang ini sendiri.
-- [ ] **2.4 lampiran**: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
+- [x] **2.4 lampiran** *(implementasi lokal selesai; uji manual lintas OS menyusul bersama 2.3g)*: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
       `image_chip`, peringatan kapabilitas model. Jalur gambar: lihat 2.3e dan `docs/KEYBINDINGS.md` §5.
-- [ ] **2.5 dialog**: approval + `diff_view`, picker sesi/model, resume.
+      `Attachment`/`ContentBlock` memuat `Document` dan `Text`: PDF dikirim inline hanya bila model dan provider mendukung,
+      selain itu teks hasil ekstraksi; Word/Excel/CSV menjadi teks. Mention file teks/kode tetap dibaca lewat tool agar
+      tidak menggandakan isi ke konteks.
+- [x] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
+      (diff dihitung tool `write`/`edit`/`apply_patch` lalu dikirim lewat `Event::ApprovalRequested`), picker sesi/model,
+      dan resume yang memuat riwayat serta model tercatat.
 
 ## Fase 3 — Ekstensibilitas
 - [ ] **3.1 mcp**: client stdio + HTTP (`list_tools`, `call_tool`, prompts/resources), `manager`, OAuth untuk server remote. Windows: resolusi executable lewat PATHEXT (`npx.cmd`), escaping argumen `.cmd`/`.bat`,

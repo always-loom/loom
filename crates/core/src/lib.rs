@@ -2,10 +2,23 @@
 
 use async_trait::async_trait;
 use loom_agent::{AgentConfig, AgentMode, AgentRunner, OutboundRequestGuard, SharedSessionStore};
-use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader};
+use loom_attachments::{
+    detect::{detect, AttachmentKind},
+    limits::AttachmentLimits,
+    path_resolver::resolve_mentions,
+    PreparedAttachment,
+};
+use loom_clipboard::{
+    backend::{
+        copy_with_fallback, paste_with_fallback, ClipboardContent, CopyOutcome, NativeClipboard,
+    },
+    image::encode_resized_png,
+    osc52,
+};
+use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, TuiConfig};
 use loom_models::{Catalog, ModelInfo};
 use loom_platform::{dirs::loom_home, os::Os};
-use loom_protocol::{ChatRequest, LoomError, Result};
+use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
 use loom_provider::{
     anthropic::AnthropicProvider, openai::OpenAiProvider, LlmProvider, ProviderRegistry,
 };
@@ -14,8 +27,11 @@ use loom_sandbox::SandboxPolicy;
 use loom_security::secrets::SecretScanner;
 use loom_session::{NewSession, SessionError, SessionStore};
 use loom_tools::registry::ToolRegistry;
+use loom_workspace::file_index::FileIndex;
 use std::{
+    collections::HashMap,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -24,7 +40,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
+pub use loom_clipboard::paste::PasteBuffer;
+pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
+pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
+
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Core components ready to create agent sessions.
 pub struct Core {
@@ -35,11 +57,39 @@ pub struct Core {
     store: SharedSessionStore,
     guard: Arc<dyn OutboundRequestGuard>,
     sandbox_policy: SandboxPolicy,
+    file_index: Arc<FileIndex>,
+    tui_config: TuiConfig,
+    config: Config,
+    clipboard: Mutex<NativeClipboard>,
+    doctor_report: Vec<DoctorCheck>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClipboardPaste {
+    Text(String),
+    Image(Vec<u8>),
+}
+
+/// One saved session shown by the session picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
+    pub model: Option<String>,
+    pub updated_at: i64,
+}
+
+/// A resumed session plus the history needed to repaint the transcript.
+pub struct ResumedCoreSession {
+    pub session: CoreSession,
+    pub model: String,
+    pub messages: Vec<loom_protocol::Message>,
 }
 
 /// Runtime session used by the REPL and one-shot execution.
 pub struct CoreSession {
     session_id: String,
+    model: String,
     handle: SessionHandle,
 }
 
@@ -48,12 +98,240 @@ impl CoreSession {
         &self.session_id
     }
 
+    pub fn model_id(&self) -> &str {
+        &self.model
+    }
+
     pub fn handle(&self) -> &SessionHandle {
         &self.handle
     }
 }
 
 impl Core {
+    pub fn bracketed_paste_supported(&self) -> bool {
+        !matches!(Os::current(), Some(Os::Windows) | None)
+    }
+
+    pub fn input_normalizer(&self, bracketed_paste: bool) -> InputNormalizer {
+        InputNormalizer::new(
+            self.tui_config.paste_burst_enabled(bracketed_paste),
+            std::time::Duration::from_millis(10),
+            3,
+        )
+    }
+
+    pub fn resolve_pasted_paths(&self, text: &str) -> Option<String> {
+        let style = Os::current()?.path_style();
+        let paths =
+            loom_clipboard::paste::resolve_workspace_paths(text, &self.workspace_root, style)?;
+        Some(self.format_path_mentions(paths))
+    }
+
+    fn format_path_mentions(&self, paths: Vec<PathBuf>) -> String {
+        paths
+            .iter()
+            .map(|path| self.format_file_mention(&path.to_string_lossy()))
+            .collect::<String>()
+    }
+
+    pub fn tui_config(&self) -> &TuiConfig {
+        &self.tui_config
+    }
+
+    pub fn model_supports_images(&self) -> bool {
+        self.model.supports_images && self.provider.capabilities().images
+    }
+
+    /// Whether the active model and provider can accept inline document attachments (e.g. PDFs).
+    pub fn model_supports_pdf(&self) -> bool {
+        self.model.supports_pdf && self.provider.capabilities().pdf
+    }
+
+    /// Prepare `@path` mentions in `text` as attachments.
+    ///
+    /// Large or unreadable files are reported as warnings and skipped; the remaining mentions stay
+    /// available to the agent as plain text so it can read them with a tool.
+    pub fn prepare_mentions(&self, text: &str) -> (Vec<Attachment>, Vec<String>) {
+        let limits = AttachmentLimits::default();
+        let mut attachments = Vec::new();
+        let mut warnings = Vec::new();
+        for path in resolve_mentions(text, &self.workspace_root) {
+            if !should_prepare_attachment(&path) {
+                continue;
+            }
+            match loom_attachments::prepare_file(&path, &self.workspace_root, &limits) {
+                Ok(prepared) => {
+                    let attachment = self.attachment_from_prepared(prepared);
+                    if matches!(attachment, Attachment::Image { .. })
+                        && !self.model_supports_images()
+                    {
+                        warnings.push(format!(
+                            "Skipped attachment {}: the active model does not accept images",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                    attachments.push(attachment);
+                }
+                Err(error) => {
+                    warnings.push(format!("Skipped attachment {}: {error}", path.display()))
+                }
+            }
+        }
+        (attachments, warnings)
+    }
+
+    fn attachment_from_prepared(&self, prepared: PreparedAttachment) -> Attachment {
+        map_prepared_attachment(prepared, self.model_supports_pdf())
+    }
+
+    pub fn tui_doctor_report(&self) -> Vec<DoctorCheck> {
+        let mut checks = self.doctor_report.clone();
+        let environment = std::env::vars().collect::<HashMap<_, _>>();
+        let terminal_environment = environment
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let terminal = loom_platform::terminal::detect_terminal(&terminal_environment);
+        checks.push(DoctorCheck {
+            name: "terminal".into(),
+            status: CheckStatus::Pass,
+            detail: format!(
+                "OS: {}; arch: {}; program: {}; TERM: {}; SSH: {}; multiplexer: {}",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                terminal.program.as_deref().unwrap_or("unknown"),
+                terminal.term.as_deref().unwrap_or("unknown"),
+                terminal.is_ssh,
+                terminal.is_multiplexed
+            ),
+        });
+        let bracketed_paste = self.bracketed_paste_supported();
+        checks.push(DoctorCheck {
+            name: "paste input".into(),
+            status: CheckStatus::Pass,
+            detail: format!(
+                "bracketed paste: {}; paste burst: {}",
+                bracketed_paste,
+                self.tui_config.paste_burst_enabled(bracketed_paste)
+            ),
+        });
+        let mut native = NativeClipboard::new();
+        let native_status = match native.is_available() {
+            Ok(()) => "available".to_owned(),
+            Err(error) => format!("unavailable ({error})"),
+        };
+        let native_available = native_status == "available";
+        let osc52_available = self.tui_config.osc52_enabled()
+            && osc52::is_allowed(&environment, self.tui_config.osc52_always());
+        let keyboard_enhancement = match crossterm::terminal::supports_keyboard_enhancement() {
+            Ok(true) => "supported, disabled".to_owned(),
+            Ok(false) => "unsupported".to_owned(),
+            Err(error) => format!("could not be queried ({error})"),
+        };
+        checks.push(DoctorCheck {
+            name: "clipboard".into(),
+            status: if native_available || osc52_available {
+                CheckStatus::Pass
+            } else {
+                CheckStatus::Warning
+            },
+            detail: format!(
+                "native: {native_status}; OSC 52: {}; keyboard enhancement: {keyboard_enhancement}",
+                if osc52_available {
+                    "allowed by terminal/config"
+                } else {
+                    "disabled or terminal not allowlisted"
+                }
+            ),
+        });
+        checks.push(DoctorCheck {
+            name: "image input".into(),
+            status: if self.model_supports_images() {
+                CheckStatus::Pass
+            } else {
+                CheckStatus::Warning
+            },
+            detail: if self.model_supports_images() {
+                "the active model accepts image attachments".into()
+            } else {
+                "the active model is not configured to accept image attachments".into()
+            },
+        });
+        checks
+    }
+
+    pub fn copy_text(&self, text: &str) -> CopyOutcome {
+        let environment = std::env::vars().collect::<HashMap<_, _>>();
+        let osc52_allowed = self.tui_config.osc52_enabled()
+            && osc52::is_allowed(&environment, self.tui_config.osc52_always());
+        let Ok(mut clipboard) = self.clipboard.lock() else {
+            return CopyOutcome {
+                method: None,
+                message: "Clipboard access failed because its lock is unavailable.".into(),
+            };
+        };
+        copy_with_fallback(
+            &mut *clipboard,
+            osc52_allowed,
+            &mut io::stdout().lock(),
+            text,
+            environment.contains_key("TMUX"),
+        )
+    }
+
+    pub fn save_copy_to_file(&self, text: &str) -> Result<PathBuf> {
+        save_copy_to_directory(&self.workspace_root, text)
+    }
+
+    pub fn paste_from_clipboard(&self) -> Result<ClipboardPaste> {
+        let mut clipboard = self
+            .clipboard
+            .lock()
+            .map_err(|_| LoomError::Internal("clipboard lock is poisoned".into()))?;
+        match paste_with_fallback(&mut *clipboard).map_err(LoomError::Internal)? {
+            ClipboardContent::Files(paths) => {
+                let paths = loom_clipboard::paste::resolve_workspace_file_paths(
+                    paths,
+                    &self.workspace_root,
+                )
+                .ok_or_else(|| {
+                    LoomError::Internal(
+                        "clipboard file paths must refer to existing files inside the workspace"
+                            .into(),
+                    )
+                })?;
+                Ok(ClipboardPaste::Text(self.format_path_mentions(paths)))
+            }
+            ClipboardContent::Image(image) => encode_resized_png(image, 2048)
+                .map(ClipboardPaste::Image)
+                .map_err(LoomError::Internal),
+            ClipboardContent::Text(text) => Ok(ClipboardPaste::Text(text)),
+        }
+    }
+
+    pub fn parse_user_input(&self, input: &str) -> InputCommand {
+        loom_commands::builtin::parse_input(input)
+    }
+
+    pub fn should_open_file_picker(&self, previous: Option<char>) -> bool {
+        loom_workspace::mentions::should_open_file_picker(previous)
+    }
+
+    pub fn format_file_mention(&self, path: &str) -> String {
+        loom_workspace::mentions::format_file_mention(path)
+    }
+
+    /// Search workspace paths for the TUI file picker.
+    pub async fn search_workspace_files(&self, query: String, limit: usize) -> Result<Vec<String>> {
+        let file_index = Arc::clone(&self.file_index);
+        tokio::task::spawn_blocking(move || file_index.search(&query, limit))
+            .await
+            .map_err(|error| {
+                LoomError::Internal(format!("workspace file search thread failed: {error}"))
+            })?
+    }
+
     /// Create a new session and store its metadata before accepting input.
     pub async fn new_session(&self, title: Option<String>) -> Result<CoreSession> {
         let session_id = next_session_id()?;
@@ -71,6 +349,7 @@ impl Core {
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = self.model.id.clone();
+        let current_model = model_id.clone();
         let store = Arc::clone(&self.store);
         let record_id = session_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -91,6 +370,130 @@ impl Core {
 
         Ok(CoreSession {
             session_id,
+            model: current_model,
+            handle: spawn_session(Arc::new(runner)),
+        })
+    }
+
+    /// Model identifiers available from the active configuration.
+    pub fn available_models(&self) -> Vec<String> {
+        let mut models = self.config.models.keys().cloned().collect::<Vec<_>>();
+        models.sort();
+        models
+    }
+
+    /// List saved sessions, newest first.
+    pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
+        let store = Arc::clone(&self.store);
+        let sessions = tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            store.list_sessions().map_err(session_error)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        Ok(sessions
+            .into_iter()
+            .map(|session| SessionSummary {
+                id: session.id,
+                title: session.title.unwrap_or_else(|| "Untitled session".into()),
+                model: session.model,
+                updated_at: session.updated_at,
+            })
+            .collect())
+    }
+
+    /// Resume a stored session with its recorded model and repaintable history.
+    pub async fn resume_session(&self, session_id: &str) -> Result<ResumedCoreSession> {
+        let store = Arc::clone(&self.store);
+        let requested = session_id.to_owned();
+        let resumed = tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            store.resume(&requested).map_err(session_error)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        let resumed = resumed
+            .ok_or_else(|| LoomError::Config(format!("session '{session_id}' was not found")))?;
+        let model_id = resumed
+            .session
+            .model
+            .clone()
+            .unwrap_or_else(|| self.model.id.clone());
+        let messages = resumed
+            .messages
+            .into_iter()
+            .map(|stored| stored.message)
+            .collect();
+        let session = self.open_session(session_id.to_owned(), &model_id).await?;
+        Ok(ResumedCoreSession {
+            session,
+            model: model_id,
+            messages,
+        })
+    }
+
+    /// Rebuild the runner for an existing session so the next turn uses `model_id`.
+    pub async fn session_with_model(
+        &self,
+        session_id: &str,
+        model_id: &str,
+    ) -> Result<CoreSession> {
+        let session = self.open_session(session_id.to_owned(), model_id).await?;
+        self.record_session_model(session_id, model_id).await?;
+        Ok(session)
+    }
+
+    async fn record_session_model(&self, session_id: &str, model_id: &str) -> Result<()> {
+        let store = Arc::clone(&self.store);
+        let id = session_id.to_owned();
+        let model = model_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let mut store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            let mut session = store
+                .get_session(&id)
+                .map_err(session_error)?
+                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))?;
+            session.model = Some(model);
+            store.update_session(&session).map_err(session_error)?;
+            Ok(())
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+    }
+
+    async fn open_session(&self, session_id: String, model_id: &str) -> Result<CoreSession> {
+        let model = if model_id == self.model.id {
+            self.model.clone()
+        } else {
+            Catalog::from_config(&self.config)
+                .get(model_id)
+                .cloned()
+                .ok_or_else(|| LoomError::Config(format!("model '{model_id}' is not registered")))?
+        };
+        let provider = if model.id == self.model.id {
+            Arc::clone(&self.provider)
+        } else {
+            build_provider(&self.config, &model.provider)?
+        };
+        let mut agent_config = AgentConfig::new(&session_id, &self.workspace_root, model);
+        agent_config.sandbox_policy = self.sandbox_policy;
+        agent_config.mode = AgentMode::Build;
+        let runner = AgentRunner::new(
+            provider,
+            Arc::clone(&self.tools),
+            Arc::clone(&self.store),
+            agent_config,
+            Arc::clone(&self.guard),
+        )?;
+        Ok(CoreSession {
+            session_id,
+            model: model_id.to_owned(),
             handle: spawn_session(Arc::new(runner)),
         })
     }
@@ -330,6 +733,7 @@ impl CoreBuilder {
     }
 
     pub fn build(self) -> Result<Core> {
+        let doctor_report = self.doctor_report();
         let workspace_root = fs::canonicalize(&self.workspace_root).map_err(|error| {
             LoomError::Config(format!(
                 "workspace {} could not be opened: {error}",
@@ -393,7 +797,9 @@ impl CoreBuilder {
             }
         };
 
+        let tui_config = self.config.tui.clone();
         Ok(Core {
+            file_index: Arc::new(FileIndex::new(workspace_root.clone())),
             workspace_root,
             model,
             provider,
@@ -401,6 +807,10 @@ impl CoreBuilder {
             store: Arc::new(Mutex::new(store)),
             guard,
             sandbox_policy: self.sandbox_policy,
+            tui_config,
+            config: self.config,
+            clipboard: Mutex::new(NativeClipboard::new()),
+            doctor_report,
         })
     }
 }
@@ -542,6 +952,73 @@ fn display_path(path: Option<&Path>) -> Option<String> {
     path.map(|path| path.display().to_string())
 }
 
+fn save_copy_to_directory(directory: &Path, text: &str) -> Result<PathBuf> {
+    for _ in 0..100 {
+        let sequence = NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!("loom-copy-{sequence}.txt"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(text.as_bytes()) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(LoomError::Internal(format!(
+                        "could not save response to {}: {error}",
+                        path.display()
+                    )));
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(LoomError::Internal(format!(
+                    "could not save response in the workspace: {error}"
+                )));
+            }
+        }
+    }
+    Err(LoomError::Internal(
+        "could not allocate a unique response filename".into(),
+    ))
+}
+
+fn should_prepare_attachment(path: &Path) -> bool {
+    !matches!(
+        detect(path),
+        AttachmentKind::Text | AttachmentKind::Unsupported
+    )
+}
+
+fn map_prepared_attachment(prepared: PreparedAttachment, supports_pdf: bool) -> Attachment {
+    match prepared {
+        PreparedAttachment::Image { mime, data } => Attachment::Image { mime, data },
+        PreparedAttachment::Pdf {
+            mime,
+            filename,
+            data,
+            extracted_text,
+        } => {
+            if supports_pdf {
+                Attachment::Document {
+                    mime,
+                    filename,
+                    data,
+                }
+            } else {
+                Attachment::Text {
+                    filename,
+                    content: extracted_text,
+                }
+            }
+        }
+        PreparedAttachment::Text { filename, content } => Attachment::Text { filename, content },
+        PreparedAttachment::Reference { path } => Attachment::File { path },
+    }
+}
+
 fn session_error(error: SessionError) -> LoomError {
     LoomError::Internal(format!("session store: {error}"))
 }
@@ -606,6 +1083,65 @@ provider = "ollama"
         let provider = build_provider(&config, "ollama").unwrap();
 
         assert_eq!(provider.name(), "openai-compatible");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn only_prepares_mentions_needing_conversion() {
+        assert!(should_prepare_attachment(Path::new("photo.png")));
+        assert!(should_prepare_attachment(Path::new("report.pdf")));
+        assert!(should_prepare_attachment(Path::new("budget.xlsx")));
+        assert!(should_prepare_attachment(Path::new("data.csv")));
+        assert!(!should_prepare_attachment(Path::new("src/main.rs")));
+        assert!(!should_prepare_attachment(Path::new("archive.bin")));
+    }
+
+    #[test]
+    fn maps_prepared_pdf_to_document_or_extracted_text() {
+        let pdf = || PreparedAttachment::Pdf {
+            mime: "application/pdf".into(),
+            filename: "report.pdf".into(),
+            data: vec![1, 2],
+            extracted_text: "hello".into(),
+        };
+        assert_eq!(
+            map_prepared_attachment(pdf(), true),
+            Attachment::Document {
+                mime: "application/pdf".into(),
+                filename: "report.pdf".into(),
+                data: vec![1, 2],
+            }
+        );
+        assert_eq!(
+            map_prepared_attachment(pdf(), false),
+            Attachment::Text {
+                filename: "report.pdf".into(),
+                content: "hello".into(),
+            }
+        );
+        assert_eq!(
+            map_prepared_attachment(
+                PreparedAttachment::Reference {
+                    path: PathBuf::from("archive.bin"),
+                },
+                true,
+            ),
+            Attachment::File {
+                path: PathBuf::from("archive.bin"),
+            }
+        );
+    }
+
+    #[test]
+    fn saves_copied_text_inside_workspace_without_overwriting() {
+        let directory =
+            std::env::temp_dir().join(format!("loom-core-copy-test-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let first = save_copy_to_directory(&directory, "response").unwrap();
+        let second = save_copy_to_directory(&directory, "another response").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(first).unwrap(), "response");
+        assert_eq!(fs::read_to_string(second).unwrap(), "another response");
         fs::remove_dir_all(directory).unwrap();
     }
 }

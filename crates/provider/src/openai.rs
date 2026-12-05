@@ -210,6 +210,11 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                         "url": format!("data:{mime};base64,{}", STANDARD.encode(data)),
                     }
                 })),
+                ContentBlock::Document { .. } => {
+                    return Err(LoomError::Provider(
+                        "OpenAI-compatible providers do not accept inline documents; send extracted text instead".into(),
+                    ));
+                }
                 ContentBlock::ToolUse { id, name, input } => {
                     if message.role != Role::Assistant {
                         return Err(LoomError::Provider(
@@ -447,6 +452,26 @@ mod tests {
         );
         assert_eq!(body["tools"][0]["function"]["parameters"]["type"], "object");
         assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn rejects_inline_documents_instead_of_dropping_them() {
+        let request = ChatRequest {
+            model: "local-model".into(),
+            messages: vec![Message::with_content(
+                Role::User,
+                vec![ContentBlock::Document {
+                    mime: "application/pdf".into(),
+                    filename: "report.pdf".into(),
+                    data: vec![1, 2, 3],
+                }],
+            )],
+            max_tokens: None,
+            temperature: None,
+            tools: Vec::new(),
+        };
+        let error = request_body(&request, true).unwrap_err();
+        assert!(error.to_string().contains("do not accept inline documents"));
     }
 
     #[test]

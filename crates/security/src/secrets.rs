@@ -39,6 +39,7 @@ impl SecretScanner {
             ContentBlock::ToolUse { input, .. } => self.contains_secret(&input.to_string()),
             ContentBlock::ToolResult { content, .. } => self.contains_secret(content),
             ContentBlock::Image { .. } => false,
+            ContentBlock::Document { .. } => false,
         })
     }
 }

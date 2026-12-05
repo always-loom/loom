@@ -11,9 +11,10 @@
 - Router model & fallback: crates/provider/router.rs, fallback.rs
 - Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)
-- @file / !cmd: frontends/tui/mentions.rs, input.rs
+- @file / !cmd: frontends/tui/{input,file_picker,mentions}.rs, crates/commands/src/builtin.rs, crates/workspace/src/{file_index,mentions}.rs, crates/core/src/lib.rs
 - Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs
-- Diff sebelum approval: crates/permission/diff.rs, frontends/tui/diff_view.rs
+- Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
+- Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
 - Output JSON/stream-json: frontends/cli/output.rs, frontends/exec/output.rs
 - LSP: crates/lsp, tool lsp_diagnostics
 - Memori lintas sesi: crates/memory
@@ -24,9 +25,9 @@
 - Git workflow: crates/git
 - Secret scan, audit log, batas biaya: crates/security
 - Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
-- Lampiran (gambar/PDF/office/path): crates/attachments, protocol/attachment.rs, tui/{paste,mentions,image_chip}.rs
+- Lampiran (gambar/PDF/office/path): crates/attachments, protocol/attachment.rs, tui/{paste,mentions,image_chip}.rs; pemetaan `Document`/`Text` di crate core
 - Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
-- Indeks file & .gitignore: crates/workspace
+- Indeks file & .gitignore: crates/workspace/src/file_index.rs
 - Log & redaksi: crates/logging
 - Doctor/setup/update: frontends/cli/{doctor_cmd,setup_cmd,update_cmd}.rs
 - Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs

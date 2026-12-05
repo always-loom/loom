@@ -21,6 +21,11 @@ pub enum ContentBlock {
         mime: String,
         data: Vec<u8>,
     },
+    Document {
+        mime: String,
+        filename: String,
+        data: Vec<u8>,
+    },
     ToolUse {
         id: String,
         name: String,

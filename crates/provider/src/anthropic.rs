@@ -198,6 +198,19 @@ fn content_block(block: &ContentBlock) -> Result<Value> {
                 "data": STANDARD.encode(data),
             }
         })),
+        ContentBlock::Document {
+            mime,
+            filename,
+            data,
+        } => Ok(json!({
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": mime,
+                "data": STANDARD.encode(data),
+            },
+            "title": filename,
+        })),
         ContentBlock::ToolUse { id, name, input } => Ok(json!({
             "type": "tool_use",
             "id": id,
@@ -364,6 +377,11 @@ mod tests {
                             mime: "image/png".into(),
                             data: vec![1, 2, 3],
                         },
+                        ContentBlock::Document {
+                            mime: "application/pdf".into(),
+                            filename: "report.pdf".into(),
+                            data: vec![4, 5],
+                        },
                     ],
                 ),
             ],
@@ -379,6 +397,12 @@ mod tests {
         assert_eq!(body["system"], "system prompt");
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][0]["content"][1]["source"]["data"], "AQID");
+        assert_eq!(
+            body["messages"][0]["content"][2]["source"]["media_type"],
+            "application/pdf"
+        );
+        assert_eq!(body["messages"][0]["content"][2]["title"], "report.pdf");
+        assert_eq!(body["messages"][0]["content"][2]["source"]["data"], "BAU=");
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
         assert_eq!(body["stream"], true);
     }

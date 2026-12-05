@@ -1,8 +1,8 @@
 //! Workspace file-writing tool with atomic replacement.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error, write_file_atomically,
-    Tool, ToolContext, ToolDefinition, ToolOutput,
+    diff_preview, ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error,
+    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::Result;
@@ -42,7 +42,24 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        context.authorize_file_write(NAME, &path).await?;
+        let preview = match tokio::fs::metadata(&path).await {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= 1_000_000 => {
+                match tokio::fs::read(&path).await {
+                    Ok(bytes) => String::from_utf8(bytes).ok().and_then(|before| {
+                        diff_preview(&arguments.path, &before, &arguments.content)
+                    }),
+                    Err(_) => None,
+                }
+            }
+            Ok(_) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                diff_preview(&arguments.path, "", &arguments.content)
+            }
+            Err(_) => None,
+        };
+        context
+            .authorize_file_write_preview(NAME, &path, preview)
+            .await?;
         match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => {
                 return Err(tool_error(NAME, "destination path is a directory"));

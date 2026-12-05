@@ -1,7 +1,19 @@
 # Input TUI: paste, copy, dan keybinding (lintas OS)
 
-Status: **desain yang sudah dicocokkan dengan sumber** (5 Des 2026); belum ada kodenya (ROADMAP 2.3).
+Status: implementasi lokal tersedia; **CI native tiga OS dan checklist manual §10 belum dijalankan**.
 Yang bertanda **[verifikasi manual]** berasal dari pengetahuan umum dan harus dicoba langsung di terminalnya.
+Implementasi menggunakan `loom-clipboard` untuk normalisasi, seleksi, resolusi path, clipboard native/OSC 52,
+dan normalisasi gambar. TUI mengaktifkan bracketed paste di Linux/macOS, mouse capture, serta burst detection
+di Windows/fallback. Clipboard file list hanya menjadi mention bila seluruh path adalah file di dalam workspace.
+
+Konfigurasi opsional:
+
+```toml
+[tui]
+paste_burst = "auto" # auto | off
+osc52 = "auto"       # auto | always | never
+copy_on_select = false
+```
 
 ## 1. Masalah yang harus diselesaikan
 
@@ -117,6 +129,9 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Batal seleksi / tutup dialog | `Esc` | |
 | Salin balasan terakhir | `/copy` | |
 | Pilih kata / baris | klik 2x / 3x | |
+| Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
+| Picker model | `/model`, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif |
+| Picker sesi / resume | `/resume`, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan |
 
 Opsional: bila `supports_keyboard_enhancement` benar, aktifkan protokol keyboard kitty agar `Ctrl+Shift+C/V` dan modifier lain
 terbedakan. **Jangan bergantung padanya.**
@@ -141,3 +156,5 @@ Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan
 - [ ] seleksi mouse + `Ctrl+C` menyalin; tanpa seleksi menginterupsi; 2x keluar
 - [ ] `/copy`; OSC 52 lewat SSH ke terminal lokal; perilaku di tmux
 - [ ] `/doctor` melaporkan kapabilitas dengan benar
+- [ ] approval file menampilkan diff yang sesuai; `y`/`s`/`n` bekerja
+- [ ] `/model` mengganti model sesi aktif; `/resume` memuat riwayat dan model tercatat

@@ -61,6 +61,9 @@ pub enum Event {
         call_id: String,
         tool: String,
         summary: String,
+        /// Unified diff preview for file mutations, when one is available.
+        #[serde(default)]
+        diff: Option<String>,
     },
     Usage {
         turn_id: u64,

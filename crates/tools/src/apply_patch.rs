@@ -35,6 +35,8 @@ struct Hunk {
 
 struct PreparedOperation {
     path: PathBuf,
+    display_path: String,
+    before: Option<String>,
     contents: Option<String>,
 }
 
@@ -64,7 +66,7 @@ impl Tool for ApplyPatchTool {
 
         for operation in operations {
             ensure_not_cancelled(context)?;
-            let (raw_path, target, contents) = match operation {
+            let (raw_path, target, before, contents) = match operation {
                 Operation::Add { path, contents } => {
                     let target = resolve_write_path(context, &path, NAME).await?;
                     if tokio::fs::try_exists(&target)
@@ -73,7 +75,7 @@ impl Tool for ApplyPatchTool {
                     {
                         return Err(tool_error(NAME, format!("file '{path}' already exists")));
                     }
-                    (path, target, Some(contents))
+                    (path, target, None, Some(contents))
                 }
                 Operation::Delete { path } => {
                     let target = resolve_existing_path(context, &path, NAME).await?;
@@ -84,13 +86,17 @@ impl Tool for ApplyPatchTool {
                     {
                         return Err(tool_error(NAME, "patch cannot delete a directory"));
                     }
-                    (path, target, None)
+                    let before = tokio::fs::read(&target)
+                        .await
+                        .ok()
+                        .and_then(|bytes| String::from_utf8(bytes).ok());
+                    (path, target, before, None)
                 }
                 Operation::Update { path, hunks } => {
                     let target = resolve_existing_path(context, &path, NAME).await?;
                     let original = read_text_file(context, &target, NAME).await?;
                     let updated = apply_hunks(&original, &hunks)?;
-                    (path, target, Some(updated))
+                    (path, target, Some(original), Some(updated))
                 }
             };
             if !seen.insert(target.clone()) {
@@ -101,12 +107,21 @@ impl Tool for ApplyPatchTool {
             }
             prepared.push(PreparedOperation {
                 path: target,
+                display_path: raw_path,
+                before,
                 contents,
             });
         }
 
         for operation in &prepared {
-            context.authorize_file_write(NAME, &operation.path).await?;
+            let diff = crate::diff_preview(
+                &operation.display_path,
+                operation.before.as_deref().unwrap_or_default(),
+                operation.contents.as_deref().unwrap_or_default(),
+            );
+            context
+                .authorize_file_write_preview(NAME, &operation.path, diff)
+                .await?;
         }
 
         for operation in &prepared {

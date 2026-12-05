@@ -22,6 +22,7 @@ impl ApprovalBroker {
         call_id: &str,
         tool: &str,
         summary: &str,
+        diff: Option<&str>,
     ) -> Approval {
         let (tx, rx) = oneshot::channel();
         self.lock().insert(call_id.to_string(), tx);
@@ -29,6 +30,7 @@ impl ApprovalBroker {
             call_id: call_id.to_string(),
             tool: tool.to_string(),
             summary: summary.to_string(),
+            diff: diff.map(str::to_owned),
         });
         let decision = tokio::select! {
             d = rx => d.unwrap_or(Approval::Deny),

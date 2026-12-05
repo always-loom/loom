@@ -159,12 +159,25 @@ impl ToolContext {
         &self.permissions
     }
 
-    pub(crate) async fn authorize_file_write(&self, tool: &str, path: &Path) -> Result<()> {
+    pub(crate) async fn authorize_file_write_preview(
+        &self,
+        tool: &str,
+        path: &Path,
+        diff: Option<String>,
+    ) -> Result<()> {
         let request = PermissionRequest::file(tool, PermissionAction::Write, path);
-        self.authorize_permission(request).await
+        self.authorize_permission_preview(request, diff).await
     }
 
     pub(crate) async fn authorize_permission(&self, request: PermissionRequest) -> Result<()> {
+        self.authorize_permission_preview(request, None).await
+    }
+
+    async fn authorize_permission_preview(
+        &self,
+        request: PermissionRequest,
+        diff: Option<String>,
+    ) -> Result<()> {
         if self.cancellation.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
@@ -180,7 +193,7 @@ impl ToolContext {
                 };
                 let decision = tokio::select! {
                     _ = self.cancellation.cancelled() => return Err(LoomError::Cancelled),
-                    decision = handler.request_approval(&request, &reason) => decision?,
+                    decision = handler.request_approval(&request, &reason, diff.as_deref()) => decision?,
                 };
                 if self.cancellation.is_cancelled() {
                     return Err(LoomError::Cancelled);
@@ -200,8 +213,19 @@ impl ToolContext {
 
 #[async_trait]
 pub trait ToolApprovalHandler: Send + Sync {
-    async fn request_approval(&self, request: &PermissionRequest, reason: &str)
-        -> Result<Approval>;
+    async fn request_approval(
+        &self,
+        request: &PermissionRequest,
+        reason: &str,
+        diff: Option<&str>,
+    ) -> Result<Approval>;
+}
+
+/// Build a unified diff preview for a file mutation, ignoring display-only failures.
+pub(crate) fn diff_preview(display_path: &str, before: &str, after: &str) -> Option<String> {
+    loom_permission::diff::unified_diff(Path::new(display_path), before, after)
+        .ok()
+        .filter(|diff| !diff.is_empty())
 }
 
 fn permission_error(request: &PermissionRequest, reason: String) -> LoomError {

@@ -170,9 +170,11 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
         |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
     )
     .await;
-    let Event::ApprovalRequested { call_id, .. } = approval else {
+    let Event::ApprovalRequested { call_id, diff, .. } = approval else {
         unreachable!()
     };
+    let diff = diff.expect("creating a file should include a diff preview");
+    assert!(diff.contains("+hello"), "unexpected diff: {diff}");
     session
         .submit(Op::ApprovalDecision {
             call_id,

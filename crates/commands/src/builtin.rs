@@ -1,1 +1,66 @@
-//! TODO: builtin
+//! Parsing untuk task, perintah shell, dan slash command bawaan.
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BuiltinCommand {
+    Help,
+    Clear,
+    Exit,
+    Unknown(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InputCommand {
+    Task(String),
+    ShellCommand(String),
+    EmptyShellCommand,
+    Builtin(BuiltinCommand),
+}
+
+pub fn parse_input(input: &str) -> InputCommand {
+    let input = input.trim();
+    if input.starts_with('/') {
+        return InputCommand::Builtin(match input {
+            "/help" => BuiltinCommand::Help,
+            "/clear" => BuiltinCommand::Clear,
+            "/exit" | "/quit" => BuiltinCommand::Exit,
+            other => BuiltinCommand::Unknown(other.to_owned()),
+        });
+    }
+
+    if let Some(command) = input.strip_prefix('!') {
+        let command = command.trim();
+        return if command.is_empty() {
+            InputCommand::EmptyShellCommand
+        } else {
+            InputCommand::ShellCommand(command.to_owned())
+        };
+    }
+
+    InputCommand::Task(input.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_tasks_shell_commands_and_builtin_slash_commands() {
+        assert_eq!(
+            parse_input("  explain this  "),
+            InputCommand::Task("explain this".into())
+        );
+        assert_eq!(
+            parse_input("!cargo test"),
+            InputCommand::ShellCommand("cargo test".into())
+        );
+        assert_eq!(parse_input("!  "), InputCommand::EmptyShellCommand);
+        assert_eq!(
+            parse_input("/quit"),
+            InputCommand::Builtin(BuiltinCommand::Exit)
+        );
+        assert_eq!(
+            parse_input("/unknown"),
+            InputCommand::Builtin(BuiltinCommand::Unknown("/unknown".into()))
+        );
+    }
+}

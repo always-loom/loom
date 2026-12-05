@@ -106,8 +106,9 @@ pub async fn run_turn(
                 call_id,
                 tool,
                 summary,
+                diff,
             } => {
-                let decision = request_approval(tool, summary).await?;
+                let decision = request_approval(tool, summary, diff.as_deref()).await?;
                 handle
                     .submit(Op::ApprovalDecision {
                         call_id: call_id.clone(),
@@ -156,15 +157,19 @@ enum Next {
     Interrupt(std::io::Result<()>),
 }
 
-async fn request_approval(tool: &str, summary: &str) -> Result<Approval> {
+async fn request_approval(tool: &str, summary: &str, diff: Option<&str>) -> Result<Approval> {
     if !io::stdin().is_terminal() {
         eprintln!("Approval for {tool} denied: stdin is not an interactive terminal.");
         return Ok(Approval::Deny);
     }
     let tool = tool.to_owned();
     let summary = summary.to_owned();
+    let diff = diff.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         eprintln!("{tool}: {summary}");
+        if let Some(diff) = diff {
+            eprintln!("{diff}");
+        }
         eprint!("Allow? [y]es / [s]ession / [n]o: ");
         io::stderr().flush().map_err(|error| {
             LoomError::Internal(format!("failed to write approval prompt: {error}"))

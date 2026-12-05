@@ -5,7 +5,7 @@ members = ["crates/*", "frontends/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -24,9 +24,12 @@ tokio-util = { version = "0.7", default-features = false }
 async-trait = "0.1"
 base64 = "0.23"
 command-group = "5"
+crossterm = { version = "0.29", features = ["bracketed-paste", "event-stream", "osc52"] }
 glob = "0.3"
+ignore = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
 regex = "1"
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -38,6 +41,15 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 walkdir = "2"
 which = "8"
 landlock = "0.4"
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+pdf-extract = "0.12"
+calamine = "0.39"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42"
+csv = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+unicode-width = "0.2"
+unicode-segmentation = "1.13"
 
 # --- internal ---
 loom-acp = { path = "crates/acp" }

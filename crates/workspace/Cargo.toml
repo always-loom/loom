@@ -10,3 +10,4 @@ workspace = true
 [dependencies]
 loom-protocol = { workspace = true }
 loom-platform = { workspace = true }
+ignore = { workspace = true }

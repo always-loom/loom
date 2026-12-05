@@ -1,8 +1,8 @@
 //! Text-replacement edit tool that requires exactly one match.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path, tool_error,
-    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+    diff_preview, ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path,
+    tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::Result;
@@ -67,7 +67,10 @@ impl Tool for EditTool {
 
         ensure_not_cancelled(context)?;
         let updated = contents.replacen(&old_text, &new_text, 1);
-        context.authorize_file_write(NAME, &path).await?;
+        let preview = diff_preview(&arguments.path, &contents, &updated);
+        context
+            .authorize_file_write_preview(NAME, &path, preview)
+            .await?;
         write_file_atomically(context, &path, updated.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
             "File '{}' was updated successfully.",

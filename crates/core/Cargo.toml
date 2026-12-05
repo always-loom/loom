@@ -41,3 +41,4 @@ loom-lsp = { workspace = true }
 loom-acp = { workspace = true }
 loom-platform = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+crossterm = { workspace = true }

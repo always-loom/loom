@@ -119,6 +119,7 @@ pub struct Config {
     pub profiles: BTreeMap<String, ProfileConfig>,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub models: BTreeMap<String, ModelConfig>,
+    pub tui: TuiConfig,
 }
 
 impl Default for Config {
@@ -131,6 +132,59 @@ impl Default for Config {
             profiles: BTreeMap::new(),
             providers: BTreeMap::new(),
             models: BTreeMap::new(),
+            tui: TuiConfig::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteBurstMode {
+    #[default]
+    Auto,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Osc52Mode {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TuiConfig {
+    pub paste_burst: PasteBurstMode,
+    pub osc52: Osc52Mode,
+    pub copy_on_select: bool,
+}
+
+impl TuiConfig {
+    pub fn paste_burst_enabled(&self, bracketed_paste: bool) -> bool {
+        match self.paste_burst {
+            PasteBurstMode::Auto => !bracketed_paste,
+            PasteBurstMode::Off => false,
+        }
+    }
+
+    pub fn osc52_enabled(&self) -> bool {
+        self.osc52 != Osc52Mode::Never
+    }
+
+    pub fn osc52_always(&self) -> bool {
+        self.osc52 == Osc52Mode::Always
+    }
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            paste_burst: PasteBurstMode::Auto,
+            osc52: Osc52Mode::Auto,
+            copy_on_select: false,
         }
     }
 }
@@ -290,6 +344,7 @@ impl Config {
             profiles: raw.profiles,
             providers,
             models: raw.models,
+            tui: raw.tui,
         })
     }
 }
@@ -303,6 +358,7 @@ struct RawConfig {
     providers: BTreeMap<String, RawProviderConfig>,
     models: BTreeMap<String, ModelConfig>,
     profiles: BTreeMap<String, ProfileConfig>,
+    tui: TuiConfig,
 }
 
 impl Default for RawConfig {
@@ -314,6 +370,7 @@ impl Default for RawConfig {
             providers: BTreeMap::new(),
             models: BTreeMap::new(),
             profiles: BTreeMap::new(),
+            tui: TuiConfig::default(),
         }
     }
 }
@@ -513,5 +570,53 @@ output_usd_per_mtok = 3.0
             .unwrap_err();
         assert!(error.to_string().contains("project configuration"));
         assert!(error.to_string().contains("integer"));
+    }
+
+    #[test]
+    fn loads_tui_clipboard_settings_and_keeps_safe_defaults() {
+        let defaults = ConfigLoader::new(ConfigPaths::default())
+            .load_with_env(&Environment::new())
+            .unwrap();
+        assert_eq!(defaults.tui, TuiConfig::default());
+
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join("loom.toml"),
+            r#"
+version = 1
+
+[tui]
+paste_burst = "off"
+osc52 = "always"
+copy_on_select = true
+"#,
+        )
+        .unwrap();
+        let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&Environment::new())
+            .unwrap();
+
+        assert_eq!(config.tui.paste_burst, PasteBurstMode::Off);
+        assert_eq!(config.tui.osc52, Osc52Mode::Always);
+        assert!(config.tui.copy_on_select);
+    }
+
+    #[test]
+    fn rejects_unknown_tui_clipboard_modes() {
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join("loom.toml"),
+            "version = 1\n[tui]\nosc52 = \"unknown\"\n",
+        )
+        .unwrap();
+
+        let error = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&Environment::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("osc52"));
     }
 }

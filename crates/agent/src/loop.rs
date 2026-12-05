@@ -598,6 +598,7 @@ impl ToolApprovalHandler for RuntimeToolApproval {
         &self,
         request: &PermissionRequest,
         reason: &str,
+        diff: Option<&str>,
     ) -> Result<Approval> {
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
@@ -619,6 +620,7 @@ impl ToolApprovalHandler for RuntimeToolApproval {
                 &call_id,
                 &request.tool,
                 &summary,
+                diff,
             )
             .await)
     }
@@ -775,7 +777,9 @@ fn preserve_tool_call_pairs(plan: &mut CompactionPlan, history: &[Message]) {
                     ContentBlock::ToolResult { tool_call_id, .. } => {
                         open_calls.remove(tool_call_id);
                     }
-                    ContentBlock::Text { .. } | ContentBlock::Image { .. } => {}
+                    ContentBlock::Text { .. }
+                    | ContentBlock::Image { .. }
+                    | ContentBlock::Document { .. } => {}
                 }
             }
         }
@@ -802,6 +806,29 @@ impl AgentRunner {
                         )));
                     }
                     content.push(ContentBlock::Image { mime, data });
+                }
+                Attachment::Document {
+                    mime,
+                    filename,
+                    data,
+                } => {
+                    if !self.config.model.supports_pdf || !self.provider.capabilities().pdf {
+                        return Err(LoomError::Config(format!(
+                            "model '{}' or provider '{}' does not support document attachments",
+                            self.config.model.id,
+                            self.provider.name()
+                        )));
+                    }
+                    content.push(ContentBlock::Document {
+                        mime,
+                        filename,
+                        data,
+                    });
+                }
+                Attachment::Text { filename, content: text } => {
+                    content.push(ContentBlock::Text {
+                        text: format!("Attached file '{filename}':\n\n{text}"),
+                    });
                 }
                 Attachment::File { path } => content.push(ContentBlock::Text {
                     text: format!(

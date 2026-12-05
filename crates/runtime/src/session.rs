@@ -188,7 +188,14 @@ mod tests {
                 Mode::AskApproval => {
                     let d = ctx
                         .approvals
-                        .request(&ctx.events, &ctx.cancel, "c1", "shell", "rm -rf build")
+                        .request(
+                            &ctx.events,
+                            &ctx.cancel,
+                            "c1",
+                            "shell",
+                            "rm -rf build",
+                            None,
+                        )
                         .await;
                     let text = if d == Approval::Deny {
                         "denied"
