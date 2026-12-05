@@ -46,9 +46,14 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       *Selesai bila*: tes snapshot prompt; compaction terpicu oleh `should_compact`.
 - [x] **1.6 session store**: CRUD di atas `migrations` (rusqlite), `history`, `cost`, `resume`, `export`.
       *Selesai bila*: tes DB in-memory; FTS5 mencari pesan; resume memuat riwayat.
-- [ ] **1.7 agent loop**: `TurnRunner` nyata: LLM → tool call (paralel bila aman) → hasil → ulang; kirim `Event`;
+- [x] **1.7 agent loop**: `TurnRunner` nyata: LLM → tool call → hasil → ulang; kirim `Event`;
       hormati `cancel`; catat `Usage`; mode `build`/`plan`; `plan_approval`.
-      *Selesai bila*: tes integrasi di `tests/integration` dengan `provider::mock` (tanpa jaringan).
+      Implementasi: tool dijalankan serial agar operasi yang mengubah workspace tidak paralel; approval tool
+      dijembatani ke `ApprovalBroker`; compaction meringkas lewat provider dan mengganti riwayat secara atomik.
+      Setiap request provider (termasuk compaction) wajib melewati `OutboundRequestGuard`; tidak ada guard permisif
+      bawaan karena implementasi scanner di `security` menunggu roadmap 4.5. Tes integrasi tanpa jaringan memakai
+      `provider::mock` di `crates/agent/tests/turn_loop.rs`.
+      *Selesai bila*: tes integrasi dengan `provider::mock` lulus.
 - [ ] **1.8 core + cli**: `core` merakit semuanya; `loom` (REPL sederhana), `loom exec "tugas"`,
       `--output-format json|stream-json`, `loom auth|config|doctor`.
       *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock).

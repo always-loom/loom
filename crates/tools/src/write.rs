@@ -42,7 +42,7 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        context.authorize_file_write(NAME, &path)?;
+        context.authorize_file_write(NAME, &path).await?;
         match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => {
                 return Err(tool_error(NAME, "path tujuan adalah direktori"));

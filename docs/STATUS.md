@@ -12,30 +12,33 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
 | Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages, OpenAI-compatible, parser SSE, HTTP error mapping, retry | 26 |
 | Retry provider | `crates/provider/src/retry.rs` | backoff, Retry-After, klasifikasi error, batal; termasuk dalam total tes provider | — |
-| Session store | `crates/session` | migrasi v1-v3, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, resume, ekspor JSON | 16 |
+| Session store | `crates/session` | migrasi v1-v3, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses | 17 |
 | Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi | 10 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval, sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 28 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
+| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten; request provider wajib melewati outbound guard | 12 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **146 tes lulus**. Diverifikasi di Linux dengan Rust 1.100.1 dan dependensi terbaru per 5 Des 2026
-(`just check` lulus setelah implementasi 1.6). Implementasi permission dan sandbox 1.4 lulus tes lokal;
+Total: **160 tes lulus** setelah implementasi 1.7. Diverifikasi di Linux dengan Rust 1.100.1
+(`just check` mencakup fmt, clippy, dan seluruh tes workspace). Implementasi permission dan sandbox 1.4 lulus tes lokal;
 roadmap 1.3 dan 1.4 tetap menunggu CI native tiga OS.
-`just platforms` memeriksa Windows GNU dan dua target macOS dari Linux; provider tidak
-termasuk karena backend TLS `aws-lc-sys` memerlukan compiler C target. Roadmap 1.0 dianggap selesai sesuai
+`just platforms` memeriksa Windows GNU dan dua target macOS dari Linux; provider, session, dan dependennya
+(termasuk agent) dikecualikan karena backend TLS serta SQLite bundled memerlukan compiler C target.
+Roadmap 1.0 dianggap selesai sesuai
 keputusan pemilik, sedangkan roadmap 1.2 selesai berdasarkan tes dan cross-check; CI native tiga OS tidak
 dijalankan dalam sesi ini dan perilaku native macOS/Windows belum diverifikasi.
 
 ## Masih stub (satu baris `//! TODO`)
 
-Semua modul lain. Contoh penting berikutnya: `provider/{gemini,ollama,cache,fallback,router}`,
+`agent/{parallel,subagent}` (roadmap 4.2), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
+`provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
-`agent/*`, seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
+seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
 
 ## Celah yang sudah diketahui
 
@@ -54,10 +57,12 @@ Semua modul lain. Contoh penting berikutnya: `provider/{gemini,ollama,cache,fall
 - Copy/paste TUI sudah didesain (`docs/KEYBINDINGS.md`) tetapi belum ada kodenya. Angka burst (10 ms / 3 karakter) hanya titik awal
   dan harus diukur di Windows asli. Perilaku `Ctrl+V` di Windows Terminal/konsol legacy dan paste di tmux **belum diverifikasi**.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
-- Approval policy sudah menyediakan `resolve` sekali/sesi, tetapi integrasi pemintaannya dengan `ApprovalBroker`
-  menunggu agent loop roadmap 1.7. CLI `/doctor` juga belum tersedia sampai integrasi core/CLI roadmap 1.8.
-- Compaction sudah menghitung ambang dan menyiapkan pesan riwayat untuk diringkas, tetapi pemanggilan model dan
-  penggantian riwayat akan diintegrasikan oleh agent loop roadmap 1.7.
+- `crates/security` belum memiliki implementasi scanner. `AgentRunner` karena itu mewajibkan implementasi
+  `OutboundRequestGuard` dan menolak pengiriman sebelum provider bila guard gagal; core roadmap 1.8 harus
+  memasang scanner konkret sebelum penggunaan nyata.
+- CLI `/doctor` belum tersedia sampai integrasi core/CLI roadmap 1.8.
+- Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
+  mengganti riwayat secara atomik; estimasi token tetap heuristik.
 - macOS Seatbelt dibuat lewat `sandbox-exec` yang deprecated; profil sudah diuji sebagai teks di Linux, belum diuji
   pada host macOS. Windows hanya memakai path policy dan approval shell; belum ada isolasi OS.
 - `scripts/check_platforms.sh` mengecualikan crate dengan dependensi C (rusqlite) dan dependennya; perbarui daftar `EXCLUDE` saat menambah crate serupa.

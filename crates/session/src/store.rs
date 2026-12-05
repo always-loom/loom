@@ -204,6 +204,52 @@ impl SessionStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(messages)
     }
+
+    /// Mengganti riwayat secara atomik, dipakai setelah ringkasan compaction berhasil dibuat.
+    pub fn replace_messages(
+        &mut self,
+        session_id: &str,
+        messages: Vec<Message>,
+    ) -> Result<Vec<StoredMessage>> {
+        let updated_at = timestamp_now()?;
+        let transaction = self.connection.transaction()?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1)",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(SessionError::SessionNotFound(session_id.into()));
+        }
+        transaction.execute("DELETE FROM messages WHERE session_id = ?1", [session_id])?;
+
+        let mut stored = Vec::with_capacity(messages.len());
+        for message in messages {
+            let role = role_to_db(message.role);
+            let content = searchable_text(&message.content);
+            let content_blocks = format!(
+                "{CONTENT_PREFIX}{}",
+                serde_json::to_string(&message.content)?
+            );
+            transaction.execute(
+                "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![session_id, role, content, content_blocks, updated_at],
+            )?;
+            stored.push(StoredMessage {
+                id: transaction.last_insert_rowid(),
+                session_id: session_id.into(),
+                message,
+                created_at: updated_at,
+            });
+        }
+        transaction.execute(
+            "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+            params![updated_at, session_id],
+        )?;
+        transaction.commit()?;
+        Ok(stored)
+    }
 }
 
 pub(crate) fn timestamp_now() -> Result<i64> {
@@ -438,5 +484,47 @@ mod tests {
             .unwrap();
 
         assert!(matches!(store.messages("s1"), Err(SessionError::Sqlite(_))));
+    }
+
+    #[test]
+    fn replaces_history_atomically_and_updates_full_text_index() {
+        let mut store = SessionStore::in_memory().unwrap();
+        store.create_session(new_session("s1")).unwrap();
+        store
+            .append_message("s1", Message::new(Role::User, "old searchable phrase"))
+            .unwrap();
+
+        let replaced = store
+            .replace_messages(
+                "s1",
+                vec![
+                    Message::new(Role::Assistant, "summary"),
+                    Message::new(Role::User, "recent request"),
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(
+            replaced
+                .iter()
+                .map(|stored| stored.message.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Message::new(Role::Assistant, "summary"),
+                Message::new(Role::User, "recent request"),
+            ]
+        );
+        assert!(store.search_messages("old", 10).unwrap().is_empty());
+        assert_eq!(store.search_messages("recent", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn refuses_to_replace_history_for_missing_session() {
+        let mut store = SessionStore::in_memory().unwrap();
+
+        assert!(matches!(
+            store.replace_messages("missing", vec![Message::new(Role::Assistant, "summary")]),
+            Err(SessionError::SessionNotFound(id)) if id == "missing"
+        ));
     }
 }

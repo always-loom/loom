@@ -90,8 +90,8 @@ impl Tool for ShellTool {
             return Err(tool_error(NAME, "command tidak boleh kosong"));
         }
         context
-            .permissions()
-            .authorize(&PermissionRequest::command(NAME, &arguments.command))?;
+            .authorize_permission(PermissionRequest::command(NAME, &arguments.command))
+            .await?;
         ensure_not_cancelled(context)?;
 
         let mut args = self.selection.command_args.clone();

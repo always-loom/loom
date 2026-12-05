@@ -1,0 +1,774 @@
+use async_trait::async_trait;
+use futures_util::stream;
+use loom_agent::{AgentConfig, AgentMode, AgentRunner, OutboundRequestGuard, SharedSessionStore};
+use loom_models::ModelInfo;
+use loom_protocol::{
+    event::{Event, FinishReason, TokenUsage},
+    op::{Approval, Op, UserInput},
+    ChatRequest, LoomError, Result, StreamEvent,
+};
+use loom_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
+use loom_runtime::{spawn_session, CancellationToken};
+use loom_session::{NewSession, SessionStore};
+use loom_tools::{registry::ToolRegistry, write::WriteTool};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "loom-agent-integration-{}-{}",
+            std::process::id(),
+            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct TestGuard {
+    requests: Mutex<Vec<ChatRequest>>,
+    reject: bool,
+}
+
+#[async_trait]
+impl OutboundRequestGuard for TestGuard {
+    async fn sanitize(&self, request: ChatRequest) -> Result<ChatRequest> {
+        self.requests
+            .lock()
+            .map_err(|_| LoomError::Internal("test guard lock rusak".into()))?
+            .push(request.clone());
+        if self.reject {
+            return Err(LoomError::Config("request ditolak oleh test guard".into()));
+        }
+        Ok(request)
+    }
+}
+
+fn shared_store(root: &Path) -> SharedSessionStore {
+    let mut store = SessionStore::in_memory().unwrap();
+    store
+        .create_session(NewSession {
+            id: "session-1".into(),
+            cwd: root.to_string_lossy().into_owned(),
+            model: Some("mock-model".into()),
+            title: None,
+        })
+        .unwrap();
+    Arc::new(Mutex::new(store))
+}
+
+fn runner(
+    provider: Arc<dyn LlmProvider>,
+    store: SharedSessionStore,
+    root: &Path,
+    mode: AgentMode,
+    guard: Arc<TestGuard>,
+    tools: ToolRegistry,
+) -> AgentRunner {
+    let mut config = AgentConfig::new("session-1", root, ModelInfo::fallback("mock-model"));
+    config.mode = mode;
+    AgentRunner::new(provider, Arc::new(tools), store, config, guard).unwrap()
+}
+
+async fn next_event(
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+    predicate: impl Fn(&Event) -> bool,
+) -> Event {
+    loop {
+        match events.recv().await {
+            Ok(event) if predicate(&event) => return event,
+            Ok(_) => {}
+            Err(error) => panic!("event channel gagal: {error}"),
+        }
+    }
+}
+
+fn tool_call(name: &str, id: &str, arguments: &str) -> Vec<StreamEvent> {
+    vec![
+        StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some(id.into()),
+            name: Some(name.into()),
+            arguments_delta: arguments[..arguments.len() / 2].into(),
+        },
+        StreamEvent::ToolCallDelta {
+            index: 0,
+            id: None,
+            name: None,
+            arguments_delta: arguments[arguments.len() / 2..].into(),
+        },
+        StreamEvent::Finished { reason: None },
+    ]
+}
+
+#[tokio::test]
+async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let guard = Arc::new(TestGuard::default());
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "write",
+            "call-1",
+            r#"{"path":"answer.txt","content":"hello"}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "File selesai dibuat.".into(),
+            },
+            StreamEvent::Usage {
+                usage: TokenUsage {
+                    input_tokens: 17,
+                    output_tokens: 4,
+                    ..TokenUsage::default()
+                },
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let runner = Arc::new(runner(
+        provider,
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        guard.clone(),
+        tools,
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Buat answer.txt")))
+        .await
+        .unwrap();
+
+    let approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested { call_id, .. } = approval else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id,
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+
+    next_event(&mut events, |event| {
+        matches!(event, Event::ToolCallEnd { ok: true, .. })
+    })
+    .await;
+    next_event(&mut events, |event| matches!(event, Event::Usage { .. })).await;
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("answer.txt")).unwrap(),
+        "hello"
+    );
+    let store = store.lock().unwrap();
+    let history = store.messages("session-1").unwrap();
+    assert_eq!(history.len(), 4);
+    assert!(matches!(
+        history[1].message.content.as_slice(),
+        [loom_protocol::ContentBlock::ToolUse { id, name, .. }]
+            if id == "call-1" && name == "write"
+    ));
+    assert!(matches!(
+        history[2].message.content.as_slice(),
+        [loom_protocol::ContentBlock::ToolResult { tool_call_id, is_error: false, .. }]
+            if tool_call_id == "call-1"
+    ));
+    assert_eq!(
+        store.usage_records("session-1").unwrap()[0]
+            .usage
+            .input_tokens,
+        17
+    );
+    let guarded_requests = guard.requests.lock().unwrap();
+    assert_eq!(guarded_requests.len(), 2);
+    assert_eq!(guarded_requests[0].tools[0].name, "write");
+    assert!(guarded_requests[1]
+        .messages
+        .iter()
+        .any(|message| message.role == loom_protocol::Role::Tool));
+}
+
+#[tokio::test]
+async fn denied_write_approval_returns_tool_error_without_changing_files() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "write",
+            "call-denied",
+            r#"{"path":"blocked.txt","content":"no"}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "Saya tidak mengubah file karena izin ditolak.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let runner = Arc::new(runner(
+        provider,
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Buat blocked.txt")))
+        .await
+        .unwrap();
+
+    let approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested { call_id, .. } = approval else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id,
+            decision: Approval::Deny,
+        })
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(event, Event::ToolCallEnd { ok: false, .. })
+    })
+    .await;
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert!(!temp.path().join("blocked.txt").exists());
+    let store = store.lock().unwrap();
+    assert!(matches!(
+        store.messages("session-1").unwrap()[2]
+            .message
+            .content
+            .as_slice(),
+        [loom_protocol::ContentBlock::ToolResult { is_error: true, .. }]
+    ));
+}
+
+#[tokio::test]
+async fn multiple_tool_approvals_use_distinct_call_ids() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            StreamEvent::ToolCallDelta {
+                index: 0,
+                id: Some("write-a".into()),
+                name: Some("write".into()),
+                arguments_delta: r#"{"path":"a.txt","content":"a"}"#.into(),
+            },
+            StreamEvent::ToolCallDelta {
+                index: 1,
+                id: Some("write-b".into()),
+                name: Some("write".into()),
+                arguments_delta: r#"{"path":"b.txt","content":"b"}"#.into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Kedua file dibuat.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let runner = Arc::new(runner(
+        provider,
+        store,
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Buat a.txt dan b.txt")))
+        .await
+        .unwrap();
+
+    let first = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested {
+        call_id: first_call_id,
+        ..
+    } = first
+    else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id: first_call_id.clone(),
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+
+    let second = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested {
+        call_id: second_call_id,
+        ..
+    } = second
+    else {
+        unreachable!()
+    };
+    assert_ne!(first_call_id, second_call_id);
+    session
+        .submit(Op::ApprovalDecision {
+            call_id: second_call_id,
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert_eq!(fs::read_to_string(temp.path().join("a.txt")).unwrap(), "a");
+    assert_eq!(fs::read_to_string(temp.path().join("b.txt")).unwrap(), "b");
+}
+
+#[tokio::test]
+async fn plan_mode_requires_approval_before_any_write() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let guard = Arc::new(TestGuard::default());
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            StreamEvent::TextDelta {
+                text: "1. Buat berkas hasil.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        tool_call(
+            "write",
+            "call-2",
+            r#"{"path":"result.txt","content":"approved"}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "Berkas berhasil dibuat.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let runner = Arc::new(runner(
+        provider,
+        store,
+        temp.path(),
+        AgentMode::Plan,
+        guard.clone(),
+        tools,
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Buat result.txt")))
+        .await
+        .unwrap();
+
+    let plan_approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "plan"),
+    )
+    .await;
+    let Event::ApprovalRequested {
+        call_id: plan_call_id,
+        ..
+    } = plan_approval
+    else {
+        unreachable!()
+    };
+    assert!(!temp.path().join("result.txt").exists());
+    session
+        .submit(Op::ApprovalDecision {
+            call_id: plan_call_id,
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+
+    let write_approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested {
+        call_id: write_call_id,
+        ..
+    } = write_approval
+    else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id: write_call_id,
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("result.txt")).unwrap(),
+        "approved"
+    );
+    let requests = guard.requests.lock().unwrap();
+    assert!(requests[0].tools.is_empty());
+    assert!(requests[1].tools.iter().any(|tool| tool.name == "write"));
+}
+
+#[tokio::test]
+async fn rejected_outbound_request_never_reaches_provider() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let guard = Arc::new(TestGuard {
+        reject: true,
+        ..TestGuard::default()
+    });
+    let provider = Arc::new(MockProvider::with_responses([vec![
+        StreamEvent::TextDelta {
+            text: "tidak boleh dipakai".into(),
+        },
+        StreamEvent::Finished { reason: None },
+    ]]));
+    let runner = Arc::new(runner(
+        provider,
+        store,
+        temp.path(),
+        AgentMode::Build,
+        guard.clone(),
+        ToolRegistry::new(),
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("uji guard")))
+        .await
+        .unwrap();
+
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    assert!(matches!(error, Event::Error { message } if message.contains("request ditolak")));
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Failed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(guard.requests.lock().unwrap().len(), 1);
+}
+
+struct WaitingProvider;
+
+#[async_trait]
+impl LlmProvider for WaitingProvider {
+    fn name(&self) -> &str {
+        "waiting"
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities::text_streaming()
+    }
+
+    async fn stream(
+        &self,
+        _request: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<ProviderStream> {
+        Ok(Box::pin(stream::unfold(
+            (cancel, false),
+            |(cancel, sent_text)| async move {
+                if !sent_text {
+                    return Some((
+                        Ok(StreamEvent::TextDelta {
+                            text: "jawaban parsial".into(),
+                        }),
+                        (cancel, true),
+                    ));
+                }
+                cancel.cancelled().await;
+                Some((Err(LoomError::Cancelled), (cancel, true)))
+            },
+        )))
+    }
+}
+
+#[tokio::test]
+async fn interrupt_cancels_provider_stream() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let runner = Arc::new(runner(
+        Arc::new(WaitingProvider),
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("tunggu")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(event, Event::TurnStarted { .. })
+    })
+    .await;
+    next_event(
+        &mut events,
+        |event| matches!(event, Event::TextDelta { text, .. } if text == "jawaban parsial"),
+    )
+    .await;
+    session.submit(Op::Interrupt).await.unwrap();
+
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Interrupted,
+                ..
+            }
+        )
+    })
+    .await;
+    let store = store.lock().unwrap();
+    assert_eq!(store.messages("session-1").unwrap().len(), 2);
+    assert_eq!(
+        store.messages("session-1").unwrap()[1].message,
+        loom_protocol::Message::new(loom_protocol::Role::Assistant, "jawaban parsial")
+    );
+}
+
+#[tokio::test]
+async fn provider_error_is_propagated_as_failed_turn() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let provider = Arc::new(MockProvider::new());
+    provider
+        .push_error(LoomError::Provider("mock failure".into()))
+        .unwrap();
+    let runner = Arc::new(runner(
+        provider,
+        store,
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    ));
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("gagal")))
+        .await
+        .unwrap();
+
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    assert!(matches!(error, Event::Error { message } if message.contains("mock failure")));
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Failed,
+                ..
+            }
+        )
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn compaction_summarizes_old_history_and_persists_the_replacement() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    {
+        let mut store = store.lock().unwrap();
+        store
+            .append_message(
+                "session-1",
+                loom_protocol::Message::new(
+                    loom_protocol::Role::User,
+                    "informasi lama ".repeat(1_000),
+                ),
+            )
+            .unwrap();
+        store
+            .append_message(
+                "session-1",
+                loom_protocol::Message::new(loom_protocol::Role::Assistant, "jawaban lama"),
+            )
+            .unwrap();
+    }
+
+    let guard = Arc::new(TestGuard::default());
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            StreamEvent::TextDelta {
+                text: "Ringkasan konteks lama.".into(),
+            },
+            StreamEvent::Usage {
+                usage: TokenUsage {
+                    input_tokens: 120,
+                    output_tokens: 8,
+                    ..TokenUsage::default()
+                },
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Selesai.".into(),
+            },
+            StreamEvent::Usage {
+                usage: TokenUsage {
+                    input_tokens: 80,
+                    output_tokens: 2,
+                    ..TokenUsage::default()
+                },
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut config = AgentConfig::new(
+        "session-1",
+        temp.path(),
+        ModelInfo {
+            context_window: 256,
+            max_output: 16,
+            ..ModelInfo::fallback("mock-model")
+        },
+    );
+    config.preserve_recent_messages = 1;
+    let runner = Arc::new(
+        AgentRunner::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            store.clone(),
+            config,
+            guard.clone(),
+        )
+        .unwrap(),
+    );
+    let session = spawn_session(runner);
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("lanjutkan")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    let requests = guard.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].messages[1]
+        .content
+        .iter()
+        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("informasi lama"))));
+    let store = store.lock().unwrap();
+    let history = store.messages("session-1").unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history[0]
+        .message
+        .content
+        .iter()
+        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("Ringkasan konteks lama"))));
+    assert_eq!(store.usage_records("session-1").unwrap().len(), 2);
+}

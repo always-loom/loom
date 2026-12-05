@@ -67,7 +67,7 @@ impl Tool for EditTool {
 
         ensure_not_cancelled(context)?;
         let updated = contents.replacen(&old_text, &new_text, 1);
-        context.authorize_file_write(NAME, &path)?;
+        context.authorize_file_write(NAME, &path).await?;
         write_file_atomically(context, &path, updated.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
             "File '{}' berhasil diperbarui.",

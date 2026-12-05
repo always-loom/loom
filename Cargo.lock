@@ -720,6 +720,8 @@ dependencies = [
 name = "loom-agent"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "futures-util",
  "loom-attachments",
  "loom-mcp",
  "loom-models",
@@ -728,10 +730,14 @@ dependencies = [
  "loom-protocol",
  "loom-provider",
  "loom-runtime",
+ "loom-sandbox",
  "loom-security",
  "loom-session",
  "loom-skills",
  "loom-tools",
+ "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

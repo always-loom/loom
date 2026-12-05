@@ -1,1 +1,912 @@
-//! TODO: agent::loop
+//! Implementasi `TurnRunner`: provider, tool, riwayat sesi, dan event.
+
+use crate::{
+    definitions::{AgentConfig, OutboundRequestGuard, SharedSessionStore},
+    modes::AgentMode,
+    plan_approval::request_plan_approval,
+};
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use loom_permission::{PermissionAction, PermissionManager, PermissionRequest};
+use loom_prompt::{
+    compaction::{plan_compaction, CompactionPlan},
+    ProjectContext, PromptBuilder,
+};
+use loom_protocol::{
+    attachment::Attachment,
+    event::{Event, TokenUsage},
+    message::{ContentBlock, Message, Role},
+    op::{Approval, UserInput},
+    ChatRequest, LoomError, Result, StreamEvent, ToolDefinition,
+};
+use loom_provider::{LlmProvider, ProviderStream};
+use loom_runtime::{TurnContext, TurnRunner};
+use loom_session::{SessionError, SessionStore};
+use loom_tools::{registry::ToolRegistry, ToolApprovalHandler, ToolContext};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
+use tokio_util::sync::CancellationToken;
+
+const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
+const MAX_TOOL_CALLS_PER_RESPONSE: usize = 64;
+static NEXT_APPROVAL_ID: AtomicU64 = AtomicU64::new(0);
+
+pub struct AgentRunner {
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<ToolRegistry>,
+    store: SharedSessionStore,
+    config: AgentConfig,
+    guard: Arc<dyn OutboundRequestGuard>,
+    workspace_root: PathBuf,
+    project_context: ProjectContext,
+    permissions: PermissionManager,
+}
+
+impl AgentRunner {
+    pub fn new(
+        provider: Arc<dyn LlmProvider>,
+        tools: Arc<ToolRegistry>,
+        store: SharedSessionStore,
+        mut config: AgentConfig,
+        guard: Arc<dyn OutboundRequestGuard>,
+    ) -> Result<Self> {
+        config.validate()?;
+        let context = ToolContext::new(&config.workspace_root, CancellationToken::new())?
+            .with_sandbox_policy(config.sandbox_policy);
+        let workspace_root = context.workspace_root().to_path_buf();
+        let project_context = ProjectContext::load(&workspace_root)?;
+        let permissions = context.permissions().clone();
+        config.workspace_root = workspace_root.clone();
+
+        Ok(Self {
+            provider,
+            tools,
+            store,
+            config,
+            guard,
+            workspace_root,
+            project_context,
+            permissions,
+        })
+    }
+
+    async fn run_plan(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
+        let prompt = self.build_prompt(AgentMode::Plan, &[])?;
+        self.compact_if_needed(context, history, &prompt.system_message, &[])
+            .await?;
+        let request = self.chat_request(&prompt.system_message, history, &[]);
+        let response = self.stream_response(context, request, true).await?;
+        if !response.tool_calls.is_empty() {
+            let message = assistant_message(&response, false);
+            if !message.content.is_empty() {
+                self.append_message(message.clone()).await?;
+                history.push(message);
+            }
+            return Err(LoomError::Provider(
+                "provider mengirim tool call saat mode plan tidak menyediakan tool".into(),
+            ));
+        }
+        if response.text.trim().is_empty() {
+            return Err(LoomError::Provider(
+                "provider tidak menghasilkan rencana dalam mode plan".into(),
+            ));
+        }
+
+        let plan_message = Message::new(Role::Assistant, response.text.clone());
+        self.append_message(plan_message.clone()).await?;
+        history.push(plan_message);
+        if context.cancel.is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
+
+        match request_plan_approval(context, &response.text).await {
+            Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
+            Approval::Deny => {
+                let message = "Rencana ditolak; tidak ada perubahan yang diterapkan.";
+                context.events.emit(Event::TextDelta {
+                    turn_id: context.turn_id,
+                    text: message.into(),
+                });
+                let message = Message::new(Role::Assistant, message);
+                self.append_message(message.clone()).await?;
+                history.push(message);
+                Ok(())
+            }
+            Approval::Allow | Approval::AllowForSession => {
+                let message = Message::new(
+                    Role::User,
+                    "Rencana telah disetujui. Terapkan rencana tersebut tanpa mengubah tujuan pengguna.",
+                );
+                self.append_message(message.clone()).await?;
+                history.push(message);
+                self.run_build(context, history).await
+            }
+        }
+    }
+
+    async fn run_build(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
+        let definitions = self.tool_definitions();
+        if !definitions.is_empty()
+            && (!self.config.model.supports_tools || !self.provider.capabilities().tools)
+        {
+            return Err(LoomError::Config(format!(
+                "model '{}' atau provider '{}' tidak mendukung tool",
+                self.config.model.id,
+                self.provider.name()
+            )));
+        }
+        let prompt = self.build_prompt(AgentMode::Build, &definitions)?;
+        let mut tool_rounds = 0;
+
+        loop {
+            if context.cancel.is_cancelled() {
+                return Err(LoomError::Cancelled);
+            }
+            self.compact_if_needed(context, history, &prompt.system_message, &definitions)
+                .await?;
+            let request = self.chat_request(&prompt.system_message, history, &definitions);
+            let response = self.stream_response(context, request, true).await?;
+
+            if response.tool_calls.is_empty() {
+                if response.text.trim().is_empty() {
+                    return Err(LoomError::Provider(
+                        "provider menghasilkan respons kosong".into(),
+                    ));
+                }
+                let message = assistant_message(&response, true);
+                self.append_message(message.clone()).await?;
+                history.push(message);
+                return if context.cancel.is_cancelled() {
+                    Err(LoomError::Cancelled)
+                } else {
+                    Ok(())
+                };
+            }
+
+            if context.cancel.is_cancelled() {
+                let message = assistant_message(&response, false);
+                if !message.content.is_empty() {
+                    self.append_message(message.clone()).await?;
+                    history.push(message);
+                }
+                return Err(LoomError::Cancelled);
+            }
+            if tool_rounds >= self.config.max_tool_rounds {
+                let message = assistant_message(&response, false);
+                if !message.content.is_empty() {
+                    self.append_message(message.clone()).await?;
+                    history.push(message);
+                }
+                return Err(LoomError::Provider(format!(
+                    "agent mencapai batas {} putaran tool",
+                    self.config.max_tool_rounds
+                )));
+            }
+
+            let assistant = assistant_message(&response, true);
+            self.append_message(assistant.clone()).await?;
+            history.push(assistant);
+
+            for call in &response.tool_calls {
+                if context.cancel.is_cancelled() {
+                    return Err(LoomError::Cancelled);
+                }
+                context.events.emit(Event::ToolCallBegin {
+                    turn_id: context.turn_id,
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                });
+                let tool_context = self.tool_context(context)?;
+                let result = self
+                    .tools
+                    .execute(&call.name, call.input.clone(), &tool_context)
+                    .await;
+                if context.cancel.is_cancelled() {
+                    context.events.emit(Event::ToolCallEnd {
+                        turn_id: context.turn_id,
+                        call_id: call.id.clone(),
+                        ok: false,
+                    });
+                    return Err(LoomError::Cancelled);
+                }
+                let (content, is_error) = match result {
+                    Ok(output) => {
+                        let text = if output.truncated {
+                            format!("{}\n[output dipotong]", output.text)
+                        } else {
+                            output.text
+                        };
+                        (text, false)
+                    }
+                    Err(LoomError::Cancelled) => {
+                        context.events.emit(Event::ToolCallEnd {
+                            turn_id: context.turn_id,
+                            call_id: call.id.clone(),
+                            ok: false,
+                        });
+                        return Err(LoomError::Cancelled);
+                    }
+                    Err(error) => (error.to_string(), true),
+                };
+                context.events.emit(Event::ToolCallEnd {
+                    turn_id: context.turn_id,
+                    call_id: call.id.clone(),
+                    ok: !is_error,
+                });
+                let message = Message::with_content(
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult {
+                        tool_call_id: call.id.clone(),
+                        content,
+                        is_error,
+                    }],
+                );
+                self.append_message(message.clone()).await?;
+                history.push(message);
+            }
+            tool_rounds += 1;
+        }
+    }
+
+    async fn compact_if_needed(
+        &self,
+        context: &TurnContext,
+        history: &mut Vec<Message>,
+        system_message: &Message,
+        tools: &[ToolDefinition],
+    ) -> Result<()> {
+        let system_text = message_text(system_message);
+        let Some(mut plan) = plan_compaction(
+            &system_text,
+            tools,
+            history,
+            &self.config.model,
+            self.config.compaction_threshold,
+            self.config.preserve_recent_messages,
+        ) else {
+            return Ok(());
+        };
+        preserve_tool_call_pairs(&mut plan, history);
+        if plan.messages_to_summarize.is_empty() {
+            return Ok(());
+        }
+
+        let mut request = ChatRequest::new(self.config.model.id.clone(), plan.summary_request()?);
+        request.max_tokens = Some(self.config.model.max_output);
+        let response = self.stream_response(context, request, false).await?;
+        if !response.tool_calls.is_empty() {
+            return Err(LoomError::Provider(
+                "provider mengirim tool call saat merangkum riwayat".into(),
+            ));
+        }
+        if response.text.trim().is_empty() {
+            return Err(LoomError::Provider(
+                "provider menghasilkan ringkasan kosong saat compaction".into(),
+            ));
+        }
+
+        let mut replacement = vec![Message::new(
+            Role::Assistant,
+            format!("Ringkasan percakapan sebelumnya:\n{}", response.text.trim()),
+        )];
+        replacement.extend(plan.recent_messages);
+        let session_id = self.config.session_id.clone();
+        let stored = self
+            .store_call(move |store| store.replace_messages(&session_id, replacement))
+            .await?;
+        *history = stored.into_iter().map(|message| message.message).collect();
+        Ok(())
+    }
+
+    async fn stream_response(
+        &self,
+        context: &TurnContext,
+        request: ChatRequest,
+        display_text: bool,
+    ) -> Result<ProviderResponse> {
+        let request = tokio::select! {
+            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            result = self.guard.sanitize(request) => result?,
+        };
+        if request.model.trim().is_empty() {
+            return Err(LoomError::Config(
+                "security guard mengembalikan id model kosong".into(),
+            ));
+        }
+        let mut stream = tokio::select! {
+            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            result = self.provider.stream(request, context.cancel.clone()) => result?,
+        };
+        self.collect_response(context, &mut stream, display_text)
+            .await
+    }
+
+    async fn collect_response(
+        &self,
+        context: &TurnContext,
+        stream: &mut ProviderStream,
+        display_text: bool,
+    ) -> Result<ProviderResponse> {
+        let mut response = ProviderResponse::default();
+        loop {
+            let item = tokio::select! {
+                _ = context.cancel.cancelled() => {
+                    self.finish_failed_response(context, &response, display_text).await?;
+                    return Err(LoomError::Cancelled);
+                }
+                item = stream.next() => item,
+            };
+            match item {
+                Some(Ok(StreamEvent::TextDelta { text })) => {
+                    if display_text {
+                        context.events.emit(Event::TextDelta {
+                            turn_id: context.turn_id,
+                            text: text.clone(),
+                        });
+                    }
+                    response.text.push_str(&text);
+                }
+                Some(Ok(StreamEvent::ToolCallDelta {
+                    index,
+                    id,
+                    name,
+                    arguments_delta,
+                })) => {
+                    if let Err(error) = response.add_tool_delta(index, id, name, arguments_delta) {
+                        self.finish_failed_response(context, &response, display_text)
+                            .await?;
+                        return Err(error);
+                    }
+                }
+                Some(Ok(StreamEvent::Usage { usage })) => {
+                    response.usage.merge(&usage);
+                    response.has_usage = true;
+                }
+                Some(Ok(StreamEvent::Finished { .. })) => break,
+                Some(Err(error)) => {
+                    self.finish_failed_response(context, &response, display_text)
+                        .await?;
+                    return Err(error);
+                }
+                None => {
+                    self.finish_failed_response(context, &response, display_text)
+                        .await?;
+                    return Err(LoomError::Provider(
+                        "stream provider berakhir sebelum event Finished".into(),
+                    ));
+                }
+            }
+        }
+
+        self.record_usage(context, response.usage, response.has_usage)
+            .await?;
+        match response.parse_tool_calls() {
+            Ok(tool_calls) => {
+                response.tool_calls = tool_calls;
+                Ok(response)
+            }
+            Err(error) => {
+                self.persist_partial_text(&response.text, display_text)
+                    .await?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn finish_failed_response(
+        &self,
+        context: &TurnContext,
+        response: &ProviderResponse,
+        display_text: bool,
+    ) -> Result<()> {
+        self.record_usage(context, response.usage, response.has_usage)
+            .await?;
+        self.persist_partial_text(&response.text, display_text)
+            .await
+    }
+
+    async fn persist_partial_text(&self, text: &str, display_text: bool) -> Result<()> {
+        if display_text && !text.is_empty() {
+            self.append_message(Message::new(Role::Assistant, text))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn record_usage(
+        &self,
+        context: &TurnContext,
+        usage: TokenUsage,
+        has_usage: bool,
+    ) -> Result<()> {
+        if !has_usage {
+            return Ok(());
+        }
+        let session_id = self.config.session_id.clone();
+        let model_id = self.config.model.id.clone();
+        self.store_call(move |store| store.record_usage(&session_id, Some(&model_id), usage))
+            .await?;
+        context.events.emit(Event::Usage {
+            turn_id: context.turn_id,
+            usage,
+        });
+        Ok(())
+    }
+
+    async fn load_history_with_input(&self, input: Message) -> Result<Vec<Message>> {
+        let session_id = self.config.session_id.clone();
+        self.store_call(move |store| {
+            if store.get_session(&session_id)?.is_none() {
+                return Err(SessionError::SessionNotFound(session_id.clone()));
+            }
+            store.append_message(&session_id, input)?;
+            Ok(store
+                .messages(&session_id)?
+                .into_iter()
+                .map(|stored| stored.message)
+                .collect())
+        })
+        .await
+    }
+
+    async fn append_message(&self, message: Message) -> Result<()> {
+        let session_id = self.config.session_id.clone();
+        self.store_call(move |store| store.append_message(&session_id, message))
+            .await?;
+        Ok(())
+    }
+
+    async fn store_call<T, F>(&self, operation: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SessionStore) -> std::result::Result<T, SessionError> + Send + 'static,
+    {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || {
+            let mut store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("lock session store rusak".into()))?;
+            operation(&mut store)
+                .map_err(|error| LoomError::Internal(format!("session store: {error}")))
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("thread session store gagal: {error}")))?
+    }
+
+    fn build_prompt(
+        &self,
+        mode: AgentMode,
+        tools: &[ToolDefinition],
+    ) -> Result<loom_prompt::BuiltPrompt> {
+        let runtime_context = if mode == AgentMode::Build {
+            self.tools.runtime_context()
+        } else {
+            Vec::new()
+        };
+        let mut prompt = PromptBuilder::new()
+            .with_project_context(self.project_context.clone())
+            .with_tools(tools.to_vec())
+            .with_runtime_context(runtime_context)
+            .with_output_style(self.config.output_style)
+            .build()?;
+        if mode == AgentMode::Plan {
+            let instruction = "Mode plan aktif: jangan mengubah file atau menjalankan perintah. Berikan rencana langkah demi langkah yang dapat ditinjau pengguna.";
+            match prompt.system_message.content.first_mut() {
+                Some(ContentBlock::Text { text }) => {
+                    text.push_str("\n\n# Mode plan\n");
+                    text.push_str(instruction);
+                }
+                _ => {
+                    return Err(LoomError::Internal(
+                        "system prompt tidak memiliki blok teks".into(),
+                    ))
+                }
+            }
+        }
+        Ok(prompt)
+    }
+
+    fn chat_request(
+        &self,
+        system_message: &Message,
+        history: &[Message],
+        tools: &[ToolDefinition],
+    ) -> ChatRequest {
+        let mut messages = Vec::with_capacity(history.len() + 1);
+        messages.push(system_message.clone());
+        messages.extend_from_slice(history);
+        let mut request = ChatRequest::new(self.config.model.id.clone(), messages);
+        request.max_tokens = Some(self.config.model.max_output);
+        request.tools = tools.to_vec();
+        request
+    }
+
+    fn tool_definitions(&self) -> Vec<ToolDefinition> {
+        self.tools
+            .definitions()
+            .into_iter()
+            .map(|definition| ToolDefinition {
+                name: definition.name,
+                description: definition.description,
+                input_schema: definition.input_schema,
+            })
+            .collect()
+    }
+
+    fn tool_context(&self, context: &TurnContext) -> Result<ToolContext> {
+        let approvals = Arc::new(RuntimeToolApproval {
+            turn_id: context.turn_id,
+            events: context.events.clone(),
+            broker: context.approvals.clone(),
+            cancellation: context.cancel.clone(),
+        });
+        Ok(
+            ToolContext::new(&self.workspace_root, context.cancel.clone())?
+                .with_sandbox_policy(self.config.sandbox_policy)
+                .with_permission_manager(self.permissions.clone())
+                .with_approval_handler(approvals),
+        )
+    }
+}
+
+#[async_trait]
+impl TurnRunner for AgentRunner {
+    async fn run_turn(&self, context: TurnContext, input: UserInput) -> Result<()> {
+        if context.cancel.is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
+        let message = self.user_message(input)?;
+        let mut history = self.load_history_with_input(message).await?;
+        match self.config.mode {
+            AgentMode::Build => self.run_build(&context, &mut history).await,
+            AgentMode::Plan => self.run_plan(&context, &mut history).await,
+        }
+    }
+}
+
+struct RuntimeToolApproval {
+    turn_id: u64,
+    events: loom_runtime::EventSink,
+    broker: loom_runtime::ApprovalBroker,
+    cancellation: CancellationToken,
+}
+
+#[async_trait]
+impl ToolApprovalHandler for RuntimeToolApproval {
+    async fn request_approval(
+        &self,
+        request: &PermissionRequest,
+        reason: &str,
+    ) -> Result<Approval> {
+        let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
+        let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
+        let action = match request.action {
+            PermissionAction::Read => "membaca",
+            PermissionAction::Write => "menulis",
+            PermissionAction::Execute => "menjalankan",
+            PermissionAction::Network => "mengakses jaringan",
+        };
+        let summary = format!(
+            "{} meminta izin {} '{}'. {}",
+            request.tool, action, request.resource, reason
+        );
+        Ok(self
+            .broker
+            .request(
+                &self.events,
+                &self.cancellation,
+                &call_id,
+                &request.tool,
+                &summary,
+            )
+            .await)
+    }
+}
+
+#[derive(Default)]
+struct ProviderResponse {
+    text: String,
+    usage: TokenUsage,
+    has_usage: bool,
+    pending_calls: BTreeMap<u32, PendingToolCall>,
+    tool_calls: Vec<ToolCall>,
+}
+
+impl ProviderResponse {
+    fn add_tool_delta(
+        &mut self,
+        index: u32,
+        id: Option<String>,
+        name: Option<String>,
+        arguments_delta: String,
+    ) -> Result<()> {
+        if !self.pending_calls.contains_key(&index)
+            && self.pending_calls.len() >= MAX_TOOL_CALLS_PER_RESPONSE
+        {
+            return Err(LoomError::Provider(
+                "provider mengirim terlalu banyak tool call dalam satu respons".into(),
+            ));
+        }
+        let call = self.pending_calls.entry(index).or_default();
+        if let Some(id) = id {
+            if id.is_empty() || id.len() > 256 || call.id.as_ref().is_some_and(|old| old != &id) {
+                return Err(LoomError::Provider(
+                    "id tool call provider tidak valid atau berubah di tengah stream".into(),
+                ));
+            }
+            call.id = Some(id);
+        }
+        if let Some(name) = name {
+            if name.is_empty()
+                || name.len() > 128
+                || call.name.as_ref().is_some_and(|old| old != &name)
+            {
+                return Err(LoomError::Provider(
+                    "nama tool call provider tidak valid atau berubah di tengah stream".into(),
+                ));
+            }
+            call.name = Some(name);
+        }
+        if call.arguments.len().saturating_add(arguments_delta.len()) > MAX_TOOL_ARGUMENT_BYTES {
+            return Err(LoomError::Provider(
+                "argumen tool call provider melebihi batas 1 MiB".into(),
+            ));
+        }
+        call.arguments.push_str(&arguments_delta);
+        Ok(())
+    }
+
+    fn parse_tool_calls(&self) -> Result<Vec<ToolCall>> {
+        let mut ids = HashSet::new();
+        self.pending_calls
+            .values()
+            .map(|pending| {
+                let id = pending.id.clone().ok_or_else(|| {
+                    LoomError::Provider("tool call provider tidak memiliki id".into())
+                })?;
+                let name = pending.name.clone().ok_or_else(|| {
+                    LoomError::Provider("tool call provider tidak memiliki nama".into())
+                })?;
+                if !ids.insert(id.clone()) {
+                    return Err(LoomError::Provider(
+                        "provider mengirim id tool call duplikat".into(),
+                    ));
+                }
+                let input: Value = if pending.arguments.is_empty() {
+                    serde_json::json!({})
+                } else {
+                    serde_json::from_str(&pending.arguments).map_err(|error| {
+                        LoomError::Provider(format!(
+                            "argumen tool call '{name}' bukan JSON valid: {error}"
+                        ))
+                    })?
+                };
+                if !input.is_object() {
+                    return Err(LoomError::Provider(format!(
+                        "argumen tool call '{name}' harus berupa objek JSON"
+                    )));
+                }
+                Ok(ToolCall { id, name, input })
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct PendingToolCall {
+    id: Option<String>,
+    name: Option<String>,
+    arguments: String,
+}
+
+struct ToolCall {
+    id: String,
+    name: String,
+    input: Value,
+}
+
+fn assistant_message(response: &ProviderResponse, include_tool_calls: bool) -> Message {
+    let mut content = Vec::new();
+    if !response.text.is_empty() {
+        content.push(ContentBlock::Text {
+            text: response.text.clone(),
+        });
+    }
+    if include_tool_calls {
+        content.extend(
+            response
+                .tool_calls
+                .iter()
+                .map(|call| ContentBlock::ToolUse {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    input: call.input.clone(),
+                }),
+        );
+    }
+    Message::with_content(Role::Assistant, content)
+}
+
+fn message_text(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn preserve_tool_call_pairs(plan: &mut CompactionPlan, history: &[Message]) {
+    let mut split_at = plan.messages_to_summarize.len();
+    loop {
+        let mut open_calls = BTreeMap::<String, usize>::new();
+        for (index, message) in history[..split_at].iter().enumerate() {
+            for block in &message.content {
+                match block {
+                    ContentBlock::ToolUse { id, .. } => {
+                        open_calls.insert(id.clone(), index);
+                    }
+                    ContentBlock::ToolResult { tool_call_id, .. } => {
+                        open_calls.remove(tool_call_id);
+                    }
+                    ContentBlock::Text { .. } | ContentBlock::Image { .. } => {}
+                }
+            }
+        }
+        let Some(earliest_open_call) = open_calls.values().copied().min() else {
+            break;
+        };
+        split_at = earliest_open_call;
+    }
+    plan.messages_to_summarize = history[..split_at].to_vec();
+    plan.recent_messages = history[split_at..].to_vec();
+}
+
+impl AgentRunner {
+    fn user_message(&self, input: UserInput) -> Result<Message> {
+        let mut content = vec![ContentBlock::Text { text: input.text }];
+        for attachment in input.attachments {
+            match attachment {
+                Attachment::Image { mime, data } => {
+                    if !self.config.model.supports_images || !self.provider.capabilities().images {
+                        return Err(LoomError::Config(format!(
+                            "model '{}' atau provider '{}' tidak mendukung gambar",
+                            self.config.model.id,
+                            self.provider.name()
+                        )));
+                    }
+                    content.push(ContentBlock::Image { mime, data });
+                }
+                Attachment::File { path } => content.push(ContentBlock::Text {
+                    text: format!(
+                        "File terlampir: {}. Gunakan tool read bila file berupa teks di workspace.",
+                        path.display()
+                    ),
+                }),
+            }
+        }
+        Ok(Message::with_content(Role::User, content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_sandbox::SandboxPolicy;
+    use std::path::Path;
+
+    #[test]
+    fn compaction_moves_an_unmatched_tool_call_into_the_recent_history() {
+        let history = vec![
+            Message::new(Role::User, "old"),
+            Message::with_content(
+                Role::Assistant,
+                vec![ContentBlock::ToolUse {
+                    id: "call-1".into(),
+                    name: "read".into(),
+                    input: serde_json::json!({"path": "src/lib.rs"}),
+                }],
+            ),
+            Message::with_content(
+                Role::Tool,
+                vec![ContentBlock::ToolResult {
+                    tool_call_id: "call-1".into(),
+                    content: "contents".into(),
+                    is_error: false,
+                }],
+            ),
+            Message::new(Role::User, "latest"),
+        ];
+        let mut plan = CompactionPlan {
+            estimated_tokens: 10_000,
+            messages_to_summarize: history[..2].to_vec(),
+            recent_messages: history[2..].to_vec(),
+        };
+
+        preserve_tool_call_pairs(&mut plan, &history);
+
+        assert_eq!(plan.messages_to_summarize, history[..1].to_vec());
+        assert_eq!(plan.recent_messages, history[1..].to_vec());
+        assert!(plan.recent_messages.iter().any(|message| {
+            message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult { tool_call_id, .. } if tool_call_id == "call-1"))
+        }));
+    }
+
+    #[test]
+    fn accepts_json_object_arguments_and_rejects_non_object_arguments() {
+        let mut response = ProviderResponse::default();
+        response
+            .add_tool_delta(
+                0,
+                Some("call-1".into()),
+                Some("read".into()),
+                r#"{"path":"src/lib.rs"}"#.into(),
+            )
+            .unwrap();
+        assert_eq!(
+            response.parse_tool_calls().unwrap()[0].input["path"],
+            "src/lib.rs"
+        );
+
+        let mut response = ProviderResponse::default();
+        response
+            .add_tool_delta(0, Some("call-1".into()), Some("read".into()), "[]".into())
+            .unwrap();
+        assert!(response.parse_tool_calls().is_err());
+    }
+
+    #[test]
+    fn validates_agent_configuration_and_uses_build_defaults() {
+        let config = AgentConfig::new("s1", Path::new("."), loom_models::ModelInfo::fallback("m"));
+        assert_eq!(config.mode, AgentMode::Build);
+        assert_eq!(config.sandbox_policy, SandboxPolicy::WorkspaceWrite);
+        assert!(config.validate().is_ok());
+
+        let mut invalid = config;
+        invalid.max_tool_rounds = 0;
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn assistant_tool_messages_use_protocol_content_blocks() {
+        let response = ProviderResponse {
+            text: "checking".into(),
+            tool_calls: vec![ToolCall {
+                id: "call-1".into(),
+                name: "read".into(),
+                input: serde_json::json!({"path": "src/lib.rs"}),
+            }],
+            ..ProviderResponse::default()
+        };
+
+        assert_eq!(
+            assistant_message(&response, true),
+            Message::with_content(
+                Role::Assistant,
+                vec![
+                    ContentBlock::Text {
+                        text: "checking".into(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "call-1".into(),
+                        name: "read".into(),
+                        input: serde_json::json!({"path": "src/lib.rs"}),
+                    },
+                ]
+            )
+        );
+    }
+}

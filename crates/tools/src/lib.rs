@@ -19,7 +19,7 @@ pub mod write;
 use async_trait::async_trait;
 use loom_permission::{PermissionAction, PermissionManager, PermissionOutcome, PermissionRequest};
 use loom_platform::os::{Os, PathStyle};
-use loom_protocol::{LoomError, Result};
+use loom_protocol::{op::Approval, LoomError, Result};
 use loom_sandbox::SandboxPolicy;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -28,6 +28,7 @@ use std::{
     io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    sync::Arc,
     time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -57,7 +58,7 @@ impl ToolOutput {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ToolContext {
     workspace_root: PathBuf,
     cancellation: CancellationToken,
@@ -66,6 +67,7 @@ pub struct ToolContext {
     os: Os,
     sandbox_policy: SandboxPolicy,
     permissions: PermissionManager,
+    approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
 }
 
 impl ToolContext {
@@ -103,6 +105,7 @@ impl ToolContext {
             os,
             sandbox_policy: SandboxPolicy::WorkspaceWrite,
             permissions,
+            approval_handler: None,
         })
     }
 
@@ -115,6 +118,16 @@ impl ToolContext {
     pub fn with_sandbox_policy(mut self, policy: SandboxPolicy) -> Self {
         self.sandbox_policy = policy;
         self.permissions = PermissionManager::new(policy, self.workspace_root.clone(), self.os);
+        self
+    }
+
+    pub fn with_permission_manager(mut self, permissions: PermissionManager) -> Self {
+        self.permissions = permissions;
+        self
+    }
+
+    pub fn with_approval_handler(mut self, handler: Arc<dyn ToolApprovalHandler>) -> Self {
+        self.approval_handler = Some(handler);
         self
     }
 
@@ -146,23 +159,53 @@ impl ToolContext {
         &self.permissions
     }
 
-    pub(crate) fn authorize_file_write(&self, tool: &str, path: &Path) -> Result<()> {
+    pub(crate) async fn authorize_file_write(&self, tool: &str, path: &Path) -> Result<()> {
         let request = PermissionRequest::file(tool, PermissionAction::Write, path);
-        self.permissions.authorize(&request)
+        self.authorize_permission(request).await
     }
 
-    pub(crate) fn precheck_file_write(&self, tool: &str, path: &Path) -> Result<()> {
-        let request = PermissionRequest::file(tool, PermissionAction::Write, path);
+    pub(crate) async fn authorize_permission(&self, request: PermissionRequest) -> Result<()> {
+        if self.cancellation.is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
         match self.permissions.precheck(&request) {
-            PermissionOutcome::Allowed => Ok(()),
+            PermissionOutcome::Allowed => self.permissions.authorize(&request),
+            PermissionOutcome::Denied(reason) => Err(permission_error(&request, reason)),
             PermissionOutcome::RequiresApproval(reason) => {
-                Err(tool_error(tool, format!("approval diperlukan: {reason}")))
-            }
-            PermissionOutcome::Denied(reason) => {
-                Err(tool_error(tool, format!("akses ditolak: {reason}")))
+                let Some(handler) = &self.approval_handler else {
+                    return Err(tool_error(
+                        &request.tool,
+                        format!("approval diperlukan: {reason}"),
+                    ));
+                };
+                let decision = tokio::select! {
+                    _ = self.cancellation.cancelled() => return Err(LoomError::Cancelled),
+                    decision = handler.request_approval(&request, &reason) => decision?,
+                };
+                if self.cancellation.is_cancelled() {
+                    return Err(LoomError::Cancelled);
+                }
+                match self.permissions.resolve(&request, decision) {
+                    PermissionOutcome::Allowed => self.permissions.authorize(&request),
+                    PermissionOutcome::RequiresApproval(reason) => Err(tool_error(
+                        &request.tool,
+                        format!("approval diperlukan: {reason}"),
+                    )),
+                    PermissionOutcome::Denied(reason) => Err(permission_error(&request, reason)),
+                }
             }
         }
     }
+}
+
+#[async_trait]
+pub trait ToolApprovalHandler: Send + Sync {
+    async fn request_approval(&self, request: &PermissionRequest, reason: &str)
+        -> Result<Approval>;
+}
+
+fn permission_error(request: &PermissionRequest, reason: String) -> LoomError {
+    tool_error(&request.tool, format!("akses ditolak: {reason}"))
 }
 
 #[async_trait]

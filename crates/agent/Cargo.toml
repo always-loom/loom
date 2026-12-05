@@ -8,6 +8,8 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
+futures-util = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
 loom-models = { workspace = true }
@@ -16,7 +18,11 @@ loom-tools = { workspace = true }
 loom-prompt = { workspace = true }
 loom-session = { workspace = true }
 loom-permission = { workspace = true }
+loom-sandbox = { workspace = true }
 loom-mcp = { workspace = true }
 loom-skills = { workspace = true }
 loom-security = { workspace = true }
 loom-attachments = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tokio-util = { workspace = true, features = ["rt"] }

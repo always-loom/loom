@@ -64,3 +64,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     tetap berisi teks yang dicari FTS5, sedangkan blok terserialisasi dengan penanda format disimpan terpisah; pesan legacy
     yang belum memiliki kolom blok tetap dibaca sebagai teks. Pencatatan usage dan ekspor menggunakan model netral `protocol`.
     Estimasi biaya menjadi `None` bila harga salah satu model tidak diketahui, bukan total parsial yang menyesatkan.
+30. **5 Des 2026 — Agent loop menjalankan tool secara serial dan mewajibkan `OutboundRequestGuard` untuk setiap request provider.**
+    Serialisasi mencegah tool yang mengubah workspace berjalan paralel; guard wajib dipasang tanpa fallback permisif karena
+    scanner konkret belum ada. Compaction mengganti riwayat dalam satu transaksi dan mempertahankan pasangan tool call/result.
+    Alternatif mengirim langsung ke provider ditolak karena melanggar batas secret scanning; eksekusi paralel ditunda ke 4.2.

@@ -106,10 +106,7 @@ impl Tool for ApplyPatchTool {
         }
 
         for operation in &prepared {
-            context.precheck_file_write(NAME, &operation.path)?;
-        }
-        for operation in &prepared {
-            context.authorize_file_write(NAME, &operation.path)?;
+            context.authorize_file_write(NAME, &operation.path).await?;
         }
 
         for operation in &prepared {
