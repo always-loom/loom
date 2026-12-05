@@ -1,0 +1,12 @@
+[package]
+name = "loom-custom_tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-tools = { workspace = true }

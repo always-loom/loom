@@ -1,0 +1,16 @@
+[package]
+name = "loom-provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-models = { workspace = true }
+loom-config = { workspace = true }
+loom-auth = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio-util = { workspace = true }

@@ -1,0 +1,328 @@
+//! Loop sesi: menerima `Op`, menjalankan satu turn pada satu waktu, antrean input,
+//! pembatalan lewat `Op::Interrupt`.
+use crate::{approval::ApprovalBroker, sink::EventSink};
+use async_trait::async_trait;
+use loom_protocol::{
+    error::{LoomError, Result},
+    event::{Event, FinishReason},
+    op::{Op, UserInput},
+};
+use std::{collections::VecDeque, sync::Arc};
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::JoinHandle,
+};
+use tokio_util::sync::CancellationToken;
+
+/// Diimplementasikan oleh crate `agent`: menjalankan satu turn (LLM -> tool -> ...).
+#[async_trait]
+pub trait TurnRunner: Send + Sync + 'static {
+    async fn run_turn(&self, ctx: TurnContext, input: UserInput) -> Result<()>;
+}
+
+/// Konteks yang diterima runner untuk satu turn.
+#[derive(Clone)]
+pub struct TurnContext {
+    pub turn_id: u64,
+    pub events: EventSink,
+    /// Teruskan ke LLM stream, tool shell, subagent; berhenti saat dibatalkan.
+    pub cancel: CancellationToken,
+    pub approvals: ApprovalBroker,
+}
+
+#[derive(Clone)]
+pub struct SessionHandle {
+    ops: mpsc::Sender<Op>,
+    events: EventSink,
+}
+
+impl SessionHandle {
+    pub async fn submit(&self, op: Op) -> Result<()> {
+        self.ops
+            .send(op)
+            .await
+            .map_err(|_| LoomError::Internal("sesi sudah berhenti".into()))
+    }
+
+    /// Berlangganan Event. Panggil sebelum `submit` agar tidak ada event yang terlewat.
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+}
+
+pub fn spawn_session<R: TurnRunner>(runner: Arc<R>) -> SessionHandle {
+    let (ops_tx, ops_rx) = mpsc::channel(64);
+    let events = EventSink::new(1024);
+    tokio::spawn(run_loop(runner, ops_rx, events.clone()));
+    SessionHandle {
+        ops: ops_tx,
+        events,
+    }
+}
+
+struct Running {
+    cancel: CancellationToken,
+    task: JoinHandle<()>,
+}
+
+async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, events: EventSink) {
+    let approvals = ApprovalBroker::default();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<()>();
+    let mut current: Option<Running> = None;
+    let mut queue: VecDeque<UserInput> = VecDeque::new();
+    let mut next_id: u64 = 1;
+
+    loop {
+        tokio::select! {
+            op = ops.recv() => match op {
+                None | Some(Op::Shutdown) => break,
+                Some(Op::UserInput(input)) => {
+                    if current.is_none() {
+                        current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
+                        next_id += 1;
+                    } else {
+                        queue.push_back(input);
+                    }
+                }
+                Some(Op::Interrupt) => {
+                    queue.clear();
+                    if let Some(r) = &current {
+                        r.cancel.cancel();
+                    }
+                }
+                Some(Op::ApprovalDecision { call_id, decision }) => {
+                    approvals.resolve(&call_id, decision);
+                }
+            },
+            Some(()) = done_rx.recv() => {
+                current = None;
+                if let Some(input) = queue.pop_front() {
+                    current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
+                    next_id += 1;
+                }
+            }
+        }
+    }
+
+    if let Some(r) = current.take() {
+        r.cancel.cancel();
+        let _ = r.task.await;
+    }
+    events.emit(Event::ShutdownComplete);
+}
+
+fn start_turn<R: TurnRunner>(
+    runner: &Arc<R>,
+    events: &EventSink,
+    approvals: &ApprovalBroker,
+    done: &mpsc::UnboundedSender<()>,
+    turn_id: u64,
+    input: UserInput,
+) -> Running {
+    let cancel = CancellationToken::new();
+    let ctx = TurnContext {
+        turn_id,
+        events: events.clone(),
+        cancel: cancel.clone(),
+        approvals: approvals.clone(),
+    };
+    let runner = Arc::clone(runner);
+    let events = events.clone();
+    let done = done.clone();
+    let token = cancel.clone();
+
+    let task = tokio::spawn(async move {
+        events.emit(Event::TurnStarted { turn_id });
+        let result = runner.run_turn(ctx, input).await;
+        let reason = if token.is_cancelled() {
+            FinishReason::Interrupted
+        } else {
+            match result {
+                Ok(()) => FinishReason::Completed,
+                Err(LoomError::Cancelled) => FinishReason::Interrupted,
+                Err(e) => {
+                    events.emit(Event::Error {
+                        message: e.to_string(),
+                    });
+                    FinishReason::Failed
+                }
+            }
+        };
+        events.emit(Event::TurnFinished { turn_id, reason });
+        let _ = done.send(());
+    });
+
+    Running { cancel, task }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_protocol::op::Approval;
+    use std::time::Duration;
+
+    enum Mode {
+        Echo,
+        WaitForCancel,
+        AskApproval,
+        Fail,
+    }
+
+    struct MockRunner(Mode);
+
+    #[async_trait]
+    impl TurnRunner for MockRunner {
+        async fn run_turn(&self, ctx: TurnContext, input: UserInput) -> Result<()> {
+            match self.0 {
+                Mode::Echo => {
+                    ctx.events.emit(Event::TextDelta {
+                        turn_id: ctx.turn_id,
+                        text: input.text,
+                    });
+                    Ok(())
+                }
+                Mode::WaitForCancel => {
+                    ctx.cancel.cancelled().await;
+                    Err(LoomError::Cancelled)
+                }
+                Mode::AskApproval => {
+                    let d = ctx
+                        .approvals
+                        .request(&ctx.events, &ctx.cancel, "c1", "shell", "rm -rf build")
+                        .await;
+                    let text = if d == Approval::Deny {
+                        "ditolak"
+                    } else {
+                        "diizinkan"
+                    };
+                    ctx.events.emit(Event::TextDelta {
+                        turn_id: ctx.turn_id,
+                        text: text.into(),
+                    });
+                    Ok(())
+                }
+                Mode::Fail => Err(LoomError::Provider("rusak".into())),
+            }
+        }
+    }
+
+    async fn wait_for(rx: &mut broadcast::Receiver<Event>, pred: impl Fn(&Event) -> bool) -> Event {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let ev = rx.recv().await.expect("channel tertutup");
+                if pred(&ev) {
+                    return ev;
+                }
+            }
+        })
+        .await
+        .expect("timeout menunggu event")
+    }
+
+    fn finished(turn: u64, reason: FinishReason) -> impl Fn(&Event) -> bool {
+        move |e| matches!(e, Event::TurnFinished { turn_id, reason: r } if *turn_id == turn && *r == reason)
+    }
+
+    #[tokio::test]
+    async fn normal_turn_completes() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::Echo)));
+        let mut rx = h.subscribe();
+        h.submit(Op::UserInput(UserInput::text("halo")))
+            .await
+            .unwrap();
+        let ev = wait_for(&mut rx, |e| matches!(e, Event::TextDelta { .. })).await;
+        assert_eq!(
+            ev,
+            Event::TextDelta {
+                turn_id: 1,
+                text: "halo".into()
+            }
+        );
+        wait_for(&mut rx, finished(1, FinishReason::Completed)).await;
+    }
+
+    #[tokio::test]
+    async fn interrupt_cancels_running_turn() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::WaitForCancel)));
+        let mut rx = h.subscribe();
+        h.submit(Op::UserInput(UserInput::text("lama")))
+            .await
+            .unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::TurnStarted { .. })).await;
+        h.submit(Op::Interrupt).await.unwrap();
+        wait_for(&mut rx, finished(1, FinishReason::Interrupted)).await;
+    }
+
+    #[tokio::test]
+    async fn approval_allow_and_deny() {
+        for (decision, expected) in [(Approval::Allow, "diizinkan"), (Approval::Deny, "ditolak")] {
+            let h = spawn_session(Arc::new(MockRunner(Mode::AskApproval)));
+            let mut rx = h.subscribe();
+            h.submit(Op::UserInput(UserInput::text("hapus")))
+                .await
+                .unwrap();
+            wait_for(
+                &mut rx,
+                |e| matches!(e, Event::ApprovalRequested { call_id, .. } if call_id == "c1"),
+            )
+            .await;
+            h.submit(Op::ApprovalDecision {
+                call_id: "c1".into(),
+                decision,
+            })
+            .await
+            .unwrap();
+            let ev = wait_for(&mut rx, |e| matches!(e, Event::TextDelta { .. })).await;
+            assert_eq!(
+                ev,
+                Event::TextDelta {
+                    turn_id: 1,
+                    text: expected.into()
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupt_while_waiting_approval_denies() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::AskApproval)));
+        let mut rx = h.subscribe();
+        h.submit(Op::UserInput(UserInput::text("hapus")))
+            .await
+            .unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::ApprovalRequested { .. })).await;
+        h.submit(Op::Interrupt).await.unwrap();
+        wait_for(&mut rx, finished(1, FinishReason::Interrupted)).await;
+    }
+
+    #[tokio::test]
+    async fn queued_inputs_run_in_order() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::Echo)));
+        let mut rx = h.subscribe();
+        h.submit(Op::UserInput(UserInput::text("satu")))
+            .await
+            .unwrap();
+        h.submit(Op::UserInput(UserInput::text("dua")))
+            .await
+            .unwrap();
+        wait_for(&mut rx, finished(1, FinishReason::Completed)).await;
+        wait_for(&mut rx, finished(2, FinishReason::Completed)).await;
+    }
+
+    #[tokio::test]
+    async fn runner_error_emits_error_and_failed() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::Fail)));
+        let mut rx = h.subscribe();
+        h.submit(Op::UserInput(UserInput::text("x"))).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::Error { .. })).await;
+        wait_for(&mut rx, finished(1, FinishReason::Failed)).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_emits_complete() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::Echo)));
+        let mut rx = h.subscribe();
+        h.submit(Op::Shutdown).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::ShutdownComplete)).await;
+    }
+}

@@ -1,0 +1,92 @@
+# Roadmap
+
+Kerjakan dari atas ke bawah. Satu tugas per iterasi. Centang `[x]` bila Definition of Done
+(`prompt.md` §11) terpenuhi. Tiap tugas menyebut kriteria selesai yang bisa diuji. Tugas yang menyentuh kode
+OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs/PLATFORMS.md`).
+
+## Fase 0 — Fondasi (SELESAI)
+- [x] Struktur workspace, lapisan, CI, lint
+- [x] `protocol`: Op/Event/Error/Message/Attachment
+- [x] `runtime`: sesi, antrean, pembatalan, approval
+- [x] `models`: katalog, estimasi token, compaction, biaya
+- [x] `provider/retry`, `session/migrations`
+- [x] `prompt.md` + dokumen pendukung
+
+## Fase 1 — Agent pertama berjalan (CLI, tanpa TUI)
+- [ ] **1.0 platform** *(menunggu CI 3 OS)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
+      env disuntikkan), `shell` (pilih shell per OS; quoting murni per `ShellKind`), `terminal` (deteksi terminal dari env),
+      `paths` (`resolve_dropped`: kutip, escape spasi, `file://`, `C:\`, UNC), `process` (antarmuka kill pohon proses).
+      *Selesai bila*: tes untuk ketiga gaya berjalan di Linux; `just platforms` lulus; CI 3 OS hijau.
+- [ ] **1.1 provider**: tipe `ChatRequest`/`StreamEvent`/blok konten di `protocol`; trait `LlmProvider` (stream);
+      `mock` (skrip respons deterministik); `capabilities`; `registry` (pilih dari config);
+      adapter pertama: format API Anthropic Messages (SSE) dan adapter "kompatibel OpenAI"
+      (mencakup Ollama/OpenRouter/dll); semua dibungkus `retry`.
+      *Selesai bila*: tes dengan `mock` + tes parser SSE dari fixture; error HTTP dipetakan ke `LoomError::Http`.
+- [ ] **1.2 config**: muat `~/.loom/config.toml` + `.env` + `./loom.toml`; presedensi (env > proyek > global);
+      profil; harga model dari config → `Catalog`; `paths`; `migrate` versi config.
+      *Selesai bila*: tes presedensi dan validasi pesan error yang jelas.
+- [ ] **1.3 tools**: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
+      `grep`, `glob`, `shell` (timeout, batal, output dipotong), `apply_patch`; penanganan output besar.
+      Lintas OS: shell per OS (sh/`$SHELL` vs `pwsh`→`powershell.exe`→`cmd.exe`) dan OS/shell diberitahukan ke model; batal
+      membunuh seluruh pohon proses; `edit`/`apply_patch` mempertahankan CRLF/LF dan membuang BOM saat baca; tulis atomik
+      (temp + rename, coba ulang bila terkunci di Windows); tolak nama file terlarang Windows.
+      *Selesai bila*: tes dengan direktori sementara; shell berhenti saat `cancel` dan proses anak tidak yatim;
+      tes CRLF; CI hijau di 3 OS.
+- [ ] **1.4 sandbox + permission**: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
+      approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows tahap awal
+      = path policy + approval wajib untuk shell (+ batas Job Object). `/doctor` melaporkan sandbox yang benar-benar aktif;
+      bila tidak ada, naikkan tingkat approval. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
+      *Selesai bila*: tes menolak tulis di luar workspace dan perintah terlarang (termasuk lewat symlink dan variasi huruf).
+- [ ] **1.5 prompt**: `builder` (system prompt + `AGENTS.md` proyek + skema tool), `project_context`, `compaction`.
+      *Selesai bila*: tes snapshot prompt; compaction terpicu oleh `should_compact`.
+- [ ] **1.6 session store**: CRUD di atas `migrations` (rusqlite), `history`, `cost`, `resume`, `export`.
+      *Selesai bila*: tes DB in-memory; FTS5 mencari pesan; resume memuat riwayat.
+- [ ] **1.7 agent loop**: `TurnRunner` nyata: LLM → tool call (paralel bila aman) → hasil → ulang; kirim `Event`;
+      hormati `cancel`; catat `Usage`; mode `build`/`plan`; `plan_approval`.
+      *Selesai bila*: tes integrasi di `tests/integration` dengan `provider::mock` (tanpa jaringan).
+- [ ] **1.8 core + cli**: `core` merakit semuanya; `loom` (REPL sederhana), `loom exec "tugas"`,
+      `--output-format json|stream-json`, `loom auth|config|doctor`.
+      *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock).
+
+## Fase 2 — TUI
+- [ ] **2.1 tui dasar**: ratatui; render `Event` streaming; `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`.
+- [ ] **2.2 input**: editor multi-baris, riwayat, `@` picker (`workspace/file_index`, fuzzy), `!cmd`, slash commands.
+- [ ] **2.3 copy/paste** (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
+  - [ ] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
+        fallback; `Enter` di dalam burst = newline), sanitasi paste. *Selesai bila*: tes dengan waktu palsu.
+  - [ ] 2.3b model seleksi (sel layar → rentang teks sumber; wrap, karakter lebar, klik 2x/3x). *Selesai bila*: tes tanpa terminal.
+  - [ ] 2.3c `clipboard`: backend native (arboard) + OSC 52 dengan allowlist dari env + rantai fallback + toast hasil;
+        `Ctrl+C` salin/interupsi/keluar 2x; `/copy`. *Selesai bila*: tes rantai fallback dengan backend palsu.
+  - [ ] 2.3d `paste`: placeholder `[Pasted ~N lines]`, `Ctrl+V` membaca clipboard (file list → gambar → teks), `platform::paths`
+        menjadi `@path`. *Selesai bila*: tes per `PathStyle`.
+  - [ ] 2.3e gambar: `Alt+V`, `/paste-image`, pipeline RGBA→PNG→resize, peringatan kapabilitas model.
+  - [ ] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
+  - [ ] 2.3g **uji manual** di macOS, Windows, Linux, SSH, tmux (daftar di `docs/KEYBINDINGS.md` §10) — dijalankan manusia;
+        agent tidak boleh mencentang ini sendiri.
+- [ ] **2.4 lampiran**: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
+      `image_chip`, peringatan kapabilitas model. Jalur gambar: lihat 2.3e dan `docs/KEYBINDINGS.md` §5.
+- [ ] **2.5 dialog**: approval + `diff_view`, picker sesi/model, resume.
+
+## Fase 3 — Ekstensibilitas
+- [ ] **3.1 mcp**: client stdio + HTTP (`list_tools`, `call_tool`, prompts/resources), `manager`, OAuth untuk server remote. Windows: resolusi executable lewat PATHEXT (`npx.cmd`), escaping argumen `.cmd`/`.bat`,
+      bunuh pohon proses saat batal.
+- [ ] **3.2 skills**: loader `SKILL.md` (frontmatter), indeks, muat isi saat relevan.
+- [ ] **3.3 custom_tools**: tool dari config (template perintah + skema input).
+- [ ] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
+- [ ] **3.5 plugin + marketplace + installer**: manifest, `hook_bridge`, `marketplace.json`, install via git/npx,
+      pin commit, lockfile, uninstall, approval pertama. Cocokkan format dengan spesifikasi terbaru. Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang.
+
+## Fase 4 — Fitur lanjutan
+- [ ] 4.1 `checkpoint` (shadow git repo) + `/undo` `/rewind`
+- [ ] 4.2 subagent paralel (`agent/subagent`, `parallel`, tool `task`, git worktree opsional)
+- [ ] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
+- [ ] 4.4 `provider/router`, `fallback`, `cache` (prompt caching)
+- [ ] 4.5 `security` (deteksi secret, audit log, batas biaya) — **dikerjakan lebih awal bila memungkinkan (sebelum 1.7 dipakai nyata)**
+- [ ] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
+- [ ] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
+
+## Fase 5 — Rilis & kualitas
+- [ ] Uji manual lintas OS lengkap (`docs/PLATFORMS.md` §4) dan CI hijau 3 OS sebagai syarat rilis
+- [ ] Workflow rilis (binary per OS, Homebrew/AUR), `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`
+- [ ] Harness evaluasi dengan model sungguhan (`evals/`)
+- [ ] JSON Schema untuk config; tes snapshot prompt; peningkatan estimasi token

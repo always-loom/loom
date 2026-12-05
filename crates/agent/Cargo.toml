@@ -1,0 +1,22 @@
+[package]
+name = "loom-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-runtime = { workspace = true }
+loom-models = { workspace = true }
+loom-provider = { workspace = true }
+loom-tools = { workspace = true }
+loom-prompt = { workspace = true }
+loom-session = { workspace = true }
+loom-permission = { workspace = true }
+loom-mcp = { workspace = true }
+loom-skills = { workspace = true }
+loom-security = { workspace = true }
+loom-attachments = { workspace = true }

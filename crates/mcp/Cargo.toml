@@ -1,0 +1,13 @@
+[package]
+name = "loom-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-auth = { workspace = true }
+loom-platform = { workspace = true }

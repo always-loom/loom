@@ -1,0 +1,77 @@
+//! Event: kejadian yang keluar dari sesi untuk ditampilkan/diproses frontend.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    pub cache_read_tokens: u32,
+    pub cache_write_tokens: u32,
+}
+
+impl TokenUsage {
+    pub fn total(&self) -> u32 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
+    }
+
+    pub fn merge(&mut self, other: &TokenUsage) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(other.cache_read_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishReason {
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    TurnStarted {
+        turn_id: u64,
+    },
+    TextDelta {
+        turn_id: u64,
+        text: String,
+    },
+    ToolCallBegin {
+        turn_id: u64,
+        call_id: String,
+        name: String,
+    },
+    ToolCallEnd {
+        turn_id: u64,
+        call_id: String,
+        ok: bool,
+    },
+    ApprovalRequested {
+        call_id: String,
+        tool: String,
+        summary: String,
+    },
+    Usage {
+        turn_id: u64,
+        usage: TokenUsage,
+    },
+    Error {
+        message: String,
+    },
+    TurnFinished {
+        turn_id: u64,
+        reason: FinishReason,
+    },
+    ShutdownComplete,
+}

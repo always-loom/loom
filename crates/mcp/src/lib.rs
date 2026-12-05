@@ -1,0 +1,6 @@
+//! MCP client: stdio + HTTP, list_tools, call_tool
+pub mod client;
+pub mod http;
+pub mod manager;
+pub mod stdio;
+pub mod transport;

@@ -1,0 +1,13 @@
+[package]
+name = "loom-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-config = { workspace = true }
+loom-platform = { workspace = true }

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Memeriksa dependensi yang belum versi terbaru. Kebijakan proyek: SELALU versi terbaru.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+echo "== Perubahan yang akan terjadi bila 'cargo update' dijalankan =="
+cargo update --dry-run 2>&1 | tail -n +1
+echo
+echo "== Versi terbaru dependensi langsung (workspace.dependencies) =="
+grep -E '^[a-z0-9_-]+ *=' Cargo.toml | sed -n '/workspace.dependencies/,$p' | grep -v '^loom-' | cut -d' ' -f1 | sort -u | while read -r name; do
+  [ -z "$name" ] && continue
+  cargo search "$name" --limit 1 2>/dev/null | head -1
+done

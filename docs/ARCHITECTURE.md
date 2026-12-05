@@ -1,0 +1,32 @@
+# Arsitektur & arah dependensi
+
+Lapisan (atas bergantung ke bawah, tidak boleh sebaliknya):
+
+1. frontends/*            cli, tui, exec, server, gateway
+2. core                   fasad perakit
+3. runtime, agent         runtime: antrean Op/Event, pembatalan, approval
+                          agent: loop, subagent, mode (mengimplementasi TurnRunner)
+4. orkestrasi             commands, hooks, plugin, marketplace, installer,
+                          checkpoint, memory, git, lsp, acp
+5. kemampuan              tools, mcp, skills, custom_tools, attachments,
+                          provider, models, prompt, session, permission, sandbox
+6. fondasi                protocol, config, auth, workspace, logging, security,
+                          clipboard, platform
+
+Aturan:
+- `protocol` tidak bergantung ke crate loom lain.
+- Frontend hanya memanggil `core`, tidak langsung ke crate kemampuan.
+- UI-agnostik: logika (diff, paste, mention) di crate, tampilan di frontend.
+- `platform` tidak bergantung ke crate loom lain. Kode spesifik OS hanya di `platform` atau di balik trait dengan
+  implementasi untuk Linux, macOS, dan Windows; logika murni menerima `Os`/`PathStyle`/`ShellKind` sebagai parameter
+  agar bisa diuji di Linux (lihat `docs/PLATFORMS.md`).
+- Semua tool call lewat `permission` dan `sandbox`; semua jalur keluar ke
+  LLM melewati `security` (deteksi secret).
+
+Kontrak core <-> frontend (crate `runtime`):
+- `spawn_session(runner) -> SessionHandle`
+- `handle.submit(Op)` masuk; `handle.subscribe()` -> aliran `Event` keluar
+- Pembatalan: `Op::Interrupt` membatalkan `TurnContext.cancel`; teruskan token itu
+  ke stream LLM, tool shell, dan subagent.
+- Approval: tool memanggil `ctx.approvals.request(...)`; frontend menjawab dengan
+  `Op::ApprovalDecision`.

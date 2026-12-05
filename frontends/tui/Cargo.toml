@@ -1,0 +1,15 @@
+[package]
+name = "loom-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-core = { workspace = true }
+loom-protocol = { workspace = true }
+loom-runtime = { workspace = true }
+loom-clipboard = { workspace = true }
+loom-platform = { workspace = true }

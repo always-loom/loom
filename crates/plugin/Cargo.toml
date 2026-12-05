@@ -1,0 +1,15 @@
+[package]
+name = "loom-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-skills = { workspace = true }
+loom-mcp = { workspace = true }
+loom-hooks = { workspace = true }
+loom-commands = { workspace = true }

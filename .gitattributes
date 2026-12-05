@@ -1,0 +1,9 @@
+# Seragamkan akhir baris agar fixture/snapshot tes stabil di Windows (checkout CRLF merusak snapshot).
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.pdf binary
+*.zip binary

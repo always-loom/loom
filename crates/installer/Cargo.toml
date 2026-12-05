@@ -1,0 +1,15 @@
+[package]
+name = "loom-installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-marketplace = { workspace = true }
+loom-plugin = { workspace = true }
+loom-skills = { workspace = true }
+loom-platform = { workspace = true }

@@ -1,0 +1,15 @@
+[[tools]]
+name = "deploy"
+description = "Deploy ke staging"
+command = "./scripts/deploy.sh {env}"
+
+[tui]
+copy_on_select = false
+
+[[hooks]]
+event = "after_tool"
+match = "write|edit"
+command = "cargo fmt"
+
+[limits]
+max_cost_per_session_usd = 5.0

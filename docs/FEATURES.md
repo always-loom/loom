@@ -1,0 +1,34 @@
+# Peta fitur -> lokasi kode
+- Checkpoint/undo: crates/checkpoint, tool checkpoint_tool, command /undo /rewind
+- Mode plan: crates/agent/modes.rs + plan_approval.rs
+- Subagent paralel: crates/agent/subagent.rs + parallel.rs, tool task
+- Compaction: crates/prompt/compaction.rs
+- Prompt caching: crates/provider/cache.rs
+- Router model & fallback: crates/provider/router.rs, fallback.rs
+- Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
+- Hooks: crates/hooks (+ plugin/hook_bridge.rs)
+- @file / !cmd: frontends/tui/mentions.rs, input.rs
+- Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs
+- Diff sebelum approval: crates/permission/diff.rs, frontends/tui/diff_view.rs
+- Output JSON/stream-json: frontends/cli/output.rs, frontends/exec/output.rs
+- LSP: crates/lsp, tool lsp_diagnostics
+- Memori lintas sesi: crates/memory
+- Web search: crates/tools/web_search.rs
+- Todo internal: crates/tools/todo.rs
+- ACP/IDE: crates/acp
+- Mode server: frontends/server
+- Git workflow: crates/git
+- Secret scan, audit log, batas biaya: crates/security
+- Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
+- Lampiran (gambar/PDF/office/path): crates/attachments, protocol/attachment.rs, tui/{paste,mentions,image_chip}.rs
+- Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
+- Indeks file & .gitignore: crates/workspace
+- Log & redaksi: crates/logging
+- Doctor/setup/update: frontends/cli/{doctor_cmd,setup_cmd,update_cmd}.rs
+- Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs
+- Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
+- Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
+- Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
+- Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
+- Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (stub; desain: docs/PLATFORMS.md)
+- Cek kompilasi lintas target: scripts/check_platforms.sh (`just platforms`)

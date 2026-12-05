@@ -1,0 +1,61 @@
+# Dukungan lintas platform: Linux, macOS, Windows
+
+Target: Linux (x86_64, aarch64), macOS (Apple Silicon dan Intel), Windows 10/11 (x86_64; Windows Terminal dianjurkan).
+Pengembangan dan tes lokal pemilik proyek dilakukan di **Linux**, jadi dukungan macOS/Windows dijamin lewat 4 lapis di bawah.
+**Jangan pernah mengklaim "teruji di macOS/Windows" bila yang dijalankan hanya Linux.**
+
+## 1. Cara menjamin macOS dan Windows dari mesin Linux
+
+1. **Logika murni yang diuji di Linux.** Kode yang berbeda per OS ditulis sebagai fungsi murni dengan OS/env/waktu sebagai
+   *parameter* (`Os`, `PathStyle`, `ShellKind`, peta env, jam palsu), bukan `cfg!`/`std::env` di dalam logika. Contoh: quoting
+   PowerShell, resolusi path `C:\...` dan UNC, penentuan `LOOM_HOME`, deteksi terminal dari env. Semuanya ada di crate
+   `platform` dan diuji di Linux untuk ketiga gaya.
+2. **Cek kompilasi lintas target dari Linux:** `just platforms` (`scripts/check_platforms.sh`) menjalankan `cargo check`
+   untuk `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`. Menangkap kesalahan `cfg` dan API OS.
+   Crate yang membawa dependensi C (mis. rusqlite "bundled") dikecualikan karena butuh compiler C asing; CI native mencakupnya.
+   Perbarui daftar `EXCLUDE` di skrip saat menambah crate dengan dependensi C (mis. `git2`).
+3. **CI native** (`.github/workflows/ci.yml`): fmt, clippy `-D warnings`, dan `cargo test --workspace --locked` di
+   ubuntu, macOS, dan Windows (`fail-fast: false`). Ini bukti perilaku yang sebenarnya. Tugas yang menyentuh kode
+   OS-spesifik **belum selesai** sampai CI hijau di ketiganya.
+4. **Uji manual** (daftar di `docs/KEYBINDINGS.md` §10 dan bagian 4 di bawah) dijalankan manusia di mesin macOS/Windows.
+
+## 2. Aturan kode
+
+- `cfg(windows)` / `cfg(unix)` / `cfg(target_os = "macos")` hanya di crate `platform` dan di modul implementasi di balik
+  trait (`Sandbox`, `Clipboard`, `ProcessKiller`, `ShellLauncher`). Frontend dan logika bisnis tidak memakai `cfg` OS
+  (pengecualian: pemasangan terminal di `tui`).
+- Selalu sediakan implementasi untuk **ketiga** OS atau fallback eksplisit yang mengembalikan error/peringatan jelas.
+  Jangan `#[cfg(unix)]` tanpa pasangan `#[cfg(not(unix))]`.
+- Tes yang bergantung OS diberi `#[cfg(unix)]`/`#[cfg(windows)]`; tes logika murni berjalan di semua OS.
+- Pakai `Path`/`PathBuf`, bukan penggabungan string. Jangan menaruh path absolut atau pemisah (`/`, `\`) di kode.
+- `unsafe` dilarang (lint workspace `forbid`). Untuk process group/Job Object/API OS, utamakan crate pembungkus aman.
+  Bila mustahil, isolasikan di satu crate kecil tanpa lint workspace dan catat di `DESIGN_DECISIONS.md`.
+
+## 3. Keputusan per area
+
+| Area | Keputusan |
+|---|---|
+| Direktori data/config | `~/.loom` di semua OS (di Windows `%USERPROFILE%\.loom`), override `LOOM_HOME`. Home dari `HOME` (Unix) / `USERPROFILE` (Windows). |
+| Path & workspace | Cek "di dalam workspace" dengan canonicalize + prefix; bandingkan **tanpa membedakan huruf besar/kecil** di Windows dan macOS (sistem file default-nya begitu), membedakan di Linux. Waspadai symlink/junction. Tampilkan path tanpa awalan `\\?\`. |
+| Akhir baris | `read` mempertahankan apa adanya; `edit`/`apply_patch` mendeteksi LF vs CRLF per file dan **mempertahankannya**. Buang BOM saat membaca, jangan menambah BOM. Repo memakai `.gitattributes` `eol=lf`. |
+| Tulis file | Atomik: tulis ke file sementara di direktori yang sama lalu rename. Windows: coba ulang bila file terkunci. Tolak nama file terlarang Windows (`CON`, `NUL`, `COM1`, ...) dan karakter terlarang saat model menulis file. Perhatikan batas panjang path Windows. |
+| Tool `shell` | Unix: `$SHELL` (fallback `/bin/sh`) dengan `-c`. Windows: `pwsh` → `powershell.exe` → `cmd.exe`, dengan `-NoProfile -NonInteractive -Command`. OS dan shell aktif **diberitahukan ke model** di system prompt. Quoting lewat fungsi murni per `ShellKind`. Pastikan output UTF-8. |
+| Batal / proses anak | Saat `cancel`, bunuh **seluruh pohon proses**: process group di Unix, Job Object di Windows. Tes: proses anak tidak yatim setelah batal. |
+| Menjalankan executable luar (`npx`, `git`, `node`) | Di Windows resolusikan lewat PATHEXT (mis. `npx.cmd`; crate `which`) dan perhatikan escaping argumen ke `.cmd`/`.bat` (baca catatan keamanan `std::process::Command` terbaru). Berlaku untuk MCP stdio, hook, dan installer. |
+| Sandbox | Linux: Landlock (+ opsi bubblewrap/seccomp). macOS: Seatbelt (`sandbox-exec` dengan profil buatan; periksa status deprecasi terbaru). Windows: belum ada padanan siap pakai; **tahap awal = kebijakan path di dalam proses + approval wajib untuk shell + batas Job Object**; lanjutan: restricted token/AppContainer (pelajari `windows-sandbox-rs` di Codex CLI). `/doctor` melaporkan sandbox yang *benar-benar aktif*; bila tidak ada, **naikkan** tingkat approval, jangan diam-diam menurunkan keamanan. |
+| Clipboard | Native: arboard (macOS/Windows native; Linux X11/Wayland). Fallback OSC 52 dengan allowlist. Detail di `docs/KEYBINDINGS.md`. |
+| Terminal | Filter `KeyEventKind::Press/Repeat` (Windows mengirim Release). Windows: tidak ada `Event::Paste` → paste-burst. Deteksi warna dan lebar Unicode. Konsol legacy terbatas, Windows Terminal dianjurkan. |
+| Sinyal | Ctrl+C di raw mode datang sebagai key event di semua OS. `SIGTERM`/`SIGHUP` hanya Unix; Windows pakai handler konsol (mis. `tokio::signal`). |
+| Kredensial | `keyring` (Keychain, Credential Manager, Secret Service). Linux tanpa Secret Service → file dengan izin `0600`; `chmod` hanya di `#[cfg(unix)]`, di Windows andalkan ACL direktori pengguna. |
+| Git (checkpoint) | Butuh binary `git`; deteksi dan beri pesan jelas bila tidak ada. Perhatikan `core.autocrlf` pengguna pada shadow repo. |
+| Encoding | UTF-8 di mana-mana (file, output proses, log). |
+
+## 4. Daftar uji manual lintas OS (dijalankan manusia)
+
+macOS (Apple Silicon), Windows 11 (Windows Terminal + konsol legacy), Linux (GNOME/XFCE Terminal):
+- [ ] `loom exec` mengedit file berakhir baris CRLF dan hasilnya tetap CRLF (Windows)
+- [ ] Tool `shell` menjalankan perintah, lalu batal (Ctrl+C) membunuh proses anak (cek Task Manager/`ps`)
+- [ ] Nama file dengan spasi dan karakter Unicode di `@path`
+- [ ] Install MCP via `npx` berhasil (Windows: `npx.cmd`)
+- [ ] `/doctor` menampilkan OS, shell, sandbox aktif, dan kapabilitas clipboard dengan benar
+- [ ] Checklist copy/paste TUI di `docs/KEYBINDINGS.md` §10

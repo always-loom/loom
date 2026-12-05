@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "frontends/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.cargo]
+# Kerangka crate sengaja sudah memasang dependensi antar-lapisan sebelum kodenya ditulis.
+unused_dependencies = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# --- eksternal (fitur diaktifkan per crate) ---
+tokio = { version = "1", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+# --- internal ---
+loom-acp = { path = "crates/acp" }
+loom-agent = { path = "crates/agent" }
+loom-attachments = { path = "crates/attachments" }
+loom-auth = { path = "crates/auth" }
+loom-checkpoint = { path = "crates/checkpoint" }
+loom-clipboard = { path = "crates/clipboard" }
+loom-commands = { path = "crates/commands" }
+loom-config = { path = "crates/config" }
+loom-core = { path = "crates/core" }
+loom-custom_tools = { path = "crates/custom_tools" }
+loom-git = { path = "crates/git" }
+loom-hooks = { path = "crates/hooks" }
+loom-installer = { path = "crates/installer" }
+loom-logging = { path = "crates/logging" }
+loom-lsp = { path = "crates/lsp" }
+loom-marketplace = { path = "crates/marketplace" }
+loom-mcp = { path = "crates/mcp" }
+loom-memory = { path = "crates/memory" }
+loom-platform = { path = "crates/platform" }
+loom-permission = { path = "crates/permission" }
+loom-plugin = { path = "crates/plugin" }
+loom-prompt = { path = "crates/prompt" }
+loom-protocol = { path = "crates/protocol" }
+loom-runtime = { path = "crates/runtime" }
+loom-models = { path = "crates/models" }
+loom-provider = { path = "crates/provider" }
+loom-sandbox = { path = "crates/sandbox" }
+loom-security = { path = "crates/security" }
+loom-session = { path = "crates/session" }
+loom-skills = { path = "crates/skills" }
+loom-tools = { path = "crates/tools" }
+loom-workspace = { path = "crates/workspace" }

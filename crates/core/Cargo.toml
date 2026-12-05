@@ -1,0 +1,41 @@
+[package]
+name = "loom-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+loom-protocol = { workspace = true }
+loom-config = { workspace = true }
+loom-auth = { workspace = true }
+loom-workspace = { workspace = true }
+loom-logging = { workspace = true }
+loom-security = { workspace = true }
+loom-clipboard = { workspace = true }
+loom-models = { workspace = true }
+loom-runtime = { workspace = true }
+loom-sandbox = { workspace = true }
+loom-permission = { workspace = true }
+loom-provider = { workspace = true }
+loom-tools = { workspace = true }
+loom-mcp = { workspace = true }
+loom-skills = { workspace = true }
+loom-custom_tools = { workspace = true }
+loom-attachments = { workspace = true }
+loom-prompt = { workspace = true }
+loom-session = { workspace = true }
+loom-hooks = { workspace = true }
+loom-commands = { workspace = true }
+loom-plugin = { workspace = true }
+loom-marketplace = { workspace = true }
+loom-installer = { workspace = true }
+loom-checkpoint = { workspace = true }
+loom-memory = { workspace = true }
+loom-git = { workspace = true }
+loom-lsp = { workspace = true }
+loom-acp = { workspace = true }
+loom-agent = { workspace = true }
+loom-platform = { workspace = true }

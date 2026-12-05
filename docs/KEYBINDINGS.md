@@ -1,0 +1,143 @@
+# Input TUI: paste, copy, dan keybinding (lintas OS)
+
+Status: **desain yang sudah dicocokkan dengan sumber** (5 Des 2026); belum ada kodenya (ROADMAP 2.3).
+Yang bertanda **[verifikasi manual]** berasal dari pengetahuan umum dan harus dicoba langsung di terminalnya.
+
+## 1. Masalah yang harus diselesaikan
+
+1. Terminal sering menangkap tombol paste/copy sendiri (Cmd+V, Cmd+C, Ctrl+Shift+V/C, kadang Ctrl+V/Ctrl+C),
+   sehingga aplikasi tidak pernah melihatnya.
+2. Paste dari terminal hanya membawa **teks**. Gambar tidak bisa lewat jalur itu.
+3. Di Windows, crossterm tidak mengirim `Event::Paste` (lihat fakta di bawah).
+4. Clipboard sistem tidak selalu bisa diakses (SSH, container, tanpa display).
+5. Saat mouse capture aktif, seleksi native terminal mati.
+
+Karena itu **tidak ada satu jalur tunggal**: tiap aksi punya jalur utama + fallback, terdeteksi saat startup,
+dan dilaporkan oleh `/doctor`.
+
+## 2. Fakta yang sudah diperiksa (5 Des 2026; periksa ulang versi terbaru sebelum implementasi)
+
+- **crossterm di Windows tidak menghasilkan `Event::Paste`.** Event source Windows hanya membaca key event; paste datang
+  sebagai rentetan `Event::Key(Char)` (issue crossterm #737). Di API konsol legacy, `EnableBracketedPaste` mengembalikan
+  error "Unsupported". Mengaktifkan bracketed paste di Windows tanpa parser membuat `ESC[200~ ... ESC[201~` muncul sebagai
+  key event rusak, jadi **jangan aktifkan di Windows** kecuali changelog crossterm terbaru membuktikan sudah didukung.
+- crossterm punya fitur `osc52` (modul `crossterm::clipboard`) dan deteksi protokol keyboard kitty
+  (`supports_keyboard_enhancement`, tersedia di Unix dan Windows). Periksa API-nya sebelum dipakai.
+- **OSC 52 tidak seragam.** Terminal berbasis VTE (GNOME Terminal, XFCE Terminal) tidak mendukungnya dan sebagian versi
+  malah mencetak sekuensnya. iTerm2 butuh izin eksplisit ("Applications in terminal may access clipboard"). tmux butuh
+  `set-clipboard on|external`. Sumber berbeda-beda soal Terminal.app (ada yang bilang diabaikan, ada yang bilang
+  didukung sejak Ventura): **anggap tidak andal**. kitty, WezTerm, Alacritty, foot, ghostty, dan Windows Terminal
+  umumnya mendukung.
+- iTerm2: Option+drag tetap memberi seleksi native walau mouse reporting aktif. Windows Terminal punya binding default
+  untuk Ctrl+C (menyalin bila ada seleksi native), sumber komunitas.
+- **[verifikasi manual]** Cmd+V/Cmd+C di macOS selalu ditangani terminal; Ctrl+V di Windows Terminal umumnya ditangani
+  terminal (paste); Shift+drag melewati mouse reporting di banyak terminal Linux/Windows; Terminal.app butuh opsi
+  "Use Option as Meta key" agar Alt/Option sampai ke aplikasi.
+
+## 3. Arsitektur input
+
+```
+crossterm Event --> InputNormalizer (logika murni, menerima waktu yang disuntikkan)
+                --> InputAction { Paste(String), PasteFromClipboard, PasteImage, Copy, Interrupt, Key, Mouse, ... }
+                --> App::update()
+```
+
+- Semua logika (burst, seleksi, resolusi path, rantai fallback clipboard) ada di crate dan **diuji di Linux tanpa TTY**
+  dengan waktu/env/backend palsu. Loop terminal hanya menyalurkan event.
+- Hanya proses `KeyEventKind::Press` dan `Repeat`; abaikan `Release` (Windows mengirimnya juga).
+- Sanitasi semua teks paste: `\r\n` dan `\r` jadi `\n`; buang karakter kontrol selain `\n` dan `\t`
+  (mencegah injeksi escape sequence ke terminal saat dirender).
+
+## 4. Paste: tiga jalur
+
+**A. Bracketed paste** (`Event::Paste`): Linux dan macOS saja. Menangani Cmd+V, Ctrl+Shift+V, klik tengah, dan paste lewat SSH.
+
+**B. Deteksi paste-burst** (fallback; utama di Windows): kumpulkan karakter yang datang beruntun sebagai satu paste.
+- Karakter dianggap burst bila jeda antar event < `paste_burst_ms` (mulai 10 ms; **ukur di lapangan**) dan ada
+  ≥ `paste_burst_min_chars` (mulai 3). Hanya karakter cetak, `Enter`, `Tab` tanpa modifier selain Shift.
+- `Enter` di dalam burst = newline literal, **bukan submit**. Burst berakhir saat jeda > 2x ambang atau ada tombol non-karakter.
+- Burst yang hanya 1-2 karakter dikembalikan sebagai ketikan biasa. Karakter pertama boleh ditahan sebentar (≤ ambang) agar bisa diklasifikasi.
+- Config `tui.paste_burst = auto|off` (auto: aktif di Windows dan bila bracketed paste tidak aktif). Risiko: ketikan sangat cepat atau key repeat; mitigasi lewat ambang dan tes.
+
+**C. `Ctrl+V` sebagai key event**: aplikasi membaca clipboard sistem sendiri (arboard). Urutan: daftar file (bila backend mendukung) → gambar → teks.
+Gagal (SSH/headless) → toast jelas: "Clipboard tidak tersedia. Pakai paste terminal (Cmd/Ctrl+Shift+V) atau `@path`."
+
+| Lingkungan | Yang sampai ke aplikasi | Jalur |
+|---|---|---|
+| macOS (Terminal.app, iTerm2, Ghostty, kitty, WezTerm) | Cmd+V diambil terminal → teks | A. Ctrl+V sampai ke app → C |
+| Linux (GNOME/XFCE Terminal, Konsole, kitty, Alacritty, foot) | Ctrl+Shift+V diambil terminal → teks | A. Ctrl+V sampai ke app → C (butuh X11/Wayland) |
+| Windows Terminal | paste terminal → rentetan key event | B. Ctrl+V bila sampai ke app → C **[verifikasi manual]** |
+| Windows konsol legacy | rentetan key event | B. Ctrl+V → C **[verifikasi manual]** |
+| SSH (apa pun) | hanya teks dari terminal lokal | A/B saja. Gambar: `@path` file di mesin remote |
+| tmux/screen | bergantung multiplexer | A bila diteruskan **[verifikasi manual]** |
+
+Paste panjang (> 20 baris atau > 2000 karakter) ditampilkan `[Pasted ~N lines]`; isi asli disimpan terpisah dan
+diperluas saat dikirim. Menghapus placeholder = menghapus paste.
+
+## 5. Gambar
+
+- Jalur: `Ctrl+V` bila clipboard berisi gambar, `Alt+V`, dan perintah `/paste-image` (**jalur paling andal lintas terminal**).
+  `@path` selalu bisa dipakai. Di macOS Terminal.app `Alt+V` bisa tidak sampai **[verifikasi manual]**, jadi `/paste-image` yang utama di sana.
+- Pipeline: clipboard RGBA → PNG (crate `image`) → batasi/resize (`attachments::image_resize`, `limits`) → chip `[Image #n]`.
+- Linux: arboard butuh dukungan Wayland yang diaktifkan lewat feature bila sesi Wayland (periksa dokumentasi arboard);
+  headless/SSH tidak punya clipboard → pesan jelas, arahkan ke `@path`. macOS dan Windows: native.
+- Model tanpa dukungan gambar (`provider::capabilities`) → peringatan + tawarkan abaikan/OCR.
+
+## 6. Path dari paste atau drag-drop
+
+Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Fungsi murni
+`platform::paths::resolve_dropped(input, PathStyle, cwd, home) -> Vec<Candidate>` menangani:
+kutip tunggal/ganda, spasi ter-escape (`\ `), banyak path (per baris atau berkutip), `file://` + percent-decoding,
+`~`, path relatif ke cwd, `C:\...` dan UNC `\\server\share` (spasi dan kutip), `\\?\`.
+Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; jika tidak, tetap teks asli.
+
+## 7. Copy
+
+- **Seleksi digambar TUI sendiri** (mouse capture aktif). Bypass seleksi native: Shift+drag (banyak terminal) / Option+drag
+  (iTerm2); tampilkan di `/help`. Cmd+C / Ctrl+Shift+C hanya menyalin seleksi native terminal, bukan seleksi TUI.
+- Model seleksi: sel layar → rentang teks sumber (hormati wrap dan lebar karakter lebar/emoji; jangan ikut menyalin border/gutter);
+  klik 2x = kata, 3x = baris; drag ke tepi = scroll otomatis.
+- `Ctrl+C`: ada seleksi → salin dan hapus seleksi; tanpa seleksi → interupsi (`Op::Interrupt`); tekan 2x berturut → keluar.
+- `/copy` menyalin balasan terakhir (jalur andal tanpa seleksi). Opsi `tui.copy_on_select` (default false).
+- **Backend, berurutan:**
+  1. Native (arboard) bila sesi lokal dan clipboard tersedia.
+  2. OSC 52 bila SSH/headless/tmux **dan** terminal ada di allowlist (deteksi `WT_SESSION`, `TERM_PROGRAM` ∈ {iTerm.app, WezTerm, ghostty, vscode},
+     `TERM` kitty/alacritty/foot) atau `tui.osc52 = "always"`. **Jangan kirim ke terminal tak dikenal atau VTE.** Di tmux butuh
+     `set-clipboard` + pembungkus passthrough. Batasi ukuran payload dan beri tahu bila dipotong.
+  3. Gagal semua → toast jelas + tawarkan simpan ke file.
+- Selalu tampilkan hasil ("Tersalin via native/osc52"). Di Linux X11 proses pemilik clipboard harus tetap hidup (TUI jangka panjang aman; `exec` tidak menyalin).
+
+## 8. Keybinding default (bisa diubah di config)
+
+| Aksi | Tombol | Catatan |
+|---|---|---|
+| Interupsi / salin | `Ctrl+C` | salin bila ada seleksi; 2x untuk keluar |
+| Paste | `Ctrl+V` + paste bawaan terminal | lihat §4 |
+| Paste gambar | `Alt+V`, `/paste-image` | |
+| Batal seleksi / tutup dialog | `Esc` | |
+| Salin balasan terakhir | `/copy` | |
+| Pilih kata / baris | klik 2x / 3x | |
+
+Opsional: bila `supports_keyboard_enhancement` benar, aktifkan protokol keyboard kitty agar `Ctrl+Shift+C/V` dan modifier lain
+terbedakan. **Jangan bergantung padanya.**
+
+## 9. `/doctor` harus melaporkan
+
+OS dan arsitektur; terminal terdeteksi (`WT_SESSION`, `TERM_PROGRAM`, `TERM`); sedang SSH/tmux; bracketed paste aktif atau tidak;
+mode paste-burst; protokol keyboard enhanced didukung; backend clipboard yang tersedia (native/OSC 52) dan alasannya bila tidak;
+level sandbox yang benar-benar aktif.
+
+## 10. Pengujian
+
+**Otomatis (Linux, tanpa TTY):** `InputNormalizer` dengan waktu palsu (burst, Enter di tengah paste, ketikan cepat bukan paste);
+`resolve_dropped` per `PathStyle` termasuk gaya Windows dan UNC; model seleksi (kata/baris, wrap, karakter lebar);
+rantai fallback clipboard dengan backend palsu; sanitasi paste; keputusan allowlist OSC 52 dari env palsu.
+
+**Manual (manusia, WAJIB sebelum rilis; agent tidak boleh mengklaim lulus):** ulangi di macOS (Terminal.app, iTerm2),
+Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan tmux:
+- [ ] paste teks multi-baris tidak men-submit; paste 1000 baris jadi placeholder
+- [ ] `Ctrl+V` teks; `Ctrl+V` gambar; `Alt+V`; `/paste-image`
+- [ ] drag file ke terminal menjadi `@path` (dengan spasi di nama file)
+- [ ] seleksi mouse + `Ctrl+C` menyalin; tanpa seleksi menginterupsi; 2x keluar
+- [ ] `/copy`; OSC 52 lewat SSH ke terminal lokal; perilaku di tmux
+- [ ] `/doctor` melaporkan kapabilitas dengan benar
