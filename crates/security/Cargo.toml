@@ -10,3 +10,4 @@ workspace = true
 [dependencies]
 loom-protocol = { workspace = true }
 loom-config = { workspace = true }
+regex = { workspace = true }

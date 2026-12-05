@@ -1,4 +1,4 @@
-//! Pencarian file workspace dengan pola glob.
+//! Search workspace files using glob patterns.
 
 use crate::{
     bounded_output, parse_arguments, path_is_within, resolve_existing_path, tool_error, Tool,
@@ -33,7 +33,7 @@ impl Tool for GlobTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Mencari path file workspace dengan pola glob.".into(),
+            description: "Find workspace file paths using a glob pattern.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -49,7 +49,7 @@ impl Tool for GlobTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let arguments: GlobArguments = parse_arguments(NAME, arguments)?;
         let pattern = Pattern::new(&arguments.pattern)
-            .map_err(|error| tool_error(NAME, format!("glob tidak valid: {error}")))?;
+            .map_err(|error| tool_error(NAME, format!("invalid glob: {error}")))?;
         let start = resolve_existing_path(context, &arguments.path, NAME).await?;
         let root = context.workspace_root().to_path_buf();
         let max_bytes = context.max_output_bytes();
@@ -60,7 +60,7 @@ impl Tool for GlobTool {
         });
         tokio::select! {
             _ = context.cancellation().cancelled() => Err(LoomError::Cancelled),
-            result = result => result.map_err(|error| tool_error(NAME, format!("pencarian gagal: {error}")))?,
+            result = result => result.map_err(|error| tool_error(NAME, format!("search failed: {error}")))?,
         }
     }
 }
@@ -85,12 +85,12 @@ fn list_matches(
             return Err(LoomError::Cancelled);
         }
         let entry = entry
-            .map_err(|error| tool_error(NAME, format!("gagal menelusuri workspace: {error}")))?;
+            .map_err(|error| tool_error(NAME, format!("failed to traverse workspace: {error}")))?;
         if entry.file_type().is_symlink() || entry.file_type().is_dir() {
             continue;
         }
         let canonical = std::fs::canonicalize(entry.path())
-            .map_err(|error| crate::io_error(NAME, "gagal mengakses path", error))?;
+            .map_err(|error| crate::io_error(NAME, "failed to access path", error))?;
         if !path_is_within(root, &canonical, os) {
             continue;
         }
@@ -116,10 +116,7 @@ fn list_matches(
         output.push_str(&record);
     }
     if output.is_empty() && !truncated {
-        return Ok(bounded_output(
-            "Tidak ada file yang cocok.\n".into(),
-            max_bytes,
-        ));
+        return Ok(bounded_output("No matching files.\n".into(), max_bytes));
     }
     Ok(ToolOutput {
         text: output,
@@ -160,7 +157,7 @@ mod tests {
             .execute(json!({"pattern": "["}), &context)
             .await
             .unwrap_err();
-        assert!(invalid.to_string().contains("glob tidak valid"));
+        assert!(invalid.to_string().contains("invalid glob"));
 
         let outside = GlobTool
             .execute(json!({"pattern": "*", "path": "../outside"}), &context)

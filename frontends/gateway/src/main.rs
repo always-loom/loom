@@ -1,4 +1,4 @@
-//! Gateway chat: Telegram, Discord (opsional)
+//! Chat gateway: Telegram, Discord (optional).
 fn main() {
-    println!("loom-gateway: belum diimplementasi");
+    println!("loom-gateway: not implemented");
 }

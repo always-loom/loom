@@ -1,4 +1,4 @@
-//! Registry tool dinamis dan kumpulan tool bawaan workspace.
+//! Dynamic tool registry and the built-in workspace tools.
 
 use crate::{
     apply_patch::ApplyPatchTool, edit::EditTool, glob::GlobTool, grep::GrepTool, read::ReadTool,
@@ -18,7 +18,7 @@ impl ToolRegistry {
         Self::default()
     }
 
-    /// Mendaftarkan seluruh tool dasar; shell hanya dapat dijalankan setelah diizinkan pemanggil.
+    /// Register all basic tools; the shell runs only after the caller grants permission.
     pub fn with_defaults() -> Result<Self> {
         let mut registry = Self::new();
         registry.register(ReadTool)?;
@@ -44,12 +44,12 @@ impl ToolRegistry {
                 .all(|character| character.is_ascii_alphanumeric() || character == '_')
         {
             return Err(LoomError::Config(
-                "nama tool harus berisi huruf, angka, atau garis bawah".into(),
+                "tool name must contain only letters, digits, or underscores".into(),
             ));
         }
         if self.tools.contains_key(&definition.name) {
             return Err(LoomError::Config(format!(
-                "tool '{}' sudah terdaftar",
+                "tool '{}' is already registered",
                 definition.name
             )));
         }
@@ -65,7 +65,7 @@ impl ToolRegistry {
         self.tools.values().map(|tool| tool.definition()).collect()
     }
 
-    /// Menyediakan informasi OS dan shell aktif untuk prompt model.
+    /// Provide the active OS and shell information to the model prompt.
     pub fn runtime_context(&self) -> Vec<String> {
         self.tools
             .values()
@@ -81,7 +81,7 @@ impl ToolRegistry {
     ) -> Result<ToolOutput> {
         let tool = self.tools.get(name).ok_or_else(|| LoomError::Tool {
             name: name.into(),
-            message: "tool tidak terdaftar".into(),
+            message: "tool is not registered".into(),
         })?;
         tool.execute(arguments, context).await
     }
@@ -100,7 +100,7 @@ mod tests {
         fn definition(&self) -> ToolDefinition {
             ToolDefinition {
                 name: "echo".into(),
-                description: "Mengembalikan teks yang diberikan.".into(),
+                description: "Return the provided text.".into(),
                 input_schema: json!({"type": "object"}),
             }
         }

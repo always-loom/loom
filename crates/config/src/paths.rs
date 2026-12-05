@@ -1,4 +1,4 @@
-//! Resolusi lokasi konfigurasi global, proyek, dan environment.
+//! Resolve global and project configuration paths and environment files.
 
 use crate::env::Environment;
 use loom_platform::{dirs::loom_home, os::Os};
@@ -13,7 +13,7 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// Membentuk lokasi berkas dari direktori data Loom dan akar proyek.
+    /// Build file locations from the Loom data directory and project root.
     pub fn from_roots(global_home: Option<&Path>, project_root: Option<&Path>) -> Self {
         Self {
             global_config: global_home.map(|home| home.join("config.toml")),
@@ -22,7 +22,7 @@ impl ConfigPaths {
         }
     }
 
-    /// Menemukan lokasi konfigurasi dengan environment dan direktori proyek yang diberikan.
+    /// Discover configuration locations using the provided environment and project directory.
     pub fn discover(environment: &Environment, project_root: Option<&Path>) -> Result<Self> {
         let home = Os::current().and_then(|os| loom_home(os, environment));
         let current_dir;
@@ -31,7 +31,7 @@ impl ConfigPaths {
             None => {
                 current_dir = std::env::current_dir().map_err(|error| {
                     LoomError::Config(format!(
-                        "tidak dapat menentukan direktori proyek saat ini: {error}"
+                        "could not determine the current project directory: {error}"
                     ))
                 })?;
                 Some(current_dir.as_path())

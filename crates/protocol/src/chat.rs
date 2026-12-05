@@ -1,4 +1,4 @@
-//! Bentuk permintaan dan event streaming LLM yang netral terhadap provider.
+//! Provider-neutral LLM request and streaming event types.
 use crate::{event::TokenUsage, message::Message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

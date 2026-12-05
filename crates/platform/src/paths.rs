@@ -1,13 +1,13 @@
-//! Parsing path dari paste dan drag-drop untuk gaya path Unix maupun Windows.
+//! Parse paths from paste and drag-and-drop for Unix and Windows path styles.
 
 use std::path::PathBuf;
 
 use crate::os::PathStyle;
 
-/// Memecah dan menormalkan path hasil paste/drag-drop.
+/// Split and normalize paths from paste or drag-and-drop.
 ///
-/// Path yang mengandung spasi harus dikutip atau memakai `\ ` agar tidak ambigu
-/// dengan beberapa path yang dipaste sekaligus.
+/// Paths containing spaces must be quoted or use `\ ` to avoid ambiguity
+/// when multiple paths are pasted together.
 pub fn resolve_dropped(input: &str, style: PathStyle) -> Vec<PathBuf> {
     tokenize(input)
         .into_iter()

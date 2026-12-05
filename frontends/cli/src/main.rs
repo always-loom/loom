@@ -1,15 +1,163 @@
-//! Binary loom: perintah clap (chat, mcp, skill, plugin)
+//! CLI for agent sessions and Loom installation diagnostics.
+
 mod auth_cmd;
-mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
-mod mcp_cmd;
 mod output;
-mod plugin_cmd;
-mod resume_cmd;
-mod setup_cmd;
-mod skill_cmd;
-mod update_cmd;
-fn main() {
-    println!("loom-cli: belum diimplementasi");
+
+use clap::{Parser, Subcommand};
+use loom_core::CoreBuilder;
+use loom_protocol::{LoomError, Result};
+use output::OutputFormat;
+use std::{
+    io::{self, Write},
+    process::ExitCode,
+};
+
+#[derive(Debug, Parser)]
+#[command(name = "loom", version, about = "AI agent for local workspaces")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run one task and then exit.
+    Exec {
+        /// Task for the agent to complete.
+        task: String,
+        /// Output format: text, json, or stream-json.
+        #[arg(long, value_enum, default_value = "text")]
+        output_format: OutputFormat,
+    },
+    /// Show credential status without printing values.
+    Auth,
+    /// Show the effective configuration and its file locations.
+    Config,
+    /// Check configuration and runtime capabilities.
+    Doctor,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("loom: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<ExitCode> {
+    match Cli::parse().command {
+        Some(Command::Exec {
+            task,
+            output_format,
+        }) => {
+            if task.trim().is_empty() {
+                return Err(LoomError::Config("task must not be empty".into()));
+            }
+            let core = CoreBuilder::discover()?.build()?;
+            let session = core.new_session(Some(task.clone())).await?;
+            let mut events = session.handle().subscribe();
+            let outcome = output::run_turn(&session, &mut events, &task, output_format).await?;
+            if outcome.succeeded() {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::FAILURE)
+            }
+        }
+        Some(Command::Auth) => {
+            let builder = CoreBuilder::discover()?;
+            auth_cmd::run(&builder);
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Config) => {
+            let builder = CoreBuilder::discover()?;
+            config_cmd::run(&builder);
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Doctor) => {
+            let builder = CoreBuilder::discover()?;
+            Ok(if doctor_cmd::run(&builder) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        None => run_repl().await,
+    }
+}
+
+async fn run_repl() -> Result<ExitCode> {
+    let core = CoreBuilder::discover()?.build()?;
+    let mut session = core.new_session(None).await?;
+    let mut events = session.handle().subscribe();
+
+    println!("Loom — enter a task; use /exit to quit.");
+    loop {
+        print!("loom> ");
+        io::stdout()
+            .flush()
+            .map_err(|error| LoomError::Internal(format!("failed to write prompt: {error}")))?;
+        let mut line = String::new();
+        if io::stdin()
+            .read_line(&mut line)
+            .map_err(|error| LoomError::Internal(format!("failed to read input: {error}")))?
+            == 0
+        {
+            break;
+        }
+        let task = line.trim();
+        if task.is_empty() {
+            continue;
+        }
+        if matches!(task, "/exit" | "/quit") {
+            break;
+        }
+        let outcome = output::run_turn(&session, &mut events, task, OutputFormat::Text).await?;
+        if !outcome.succeeded() {
+            eprintln!("Turn failed; fix the configuration or task, then try again.");
+        }
+        if outcome.requires_new_session() {
+            session
+                .handle()
+                .submit(loom_protocol::op::Op::Shutdown)
+                .await?;
+            session = core.new_session(None).await?;
+            events = session.handle().subscribe();
+            eprintln!("Previous history is no longer in use; a new session has started.");
+        }
+    }
+
+    session
+        .handle()
+        .submit(loom_protocol::op::Op::Shutdown)
+        .await?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_accepts_exec_json_formats_and_diagnostic_commands() {
+        assert!(
+            Cli::try_parse_from(["loom", "exec", "edit file", "--output-format", "json"]).is_ok()
+        );
+        assert!(Cli::try_parse_from([
+            "loom",
+            "exec",
+            "edit file",
+            "--output-format",
+            "stream-json"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["loom", "auth"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "config"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "doctor"]).is_ok());
+    }
 }

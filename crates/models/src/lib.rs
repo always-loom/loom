@@ -1,7 +1,7 @@
-//! Katalog model (jendela konteks, kemampuan, harga) dan estimasi token.
+//! Model catalog (context window, capabilities, pricing) and token estimation.
 //!
-//! Harga sengaja TIDAK di-hardcode: isi lewat `Catalog::register` dari config,
-//! karena harga sering berubah. Tanpa harga, `cost_usd` mengembalikan `None`.
+//! Prices are intentionally not hard-coded: populate them through `Catalog::register` from config
+//! because prices change frequently. Without a price, `cost_usd` returns `None`.
 mod catalog;
 mod tokens;
 

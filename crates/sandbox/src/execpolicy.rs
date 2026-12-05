@@ -1,4 +1,4 @@
-//! Aturan sederhana untuk menolak perintah berisiko dan menandai sintaks ambigu.
+//! Simple rules for denying risky commands and flagging ambiguous syntax.
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommandDecision {
@@ -50,11 +50,11 @@ impl ExecPolicy {
     fn evaluate_nested(&self, command: &str, depth: usize) -> CommandDecision {
         if depth > 4 {
             return CommandDecision::RequiresApproval(
-                "perintah shell bertingkat terlalu dalam untuk dianalisis".into(),
+                "nested shell command is too deep to analyze".into(),
             );
         }
         if command.trim().is_empty() {
-            return CommandDecision::Deny("perintah kosong".into());
+            return CommandDecision::Deny("command is empty".into());
         }
         let parsed = match parse_commands(command) {
             Ok(commands) => commands,
@@ -69,13 +69,13 @@ impl ExecPolicy {
                     .unwrap_or(basename.as_str());
                 if self.denied_programs.contains(&normalized) {
                     return CommandDecision::Deny(format!(
-                        "perintah '{basename}' diblokir oleh execpolicy"
+                        "command '{basename}' is blocked by execpolicy"
                     ));
                 }
                 if is_shell_interpreter(normalized) {
                     let Some(script) = inline_shell_script(normalized, &tokens[index + 1..]) else {
                         return CommandDecision::RequiresApproval(
-                            "menjalankan file atau shell interaktif memerlukan approval".into(),
+                            "running a file or interactive shell requires approval".into(),
                         );
                     };
                     match self.evaluate_nested(script, depth + 1) {
@@ -89,7 +89,7 @@ impl ExecPolicy {
                     }
                 } else if is_script_interpreter(normalized) {
                     return CommandDecision::RequiresApproval(
-                        "eksekusi melalui interpreter skrip memerlukan approval".into(),
+                        "execution through a script interpreter requires approval".into(),
                     );
                 }
             }
@@ -207,7 +207,7 @@ fn parse_commands(command: &str) -> std::result::Result<Vec<Vec<String>>, String
                     token.push('\\');
                     token.push(next);
                 }
-                None => return Err("escape shell tidak lengkap".into()),
+                None => return Err("incomplete shell escape".into()),
             },
             '$' | '`' | '%' | '!' => {
                 ambiguous = true;
@@ -224,12 +224,12 @@ fn parse_commands(command: &str) -> std::result::Result<Vec<Vec<String>>, String
         }
     }
     if escaped || quote.is_some() {
-        return Err("kutip atau escape shell tidak lengkap".into());
+        return Err("incomplete shell quote or escape".into());
     }
     push_token(&mut tokens, &mut token);
     push_command(&mut commands, &mut tokens);
     if ambiguous {
-        return Err("ekspansi variabel atau command substitution memerlukan approval".into());
+        return Err("variable expansion or command substitution requires approval".into());
     }
     Ok(commands)
 }

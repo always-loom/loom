@@ -8,7 +8,9 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 loom-protocol = { workspace = true }
+loom-agent = { workspace = true }
 loom-config = { workspace = true }
 loom-auth = { workspace = true }
 loom-workspace = { workspace = true }
@@ -37,5 +39,5 @@ loom-memory = { workspace = true }
 loom-git = { workspace = true }
 loom-lsp = { workspace = true }
 loom-acp = { workspace = true }
-loom-agent = { workspace = true }
 loom-platform = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }

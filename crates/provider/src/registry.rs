@@ -1,4 +1,4 @@
-//! Registry provider yang dipilih berdasarkan id provider pada model konfigurasi.
+//! Provider registry selected by the provider ID in the model configuration.
 
 use crate::LlmProvider;
 use loom_models::ModelInfo;
@@ -22,11 +22,11 @@ impl ProviderRegistry {
     ) -> Result<()> {
         let id = id.into();
         if id.trim().is_empty() {
-            return Err(LoomError::Config("id provider tidak boleh kosong".into()));
+            return Err(LoomError::Config("provider ID must not be empty".into()));
         }
         if self.providers.contains_key(&id) {
             return Err(LoomError::Config(format!(
-                "provider '{id}' sudah terdaftar"
+                "provider '{id}' is already registered"
             )));
         }
         self.providers.insert(id, provider);
@@ -40,7 +40,7 @@ impl ProviderRegistry {
     pub fn for_model(&self, model: &ModelInfo) -> Result<Arc<dyn LlmProvider>> {
         self.get(&model.provider).ok_or_else(|| {
             LoomError::Config(format!(
-                "provider '{}' untuk model '{}' tidak terdaftar",
+                "provider '{}' for model '{}' is not registered",
                 model.provider, model.id
             ))
         })

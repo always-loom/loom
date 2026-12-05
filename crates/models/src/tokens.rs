@@ -1,8 +1,8 @@
 use crate::catalog::ModelInfo;
 
-/// Estimasi kasar jumlah token (tanpa tokenizer sungguhan):
-/// ~4 karakter ASCII per token, karakter non-ASCII dihitung 1 token.
-/// Cukup untuk keputusan compaction, bukan untuk penagihan.
+/// Rough token count estimate (without a real tokenizer):
+/// ~4 ASCII characters per token; each non-ASCII character counts as one token.
+/// Sufficient for compaction decisions, but not for billing.
 pub fn estimate_tokens(text: &str) -> u32 {
     let mut ascii: u64 = 0;
     let mut other: u64 = 0;
@@ -17,8 +17,8 @@ pub fn estimate_tokens(text: &str) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
-/// `true` bila pemakaian sudah melewati `threshold` (0.0..=1.0) dari konteks yang bisa dipakai.
-/// Dihitung dengan bilangan bulat (per mil) agar bebas galat pembulatan float.
+/// `true` if usage has passed `threshold` (0.0..=1.0) of the usable context.
+/// Uses integer arithmetic (per mille) to avoid floating-point rounding errors.
 pub fn should_compact(used_tokens: u32, model: &ModelInfo, threshold: f32) -> bool {
     let permille = (threshold.clamp(0.0, 1.0) * 1000.0).round() as u64;
     let limit = u64::from(model.usable_context()) * permille / 1000;
@@ -34,7 +34,7 @@ mod tests {
     fn model(id: &str) -> ModelInfo {
         ModelInfo {
             id: id.into(),
-            provider: "uji".into(),
+            provider: "test".into(),
             context_window: 100_000,
             max_output: 10_000,
             input_usd_per_mtok: Some(2.0),
@@ -72,7 +72,7 @@ mod tests {
             cache_read_tokens: 1_000_000,
             cache_write_tokens: 0,
         };
-        // 2 + 10 + 2 (cache_read memakai harga input)
+        // 2 + 10 + 2 (cache_read uses the input price)
         assert!((m.cost_usd(&u).unwrap() - 14.0).abs() < 1e-9);
         assert_eq!(ModelInfo::fallback("x").cost_usd(&u), None);
     }

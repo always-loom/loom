@@ -1,4 +1,4 @@
-//! Op: perintah yang masuk ke sesi (dari TUI, exec, server, ACP, ...).
+//! Operations submitted to a session (from the TUI, exec, server, ACP, ...).
 use crate::attachment::Attachment;
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,7 @@ pub enum Approval {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Op {
     UserInput(UserInput),
-    /// Hentikan turn yang sedang berjalan (Ctrl+C tanpa seleksi) dan kosongkan antrean.
+    /// Stop the current turn (Ctrl+C without a selection) and clear the queue.
     Interrupt,
     ApprovalDecision {
         call_id: String,

@@ -1,3 +1,3 @@
-//! Baca marketplace.json, kelola sumber marketplace
+//! Read marketplace.json and manage marketplace sources.
 pub mod index;
 pub mod source;

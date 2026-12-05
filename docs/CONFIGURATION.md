@@ -51,6 +51,11 @@ diketahui; Loom tidak mengisi harga model secara otomatis. API key tidak ditulis
 `api_key_env` menunjuk ke nama variabel yang nilainya diambil dari `.env` atau environment
 proses. Debug konfigurasi meredaksi nilainya.
 
+Adapter bawaan: `anthropic` memakai Anthropic Messages; `openai` memakai endpoint
+OpenAI; `ollama` memakai endpoint lokal `http://localhost:11434/v1` bila `base_url`
+tidak diisi; `openai-compatible` dan provider kustom memakai protokol kompatibel
+OpenAI dan memerlukan `base_url`.
+
 Setiap entri `[models.<id>]` memerlukan `provider`. `context_window` dan `max_output` memiliki
 default konservatif, dan keduanya harus lebih besar dari nol dengan `max_output` tidak melebihi
 `context_window`. Harga harus finite dan non-negatif. Profil dapat menentukan `provider` dan
@@ -60,3 +65,15 @@ Berkas tanpa `version` dimigrasikan dari versi 0 ke versi 1 saat dimuat. Versi y
 ditolak dengan pesan untuk memperbarui Loom. Berkas yang tidak ada dianggap opsional; TOML
 yang rusak, versi tidak valid, profil/model yang tidak ditemukan, dan nilai yang tidak valid
 dilaporkan sebagai error konfigurasi.
+
+## Perintah CLI
+
+- `loom config` menampilkan pilihan aktif, model/provider terdaftar, dan lokasi berkas konfigurasi.
+- `loom auth` hanya melaporkan apakah variabel API key yang dirujuk tersedia; ia tidak mencetak atau
+  menyimpan nilai key. Keyring/OAuth belum tersedia.
+- `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
+- `loom exec "tugas" --output-format json|stream-json` menjalankan satu turn; tanpa format, keluaran
+  berupa teks. `stream-json` mengirim event satu objek per baris.
+
+Scanner outbound memblokir beberapa pola token/private key umum secara fail-closed, tetapi heuristik
+ini tidak menjamin semua secret terdeteksi. Audit log dan batas biaya belum tersedia.

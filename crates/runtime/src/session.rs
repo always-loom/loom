@@ -1,5 +1,5 @@
-//! Loop sesi: menerima `Op`, menjalankan satu turn pada satu waktu, antrean input,
-//! pembatalan lewat `Op::Interrupt`.
+//! Session loop: receive `Op`, run one turn at a time, queue input,
+//! and cancel through `Op::Interrupt`.
 use crate::{approval::ApprovalBroker, sink::EventSink};
 use async_trait::async_trait;
 use loom_protocol::{
@@ -14,18 +14,18 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Diimplementasikan oleh crate `agent`: menjalankan satu turn (LLM -> tool -> ...).
+/// Implemented by the `agent` crate to run one turn (LLM -> tool -> ...).
 #[async_trait]
 pub trait TurnRunner: Send + Sync + 'static {
     async fn run_turn(&self, ctx: TurnContext, input: UserInput) -> Result<()>;
 }
 
-/// Konteks yang diterima runner untuk satu turn.
+/// Context received by the runner for one turn.
 #[derive(Clone)]
 pub struct TurnContext {
     pub turn_id: u64,
     pub events: EventSink,
-    /// Teruskan ke LLM stream, tool shell, subagent; berhenti saat dibatalkan.
+    /// Pass to the LLM stream, shell tool, and subagents; stop when cancelled.
     pub cancel: CancellationToken,
     pub approvals: ApprovalBroker,
 }
@@ -41,10 +41,10 @@ impl SessionHandle {
         self.ops
             .send(op)
             .await
-            .map_err(|_| LoomError::Internal("sesi sudah berhenti".into()))
+            .map_err(|_| LoomError::Internal("session has stopped".into()))
     }
 
-    /// Berlangganan Event. Panggil sebelum `submit` agar tidak ada event yang terlewat.
+    /// Subscribe to events. Call before `submit` to avoid missing any events.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
@@ -191,9 +191,9 @@ mod tests {
                         .request(&ctx.events, &ctx.cancel, "c1", "shell", "rm -rf build")
                         .await;
                     let text = if d == Approval::Deny {
-                        "ditolak"
+                        "denied"
                     } else {
-                        "diizinkan"
+                        "allowed"
                     };
                     ctx.events.emit(Event::TextDelta {
                         turn_id: ctx.turn_id,
@@ -201,7 +201,7 @@ mod tests {
                     });
                     Ok(())
                 }
-                Mode::Fail => Err(LoomError::Provider("rusak".into())),
+                Mode::Fail => Err(LoomError::Provider("broken".into())),
             }
         }
     }
@@ -209,14 +209,14 @@ mod tests {
     async fn wait_for(rx: &mut broadcast::Receiver<Event>, pred: impl Fn(&Event) -> bool) -> Event {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                let ev = rx.recv().await.expect("channel tertutup");
+                let ev = rx.recv().await.expect("channel closed");
                 if pred(&ev) {
                     return ev;
                 }
             }
         })
         .await
-        .expect("timeout menunggu event")
+        .expect("timed out waiting for event")
     }
 
     fn finished(turn: u64, reason: FinishReason) -> impl Fn(&Event) -> bool {
@@ -227,7 +227,7 @@ mod tests {
     async fn normal_turn_completes() {
         let h = spawn_session(Arc::new(MockRunner(Mode::Echo)));
         let mut rx = h.subscribe();
-        h.submit(Op::UserInput(UserInput::text("halo")))
+        h.submit(Op::UserInput(UserInput::text("hello")))
             .await
             .unwrap();
         let ev = wait_for(&mut rx, |e| matches!(e, Event::TextDelta { .. })).await;
@@ -235,7 +235,7 @@ mod tests {
             ev,
             Event::TextDelta {
                 turn_id: 1,
-                text: "halo".into()
+                text: "hello".into()
             }
         );
         wait_for(&mut rx, finished(1, FinishReason::Completed)).await;
@@ -245,7 +245,7 @@ mod tests {
     async fn interrupt_cancels_running_turn() {
         let h = spawn_session(Arc::new(MockRunner(Mode::WaitForCancel)));
         let mut rx = h.subscribe();
-        h.submit(Op::UserInput(UserInput::text("lama")))
+        h.submit(Op::UserInput(UserInput::text("old")))
             .await
             .unwrap();
         wait_for(&mut rx, |e| matches!(e, Event::TurnStarted { .. })).await;
@@ -255,10 +255,10 @@ mod tests {
 
     #[tokio::test]
     async fn approval_allow_and_deny() {
-        for (decision, expected) in [(Approval::Allow, "diizinkan"), (Approval::Deny, "ditolak")] {
+        for (decision, expected) in [(Approval::Allow, "allowed"), (Approval::Deny, "denied")] {
             let h = spawn_session(Arc::new(MockRunner(Mode::AskApproval)));
             let mut rx = h.subscribe();
-            h.submit(Op::UserInput(UserInput::text("hapus")))
+            h.submit(Op::UserInput(UserInput::text("delete")))
                 .await
                 .unwrap();
             wait_for(
@@ -287,7 +287,7 @@ mod tests {
     async fn interrupt_while_waiting_approval_denies() {
         let h = spawn_session(Arc::new(MockRunner(Mode::AskApproval)));
         let mut rx = h.subscribe();
-        h.submit(Op::UserInput(UserInput::text("hapus")))
+        h.submit(Op::UserInput(UserInput::text("delete")))
             .await
             .unwrap();
         wait_for(&mut rx, |e| matches!(e, Event::ApprovalRequested { .. })).await;
@@ -299,10 +299,10 @@ mod tests {
     async fn queued_inputs_run_in_order() {
         let h = spawn_session(Arc::new(MockRunner(Mode::Echo)));
         let mut rx = h.subscribe();
-        h.submit(Op::UserInput(UserInput::text("satu")))
+        h.submit(Op::UserInput(UserInput::text("one")))
             .await
             .unwrap();
-        h.submit(Op::UserInput(UserInput::text("dua")))
+        h.submit(Op::UserInput(UserInput::text("two")))
             .await
             .unwrap();
         wait_for(&mut rx, finished(1, FinishReason::Completed)).await;

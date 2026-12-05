@@ -1,4 +1,4 @@
-//! Penyusunan system prompt, konteks proyek, gaya jawaban, dan compaction.
+//! System prompt construction, project context, response styles, and compaction.
 pub mod builder;
 pub mod compaction;
 pub mod output_styles;

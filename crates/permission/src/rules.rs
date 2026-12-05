@@ -1,4 +1,4 @@
-//! Evaluasi kebijakan, approval sekali pakai, dan approval selama sesi.
+//! Policy evaluation, one-time approval, and session-wide approval.
 
 use loom_platform::os::Os;
 use loom_protocol::{op::Approval, LoomError, Result};
@@ -85,7 +85,7 @@ impl PermissionManager {
                     Ok(approvals) => approvals.contains(&key),
                     Err(_) => {
                         return PermissionOutcome::Denied(
-                            "penyimpanan approval sesi tidak tersedia".into(),
+                            "session approval storage is unavailable".into(),
                         )
                     }
                 };
@@ -100,9 +100,9 @@ impl PermissionManager {
                             PermissionOutcome::RequiresApproval(reason)
                         }
                     }
-                    Err(_) => PermissionOutcome::Denied(
-                        "penyimpanan approval sekali pakai tidak tersedia".into(),
-                    ),
+                    Err(_) => {
+                        PermissionOutcome::Denied("one-time approval storage is unavailable".into())
+                    }
                 }
             }
         }
@@ -116,7 +116,7 @@ impl PermissionManager {
                     Ok(approvals) => approvals.contains(&key),
                     Err(_) => {
                         return PermissionOutcome::Denied(
-                            "penyimpanan approval sesi tidak tersedia".into(),
+                            "session approval storage is unavailable".into(),
                         )
                     }
                 };
@@ -124,7 +124,7 @@ impl PermissionManager {
                     Ok(approvals) => approvals.contains(&key),
                     Err(_) => {
                         return PermissionOutcome::Denied(
-                            "penyimpanan approval sekali pakai tidak tersedia".into(),
+                            "one-time approval storage is unavailable".into(),
                         )
                     }
                 };
@@ -145,7 +145,7 @@ impl PermissionManager {
             PermissionOutcome::RequiresApproval(reason) => reason,
         };
         if decision == Approval::Deny {
-            return PermissionOutcome::Denied("approval ditolak".into());
+            return PermissionOutcome::Denied("approval denied".into());
         }
         let key = self.approval_key(request);
         let approvals = if decision == Approval::AllowForSession {
@@ -158,9 +158,7 @@ impl PermissionManager {
                 approvals.insert(key);
                 PermissionOutcome::Allowed
             }
-            Err(_) => {
-                PermissionOutcome::Denied(format!("tidak dapat menyimpan approval: {reason}"))
-            }
+            Err(_) => PermissionOutcome::Denied(format!("could not store approval: {reason}")),
         }
     }
 
@@ -169,18 +167,18 @@ impl PermissionManager {
             PermissionOutcome::Allowed => Ok(()),
             PermissionOutcome::RequiresApproval(reason) => Err(LoomError::Tool {
                 name: request.tool.clone(),
-                message: format!("approval diperlukan: {reason}"),
+                message: format!("approval required: {reason}"),
             }),
             PermissionOutcome::Denied(reason) => Err(LoomError::Tool {
                 name: request.tool.clone(),
-                message: format!("akses ditolak: {reason}"),
+                message: format!("access denied: {reason}"),
             }),
         }
     }
 
     fn evaluate_base(&self, request: &PermissionRequest) -> PermissionOutcome {
         if request.tool.trim().is_empty() || request.resource.trim().is_empty() {
-            return PermissionOutcome::Denied("permintaan izin tidak lengkap".into());
+            return PermissionOutcome::Denied("permission request is incomplete".into());
         }
         match request.action {
             PermissionAction::Read => {
@@ -189,19 +187,19 @@ impl PermissionManager {
                 {
                     PermissionOutcome::Allowed
                 } else {
-                    PermissionOutcome::Denied("path baca berada di luar workspace".into())
+                    PermissionOutcome::Denied("read path is outside the workspace".into())
                 }
             }
             PermissionAction::Write => {
                 if self.policy == SandboxPolicy::ReadOnly {
-                    PermissionOutcome::Denied("kebijakan read-only menolak penulisan".into())
+                    PermissionOutcome::Denied("read-only policy denies writes".into())
                 } else if !self.within_workspace(Path::new(&request.resource))
                     && self.policy != SandboxPolicy::Full
                 {
-                    PermissionOutcome::Denied("path tulis berada di luar workspace".into())
+                    PermissionOutcome::Denied("write path is outside the workspace".into())
                 } else if self.policy == SandboxPolicy::WorkspaceWrite {
                     PermissionOutcome::RequiresApproval(format!(
-                        "penulisan ke {} memerlukan approval",
+                        "writing to {} requires approval",
                         request.resource
                     ))
                 } else {
@@ -211,7 +209,7 @@ impl PermissionManager {
             PermissionAction::Execute => {
                 if self.policy == SandboxPolicy::ReadOnly {
                     return PermissionOutcome::Denied(
-                        "kebijakan read-only menolak eksekusi shell".into(),
+                        "read-only policy denies shell execution".into(),
                     );
                 }
                 match self.exec_policy.evaluate(&request.resource) {
@@ -224,7 +222,7 @@ impl PermissionManager {
                     CommandDecision::Allow => {}
                 }
                 if self.policy == SandboxPolicy::WorkspaceWrite || self.os == Os::Windows {
-                    PermissionOutcome::RequiresApproval("eksekusi shell memerlukan approval".into())
+                    PermissionOutcome::RequiresApproval("shell execution requires approval".into())
                 } else {
                     PermissionOutcome::Allowed
                 }
@@ -234,7 +232,7 @@ impl PermissionManager {
                     PermissionOutcome::Allowed
                 } else {
                     PermissionOutcome::Denied(
-                        "akses jaringan dinonaktifkan oleh kebijakan sandbox".into(),
+                        "network access is disabled by the sandbox policy".into(),
                     )
                 }
             }

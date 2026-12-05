@@ -1,4 +1,4 @@
-//! Kapabilitas yang dapat dipakai adapter dan pemilih model.
+//! Capabilities used by adapters and model selection.
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProviderCapabilities {

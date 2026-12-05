@@ -1,4 +1,4 @@
-//! Eksekusi shell per OS, dengan izin eksplisit, batas output, timeout, dan pembatalan pohon proses.
+//! Cross-platform shell execution with explicit permission, output limits, timeouts, and process-tree cancellation.
 
 use crate::{
     bounded_output, ensure_not_cancelled, parse_arguments, tool_error, Tool, ToolContext,
@@ -33,7 +33,7 @@ pub struct ShellTool {
 impl ShellTool {
     pub fn detect() -> Result<Self> {
         let os = Os::current()
-            .ok_or_else(|| LoomError::Internal("sistem operasi ini belum didukung".into()))?;
+            .ok_or_else(|| LoomError::Internal("this operating system is not supported".into()))?;
         let selection = match os {
             Os::Linux | Os::Macos => {
                 let requested = std::env::var("SHELL")
@@ -49,9 +49,9 @@ impl ShellTool {
                 select_shell(os, None, &available)
             }
         }
-        .ok_or_else(|| tool_error(NAME, "tidak menemukan shell yang didukung"))?;
+        .ok_or_else(|| tool_error(NAME, "no supported shell was found"))?;
         let executable = which::which(&selection.program)
-            .map_err(|error| tool_error(NAME, format!("shell tidak tersedia: {error}")))?;
+            .map_err(|error| tool_error(NAME, format!("shell is unavailable: {error}")))?;
         Ok(Self {
             selection: ShellSelection {
                 program: executable.to_string_lossy().into_owned(),
@@ -66,7 +66,7 @@ impl Tool for ShellTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Menjalankan perintah pada shell workspace setelah mendapat izin.".into(),
+            description: "Run a command in the workspace shell after permission is granted.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {"command": {"type": "string"}},
@@ -78,7 +78,7 @@ impl Tool for ShellTool {
 
     fn runtime_context(&self) -> Option<String> {
         Some(format!(
-            "Shell aktif: {:?} ({}); Linux memakai Landlock ABI 10 fail-closed, macOS Seatbelt melalui sandbox-exec (deprecated, fail-closed), Windows path-policy-only dengan approval wajib. Kebijakan full menonaktifkan sandbox.",
+            "Active shell: {:?} ({}); Linux uses fail-closed Landlock ABI 10, macOS uses Seatbelt via sandbox-exec (deprecated, fail-closed), and Windows uses path policy only with required approval. The full policy disables sandboxing.",
             self.selection.kind,
             self.selection.program
         ))
@@ -87,7 +87,7 @@ impl Tool for ShellTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let arguments: ShellArguments = parse_arguments(NAME, arguments)?;
         if arguments.command.trim().is_empty() {
-            return Err(tool_error(NAME, "command tidak boleh kosong"));
+            return Err(tool_error(NAME, "command must not be empty"));
         }
         context
             .authorize_permission(PermissionRequest::command(NAME, &arguments.command))
@@ -116,7 +116,7 @@ impl Tool for ShellTool {
                     .enable_all()
                     .build()
                     .map_err(|error| {
-                        tool_error(NAME, format!("gagal membuat runtime shell: {error}"))
+                        tool_error(NAME, format!("failed to create shell runtime: {error}"))
                     })?;
                 runtime.block_on(run_shell_process(
                     program,
@@ -129,7 +129,7 @@ impl Tool for ShellTool {
             })
         })
         .await
-        .map_err(|error| tool_error(NAME, format!("launcher sandbox gagal: {error}")))?
+        .map_err(|error| tool_error(NAME, format!("sandbox launcher failed: {error}")))?
     }
 }
 
@@ -152,17 +152,17 @@ async fn run_shell_process(
 
     let mut child = command
         .group_spawn()
-        .map_err(|error| crate::io_error(NAME, "gagal menjalankan shell", error))?;
+        .map_err(|error| crate::io_error(NAME, "failed to start shell", error))?;
     let stdout = child
         .inner()
         .stdout
         .take()
-        .ok_or_else(|| tool_error(NAME, "stdout shell tidak tersedia"))?;
+        .ok_or_else(|| tool_error(NAME, "shell stdout is unavailable"))?;
     let stderr = child
         .inner()
         .stderr
         .take()
-        .ok_or_else(|| tool_error(NAME, "stderr shell tidak tersedia"))?;
+        .ok_or_else(|| tool_error(NAME, "shell stderr is unavailable"))?;
     let stdout_task = tokio::spawn(read_capped(stdout, output_limit));
     let stderr_task = tokio::spawn(read_capped(stderr, output_limit));
 
@@ -175,7 +175,7 @@ async fn run_shell_process(
         _ = cancellation.cancelled() => Completion::Cancelled,
         _ = tokio::time::sleep(timeout) => Completion::TimedOut,
         status = child.wait() => {
-            Completion::Exited(status.map_err(|error| crate::io_error(NAME, "gagal menunggu shell", error))?)
+            Completion::Exited(status.map_err(|error| crate::io_error(NAME, "failed while waiting for shell", error))?)
         }
     };
     let (status, timed_out) = match completion {
@@ -205,7 +205,7 @@ async fn run_shell_process(
         text.push_str(&String::from_utf8_lossy(&stderr.bytes));
     }
     if timed_out {
-        text.push_str("\n[perintah dihentikan karena timeout]");
+        text.push_str("\n[command stopped because it timed out]");
     }
     let exit = status
         .map(|status| {
@@ -224,7 +224,7 @@ async fn run_shell_process(
 async fn terminate_group(child: &mut command_group::AsyncGroupChild) -> Result<()> {
     if child
         .try_wait()
-        .map_err(|error| crate::io_error(NAME, "gagal memeriksa proses shell", error))?
+        .map_err(|error| crate::io_error(NAME, "failed to inspect shell process", error))?
         .is_some()
     {
         return Ok(());
@@ -234,7 +234,7 @@ async fn terminate_group(child: &mut command_group::AsyncGroupChild) -> Result<(
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
         Err(error) => Err(crate::io_error(
             NAME,
-            "gagal menghentikan pohon proses shell",
+            "failed to stop shell process tree",
             error,
         )),
     }
@@ -272,8 +272,8 @@ async fn join_output(
     task: tokio::task::JoinHandle<io::Result<CapturedOutput>>,
 ) -> Result<CapturedOutput> {
     task.await
-        .map_err(|error| tool_error(NAME, format!("gagal mengumpulkan output shell: {error}")))?
-        .map_err(|error| crate::io_error(NAME, "gagal membaca output shell", error))
+        .map_err(|error| tool_error(NAME, format!("failed to collect shell output: {error}")))?
+        .map_err(|error| crate::io_error(NAME, "failed to read shell output", error))
 }
 
 #[cfg(test)]
@@ -299,7 +299,7 @@ mod tests {
             .execute(json!({"command": "printf blocked"}), &locked)
             .await
             .unwrap_err();
-        assert!(denied.to_string().contains("approval diperlukan"));
+        assert!(denied.to_string().contains("approval required"));
 
         let command = match shell.selection.kind {
             ShellKind::Sh => "printf 'abcdefghijklmnopqrstuvwxyz'",
@@ -326,7 +326,7 @@ mod tests {
             .execute(json!({"command": "echo safe; rm -rf /"}), &context)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("diblokir oleh execpolicy"));
+        assert!(error.to_string().contains("blocked by execpolicy"));
     }
 
     #[cfg(target_os = "linux")]
@@ -397,7 +397,7 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        assert!(output.text.contains("dihentikan karena timeout"));
+        assert!(output.text.contains("stopped because it timed out"));
     }
 
     fn approve_shell(context: &crate::ToolContext, command: &str) {

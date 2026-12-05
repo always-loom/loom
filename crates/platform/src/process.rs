@@ -1,4 +1,4 @@
-//! Abstraksi untuk menghentikan pohon proses saat operasi dibatalkan.
+//! Abstraction for stopping a process tree when an operation is cancelled.
 
 use std::io;
 
@@ -22,7 +22,7 @@ impl KillStrategy {
     }
 }
 
-/// Implementasi OS-spesifik yang menghentikan proses beserta seluruh turunannya.
+/// OS-specific implementation that stops a process and all of its descendants.
 pub trait ProcessTreeKiller {
     fn kill_tree(&self, process_id: ProcessId) -> io::Result<()>;
 }

@@ -1,4 +1,4 @@
-//! Pemulihan metadata, riwayat, dan pemakaian sesi untuk melanjutkan percakapan.
+//! Restore session metadata, history, and usage to resume a conversation.
 
 use crate::store::{Result, Session, SessionStore, StoredMessage, UsageRecord};
 
@@ -39,7 +39,7 @@ mod tests {
             })
             .unwrap();
         store
-            .append_message("s1", Message::new(Role::User, "lanjutkan"))
+            .append_message("s1", Message::new(Role::User, "continue"))
             .unwrap();
         store
             .record_usage(
@@ -58,7 +58,7 @@ mod tests {
         assert_eq!(resumed.messages.len(), 1);
         assert_eq!(
             resumed.messages[0].message,
-            Message::new(Role::User, "lanjutkan")
+            Message::new(Role::User, "continue")
         );
         assert_eq!(resumed.usage[0].usage.input_tokens, 12);
         assert!(store.resume("missing").unwrap().is_none());

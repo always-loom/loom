@@ -1,8 +1,8 @@
-//! Pemilihan shell dan quoting argumen sebagai fungsi murni.
+//! Shell selection and argument quoting as pure functions.
 
 use crate::os::{Os, ShellKind};
 
-/// Shell yang dipilih, termasuk argumen untuk menjalankan command non-interaktif.
+/// The selected shell, including arguments for running a non-interactive command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShellSelection {
     pub kind: ShellKind,
@@ -19,7 +19,7 @@ impl std::fmt::Display for ShellQuoteError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsupportedCmdCharacters => {
-                formatter.write_str("argumen memuat karakter yang tidak aman untuk cmd.exe")
+                formatter.write_str("argument contains characters unsafe for cmd.exe")
             }
         }
     }
@@ -27,10 +27,10 @@ impl std::fmt::Display for ShellQuoteError {
 
 impl std::error::Error for ShellQuoteError {}
 
-/// Memilih shell menggunakan daftar executable yang sudah ditemukan oleh pemanggil.
+/// Select a shell using the list of executables already discovered by the caller.
 ///
-/// Jika daftar Windows kosong, `pwsh` dipakai sebagai kandidat utama; pemanggil tetap
-/// bertanggung jawab melaporkan kegagalan saat executable tidak tersedia.
+/// If the Windows list is empty, `pwsh` is the primary candidate; the caller remains
+/// responsible for reporting an error if the executable is unavailable.
 pub fn select_shell(os: Os, shell_env: Option<&str>, available: &[&str]) -> Option<ShellSelection> {
     match os {
         Os::Linux | Os::Macos => {
@@ -75,9 +75,9 @@ pub fn select_shell(os: Os, shell_env: Option<&str>, available: &[&str]) -> Opti
     }
 }
 
-/// Mengutip satu argumen untuk shell yang dipilih.
+/// Quote one argument for the selected shell.
 ///
-/// `cmd.exe` menolak karakter yang bisa menjalankan ekspansi meski argumen dikutip.
+/// `cmd.exe` rejects characters that can trigger expansion even when the argument is quoted.
 pub fn quote_argument(kind: ShellKind, argument: &str) -> Result<String, ShellQuoteError> {
     match kind {
         ShellKind::Sh => Ok(format!("'{}'", argument.replace('\'', "'\"'\"'"))),

@@ -11,7 +11,7 @@ rust-version = "1.85"
 unsafe_code = "forbid"
 
 [workspace.lints.cargo]
-# Kerangka crate sengaja sudah memasang dependensi antar-lapisan sebelum kodenya ditulis.
+# The crate skeleton intentionally wires layer dependencies before implementation.
 unused_dependencies = "allow"
 
 [workspace.lints.clippy]
@@ -28,6 +28,7 @@ glob = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 regex = "1"
+clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -1,4 +1,4 @@
-//! Tool edit berbasis penggantian teks yang harus cocok tepat satu kali.
+//! Text-replacement edit tool that requires exactly one match.
 
 use crate::{
     ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path, tool_error,
@@ -26,7 +26,7 @@ impl Tool for EditTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Mengganti satu potongan teks unik di file workspace.".into(),
+            description: "Replace one unique text fragment in a workspace file.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -43,7 +43,7 @@ impl Tool for EditTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let arguments: EditArguments = parse_arguments(NAME, arguments)?;
         if arguments.old_text.is_empty() {
-            return Err(tool_error(NAME, "old_text tidak boleh kosong"));
+            return Err(tool_error(NAME, "old_text must not be empty"));
         }
         let path = resolve_existing_path(context, &arguments.path, NAME).await?;
         let contents = read_text_file(context, &path, NAME).await?;
@@ -56,12 +56,12 @@ impl Tool for EditTool {
         let new_text = normalize_newlines(&arguments.new_text, newline);
         let matches = contents.match_indices(&old_text).count();
         if matches == 0 {
-            return Err(tool_error(NAME, "old_text tidak ditemukan di file"));
+            return Err(tool_error(NAME, "old_text was not found in the file"));
         }
         if matches > 1 {
             return Err(tool_error(
                 NAME,
-                "old_text harus cocok tepat satu kali; sertakan konteks yang lebih spesifik",
+                "old_text must match exactly once; include more specific context",
             ));
         }
 
@@ -70,7 +70,7 @@ impl Tool for EditTool {
         context.authorize_file_write(NAME, &path).await?;
         write_file_atomically(context, &path, updated.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
-            "File '{}' berhasil diperbarui.",
+            "File '{}' was updated successfully.",
             arguments.path
         )))
     }
@@ -131,7 +131,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("tepat satu kali"));
+        assert!(error.to_string().contains("match exactly once"));
         assert_eq!(
             fs::read_to_string(temp.path().join("source.txt")).unwrap(),
             "repeat repeat"

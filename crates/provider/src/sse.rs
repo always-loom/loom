@@ -1,4 +1,4 @@
-//! Pembacaan Server-Sent Events dari stream HTTP yang terpotong-potong.
+//! Parse Server-Sent Events from fragmented HTTP streams.
 
 use crate::ProviderStream;
 use futures_util::{stream, Stream, StreamExt};
@@ -30,7 +30,7 @@ impl SseDecoder {
         while let Some(newline) = self.buffer.iter().position(|byte| *byte == b'\n') {
             if newline > MAX_SSE_LINE_BYTES {
                 return Err(LoomError::Provider(
-                    "baris SSE melebihi batas ukuran".into(),
+                    "SSE line exceeds the size limit".into(),
                 ));
             }
             let mut line = self.buffer.drain(..=newline).collect::<Vec<_>>();
@@ -44,7 +44,7 @@ impl SseDecoder {
         }
         if self.buffer.len() > MAX_SSE_LINE_BYTES {
             return Err(LoomError::Provider(
-                "baris SSE melebihi batas ukuran".into(),
+                "SSE line exceeds the size limit".into(),
             ));
         }
         Ok(events)
@@ -66,7 +66,7 @@ impl SseDecoder {
 
     fn process_line(&mut self, bytes: &[u8]) -> Result<Option<SseEvent>> {
         let line = std::str::from_utf8(bytes)
-            .map_err(|error| LoomError::Provider(format!("SSE bukan UTF-8: {error}")))?;
+            .map_err(|error| LoomError::Provider(format!("SSE is not valid UTF-8: {error}")))?;
         if line.is_empty() {
             return Ok(self.dispatch());
         }
@@ -82,7 +82,7 @@ impl SseDecoder {
                 self.data_bytes = self.data_bytes.saturating_add(value.len());
                 if self.data_bytes > MAX_SSE_EVENT_BYTES {
                     return Err(LoomError::Provider(
-                        "event SSE melebihi batas ukuran".into(),
+                        "SSE event exceeds the size limit".into(),
                     ));
                 }
                 self.data

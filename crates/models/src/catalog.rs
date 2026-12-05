@@ -17,7 +17,7 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    /// Nilai aman untuk model yang belum terdaftar.
+    /// A safe value for an unregistered model.
     pub fn fallback(id: &str) -> Self {
         Self {
             id: id.to_string(),
@@ -34,8 +34,8 @@ impl ModelInfo {
         }
     }
 
-    /// Biaya dalam USD; `None` bila harga input/output belum diketahui.
-    /// Harga cache yang kosong dianggap sama dengan harga input.
+    /// Cost in USD; `None` if the input/output price is unknown.
+    /// A missing cache price is treated as the input price.
     pub fn cost_usd(&self, u: &TokenUsage) -> Option<f64> {
         let input = self.input_usd_per_mtok?;
         let output = self.output_usd_per_mtok?;
@@ -50,7 +50,7 @@ impl ModelInfo {
         )
     }
 
-    /// Ruang konteks untuk riwayat + prompt (jendela dikurangi cadangan output).
+    /// Context space for history + prompt (window minus the output reserve).
     pub fn usable_context(&self) -> u32 {
         self.context_window.saturating_sub(self.max_output)
     }
@@ -66,7 +66,7 @@ impl Catalog {
         Self::default()
     }
 
-    /// Membentuk katalog dari model dan harga yang dimuat oleh konfigurasi.
+    /// Build a catalog from models and prices loaded from configuration.
     pub fn from_config(config: &loom_config::Config) -> Self {
         let mut catalog = Self::new();
         for (id, model) in &config.models {
@@ -91,7 +91,7 @@ impl Catalog {
         self.models.insert(info.id.clone(), info);
     }
 
-    /// Cocokkan persis, lalu awalan terpanjang (mis. `model-x-20260101` -> `model-x`).
+    /// Match exact IDs first, then the longest prefix (e.g. `model-x-20260101` -> `model-x`).
     pub fn get(&self, id: &str) -> Option<&ModelInfo> {
         if let Some(m) = self.models.get(id) {
             return Some(m);
@@ -103,7 +103,7 @@ impl Catalog {
             .map(|(_, m)| m)
     }
 
-    /// Selalu mengembalikan info; memakai `fallback` bila tidak terdaftar.
+    /// Always return model information; use `fallback` if it is unregistered.
     pub fn resolve(&self, id: &str) -> ModelInfo {
         self.get(id)
             .cloned()

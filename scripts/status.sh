@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Menampilkan status implementasi per crate: modul "stub" (hanya `//! TODO`) vs "terisi".
-# Jalankan dari akar repo: ./scripts/status.sh
+# Show implementation status per crate: "stub" modules (only `//! TODO`) vs implemented modules.
+# Run from the repository root: ./scripts/status.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-printf '%-22s %-8s %-8s\n' crate terisi stub
+printf '%-22s %-8s %-8s\n' crate implemented stub
 for dir in crates/* frontends/*; do
   [ -d "$dir/src" ] || continue
   done_n=0; stub_n=0

@@ -1,4 +1,4 @@
-//! Kebijakan sandbox, aturan perintah, dan launcher lintas platform.
+//! Sandbox policies, command rules, and cross-platform launchers.
 pub mod execpolicy;
 #[cfg(target_os = "linux")]
 pub mod linux;

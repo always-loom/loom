@@ -1,4 +1,4 @@
-//! Kebijakan lintas platform dan persiapan peluncuran sandbox.
+//! Cross-platform policies and sandbox launch preparation.
 
 use crate::macos;
 use loom_platform::os::Os;
@@ -96,15 +96,15 @@ impl SandboxLaunch {
     pub fn description(&self) -> &'static str {
         match self.backend {
             SandboxBackend::Landlock => {
-                "Landlock diterapkan pada thread launcher; kernel yang tidak memenuhi aturan akan menolak eksekusi"
+                "Landlock is applied on the launcher thread; the kernel rejects execution if the requirements are not met"
             }
             SandboxBackend::Seatbelt => {
-                "Seatbelt melalui sandbox-exec; utilitas ini deprecated oleh Apple"
+                "Seatbelt via sandbox-exec; this utility is deprecated by Apple"
             }
             SandboxBackend::PathPolicyOnly => {
-                "hanya kebijakan path; sandbox OS tidak tersedia dan shell tetap memerlukan approval"
+                "path policy only; OS sandboxing is unavailable and shell execution still requires approval"
             }
-            SandboxBackend::DisabledByPolicy => "sandbox dinonaktifkan oleh kebijakan full",
+            SandboxBackend::DisabledByPolicy => "sandboxing is disabled by the full policy",
         }
     }
 
@@ -123,7 +123,7 @@ impl SandboxLaunch {
                 {
                     let _ = action;
                     Err(loom_protocol::LoomError::Internal(
-                        "Landlock hanya dapat dijalankan pada Linux".into(),
+                        "Landlock can only run on Linux".into(),
                     ))
                 }
             }

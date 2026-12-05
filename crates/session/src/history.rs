@@ -1,4 +1,4 @@
-//! Riwayat dan pencarian pesan melalui indeks FTS5.
+//! Session history and message search through the FTS5 index.
 
 use crate::store::{stored_message_from_row, Result, SessionError, SessionStore, StoredMessage};
 use rusqlite::params;
@@ -6,7 +6,7 @@ use rusqlite::params;
 const MAX_SEARCH_RESULTS: usize = 500;
 
 impl SessionStore {
-    /// Mencari frasa di seluruh sesi. Tanda kutip diperlakukan sebagai teks biasa.
+    /// Search for a phrase across sessions. Quotation marks are treated as plain text.
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let query = query.trim();
         if query.is_empty() || limit == 0 {
@@ -14,11 +14,11 @@ impl SessionStore {
         }
         if limit > MAX_SEARCH_RESULTS {
             return Err(SessionError::InvalidInput(format!(
-                "batas hasil pencarian tidak boleh melebihi {MAX_SEARCH_RESULTS}"
+                "search result limit must not exceed {MAX_SEARCH_RESULTS}"
             )));
         }
         let limit = i64::try_from(limit).map_err(|_| {
-            SessionError::InvalidInput("batas hasil pencarian di luar rentang".into())
+            SessionError::InvalidInput("search result limit is out of range".into())
         })?;
         let phrase = format!("\"{}\"", query.replace('"', "\"\""));
 
@@ -58,7 +58,7 @@ mod tests {
             store
                 .append_message(
                     id,
-                    Message::new(Role::User, format!("perbaiki bug login untuk {id}")),
+                    Message::new(Role::User, format!("fix the login bug for {id}")),
                 )
                 .unwrap();
         }
@@ -83,12 +83,12 @@ mod tests {
             })
             .unwrap();
         store
-            .append_message("s1", Message::new(Role::User, "teks dengan \"kutipan\""))
+            .append_message("s1", Message::new(Role::User, "text with \"quotes\""))
             .unwrap();
 
-        assert_eq!(store.search_messages("\"kutipan\"", 10).unwrap().len(), 1);
+        assert_eq!(store.search_messages("\"quotes\"", 10).unwrap().len(), 1);
         assert!(matches!(
-            store.search_messages("teks", MAX_SEARCH_RESULTS + 1),
+            store.search_messages("text", MAX_SEARCH_RESULTS + 1),
             Err(SessionError::InvalidInput(_))
         ));
     }

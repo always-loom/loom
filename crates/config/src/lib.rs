@@ -1,4 +1,4 @@
-//! Konfigurasi TOML berlapis, environment, profil, provider, dan model.
+//! Layered TOML configuration, environment, profiles, providers, and models.
 
 pub mod env;
 pub mod keybinds;
@@ -34,22 +34,22 @@ impl ModelConfig {
     fn validate(&self, id: &str) -> Result<()> {
         if id.trim().is_empty() {
             return Err(LoomError::Config(
-                "id model pada tabel [models] tidak boleh kosong".into(),
+                "model ID in the [models] table must not be empty".into(),
             ));
         }
         if self.provider.trim().is_empty() {
             return Err(LoomError::Config(format!(
-                "model '{id}' harus menyebutkan provider"
+                "model '{id}' must specify a provider"
             )));
         }
         if self.context_window == 0 || self.max_output == 0 {
             return Err(LoomError::Config(format!(
-                "model '{id}' harus memiliki context_window dan max_output lebih besar dari 0"
+                "model '{id}' must have context_window and max_output greater than 0"
             )));
         }
         if self.max_output > self.context_window {
             return Err(LoomError::Config(format!(
-                "max_output model '{id}' tidak boleh melebihi context_window"
+                "model '{id}' max_output must not exceed context_window"
             )));
         }
         for (field, price) in [
@@ -60,7 +60,7 @@ impl ModelConfig {
         ] {
             if price.is_some_and(|price| !price.is_finite() || price < 0.0) {
                 return Err(LoomError::Config(format!(
-                    "harga {field} model '{id}' harus berupa angka non-negatif yang valid"
+                    "model '{id}' price {field} must be a valid non-negative number"
                 )));
             }
         }
@@ -93,7 +93,7 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
-    /// Mengembalikan API key yang diambil dari environment, jika tersedia.
+    /// Return the API key read from the environment, if available.
     pub fn api_key(&self) -> Option<&str> {
         self.api_key.as_deref()
     }
@@ -145,13 +145,13 @@ impl ConfigLoader {
         Self { paths }
     }
 
-    /// Membaca konfigurasi memakai environment proses aktual.
+    /// Read configuration using the actual process environment.
     pub fn load(&self) -> Result<Config> {
         let process_environment = std::env::vars().collect();
         self.load_with_env(&process_environment)
     }
 
-    /// Membaca konfigurasi memakai environment yang diinjeksi agar mudah diuji.
+    /// Read configuration using an injected environment for easier testing.
     pub fn load_with_env(&self, process_environment: &Environment) -> Result<Config> {
         let global_source = read_optional_file(self.paths.global_config.as_deref())?;
         let project_source = read_optional_file(self.paths.project_config.as_deref())?;
@@ -159,10 +159,10 @@ impl ConfigLoader {
 
         let mut merged = toml::Value::Table(toml::Table::new());
         if let Some(source) = global_source {
-            merge_values(&mut merged, parse_config(&source, "konfigurasi global")?);
+            merge_values(&mut merged, parse_config(&source, "global configuration")?);
         }
         if let Some(source) = project_source {
-            merge_values(&mut merged, parse_config(&source, "konfigurasi proyek")?);
+            merge_values(&mut merged, parse_config(&source, "project configuration")?);
         }
 
         let dotenv_environment = dotenv_source
@@ -172,7 +172,7 @@ impl ConfigLoader {
             .unwrap_or_default();
         let environment = env::merge(dotenv_environment, process_environment);
         let raw: RawConfig = merged.try_into().map_err(|error| {
-            LoomError::Config(format!("struktur konfigurasi tidak valid: {error}"))
+            LoomError::Config(format!("invalid configuration structure: {error}"))
         })?;
         Config::from_raw(raw, &environment)
     }
@@ -182,7 +182,7 @@ impl Config {
     fn from_raw(raw: RawConfig, environment: &Environment) -> Result<Self> {
         if raw.version != migrate::CURRENT_CONFIG_VERSION {
             return Err(LoomError::Config(format!(
-                "versi konfigurasi {} tidak didukung; versi saat ini {}",
+                "configuration version {} is unsupported; current version is {}",
                 raw.version,
                 migrate::CURRENT_CONFIG_VERSION
             )));
@@ -203,7 +203,7 @@ impl Config {
                     .is_some_and(|provider| provider.trim().is_empty())
             {
                 return Err(LoomError::Config(format!(
-                    "profil '{name}' memiliki nama model atau provider kosong"
+                    "profile '{name}' has an empty model or provider name"
                 )));
             }
         }
@@ -215,7 +215,7 @@ impl Config {
             .map(|name| {
                 raw.profiles.get(name).ok_or_else(|| {
                     LoomError::Config(format!(
-                        "profil '{name}' tidak ditemukan; periksa [profiles.{name}]"
+                        "profile '{name}' was not found; check [profiles.{name}]"
                     ))
                 })
             })
@@ -229,7 +229,7 @@ impl Config {
             .map(|id| {
                 raw.models.get(id).ok_or_else(|| {
                     LoomError::Config(format!(
-                        "model aktif '{id}' tidak ditemukan; daftarkan di [models.\"{id}\"]"
+                        "active model '{id}' was not found; register it in [models.\"{id}\"]"
                     ))
                 })
             })
@@ -241,7 +241,7 @@ impl Config {
         if let (Some(provider), Some(model)) = (&active_provider, active_model_config) {
             if provider != &model.provider {
                 return Err(LoomError::Config(format!(
-                    "provider aktif '{provider}' tidak cocok dengan provider '{}' untuk model aktif",
+                    "active provider '{provider}' does not match provider '{}' for the active model",
                     model.provider
                 )));
             }
@@ -262,7 +262,7 @@ impl Config {
                         .is_some_and(|name| !valid_environment_name(name))
                 {
                     return Err(LoomError::Config(format!(
-                        "konfigurasi provider '{id}' memiliki base_url atau api_key_env tidak valid"
+                        "provider '{id}' has an invalid base_url or api_key_env"
                     )));
                 }
                 let api_key = provider
@@ -348,16 +348,15 @@ fn read_optional_file(path: Option<&Path>) -> Result<Option<String>> {
         Ok(contents) => Ok(Some(contents)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(LoomError::Config(format!(
-            "tidak dapat membaca {}: {error}",
+            "could not read {}: {error}",
             path.display()
         ))),
     }
 }
 
 fn parse_config(source: &str, description: &str) -> Result<toml::Value> {
-    let mut value: toml::Value = toml::from_str(source).map_err(|error| {
-        LoomError::Config(format!("{description} bukan TOML yang valid: {error}"))
-    })?;
+    let mut value: toml::Value = toml::from_str(source)
+        .map_err(|error| LoomError::Config(format!("{description} is not valid TOML: {error}")))?;
     migrate::migrate(&mut value)
         .map_err(|error| LoomError::Config(format!("{description}: {error}")))?;
     Ok(value)
@@ -501,7 +500,7 @@ output_usd_per_mtok = 3.0
         let error = ConfigLoader::new(ConfigPaths::default())
             .load_with_env(&unknown_model_environment)
             .unwrap_err();
-        assert!(error.to_string().contains("model aktif 'missing'"));
+        assert!(error.to_string().contains("active model 'missing'"));
 
         let temp = TempDir::new();
         let project = temp.0.join("project");
@@ -512,7 +511,7 @@ output_usd_per_mtok = 3.0
         let error = ConfigLoader::new(paths)
             .load_with_env(&Environment::new())
             .unwrap_err();
-        assert!(error.to_string().contains("konfigurasi proyek"));
-        assert!(error.to_string().contains("bilangan bulat"));
+        assert!(error.to_string().contains("project configuration"));
+        assert!(error.to_string().contains("integer"));
     }
 }

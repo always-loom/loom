@@ -20,35 +20,40 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval, sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 28 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
 | Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten; request provider wajib melewati outbound guard | 12 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools, session runtime, SQLite, diagnostics, dan guard secret outbound | 5 |
+| Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
+| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, format JSON dan stream JSON | 4 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **160 tes lulus** setelah implementasi 1.7. Diverifikasi di Linux dengan Rust 1.100.1
+Total: **171 tes lulus** setelah implementasi lokal 1.8. Diverifikasi di Linux dengan Rust 1.100.1
 (`just check` mencakup fmt, clippy, dan seluruh tes workspace). Implementasi permission dan sandbox 1.4 lulus tes lokal;
 roadmap 1.3 dan 1.4 tetap menunggu CI native tiga OS.
 `just platforms` memeriksa Windows GNU dan dua target macOS dari Linux; provider, session, dan dependennya
 (termasuk agent) dikecualikan karena backend TLS serta SQLite bundled memerlukan compiler C target.
 Roadmap 1.0 dianggap selesai sesuai
 keputusan pemilik, sedangkan roadmap 1.2 selesai berdasarkan tes dan cross-check; CI native tiga OS tidak
-dijalankan dalam sesi ini dan perilaku native macOS/Windows belum diverifikasi.
+dijalankan dalam sesi ini dan perilaku native macOS/Windows belum diverifikasi. Roadmap 1.8 sudah diuji lokal,
+termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetapi menunggu CI native tiga OS.
 
 ## Masih stub (satu baris `//! TODO`)
 
-`agent/{parallel,subagent}` (roadmap 4.2), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
+`agent/{parallel,subagent}` (roadmap 4.2), `security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
 `provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
 seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
 
 ## Celah yang sudah diketahui
 
-- Konfigurasi dan pemuatan API key via `api_key_env` tersedia; adapter provider belum dirakit otomatis dari config dan masih menerima endpoint/key saat dikonstruksi.
+- Core kini merakit adapter Anthropic/OpenAI-compatible dari konfigurasi; model/provider yang tidak tersedia menghasilkan error sebelum sesi dimulai.
+- `loom auth` hanya memeriksa API key via `api_key_env`; keyring/OAuth masih roadmap 4.6.
 - Retry mencakup request sampai respons HTTP berhasil diterima; error yang terjadi setelah SSE mulai dikirim diteruskan ke stream dan tidak memulai ulang respons parsial.
 - `LoomError` belum punya varian `Io`/`Parse`; tambahkan bila diperlukan.
 - `estimate_tokens` hanya heuristik; ganti/pelengkap dengan hitungan token dari provider bila tersedia.
 - Retry belum memakai jitter (sengaja, deterministik); pertimbangkan bila ada banyak klien paralel.
 - `parse_retry_after` hanya format detik (bukan tanggal HTTP).
-- Crate `core` masih kosong; `frontends/gateway` belum punya modul.
+- `frontends/gateway` belum punya modul.
 - Format manifest plugin/marketplace masih draf (`docs/EXTENSIONS.md`); cocokkan dengan spesifikasi
   Claude terbaru sebelum implementasi.
 - Tes dijalankan hanya di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa
@@ -57,10 +62,9 @@ seluruh `frontends/*`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `
 - Copy/paste TUI sudah didesain (`docs/KEYBINDINGS.md`) tetapi belum ada kodenya. Angka burst (10 ms / 3 karakter) hanya titik awal
   dan harus diukur di Windows asli. Perilaku `Ctrl+V` di Windows Terminal/konsol legacy dan paste di tmux **belum diverifikasi**.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
-- `crates/security` belum memiliki implementasi scanner. `AgentRunner` karena itu mewajibkan implementasi
-  `OutboundRequestGuard` dan menolak pengiriman sebelum provider bila guard gagal; core roadmap 1.8 harus
-  memasang scanner konkret sebelum penggunaan nyata.
-- CLI `/doctor` belum tersedia sampai integrasi core/CLI roadmap 1.8.
+- Scanner security baru memblokir pola umum private key/token/credential, bukan deteksi menyeluruh; gambar tidak dipindai,
+  dan tool output yang terdeteksi dapat tetap tersimpan lokal meski request provider diblokir. Audit log dan batas biaya masih 4.5.
+- `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.
 - Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
   mengganti riwayat secara atomik; estimasi token tetap heuristik.
 - macOS Seatbelt dibuat lewat `sandbox-exec` yang deprecated; profil sudah diuji sebagai teks di Linux, belum diuji

@@ -1,4 +1,4 @@
-//! Abstraksi provider LLM dan adapter API vendor.
+//! LLM provider abstractions and vendor API adapters.
 use async_trait::async_trait;
 use futures_util::Stream;
 use loom_protocol::{ChatRequest, LoomError, Result, StreamEvent};
@@ -40,7 +40,7 @@ pub trait LlmProvider: Send + Sync {
 
 pub(crate) fn map_reqwest_error(error: reqwest::Error) -> LoomError {
     if error.is_builder() {
-        LoomError::Config("konfigurasi request provider tidak valid".into())
+        LoomError::Config("invalid provider request configuration".into())
     } else {
         LoomError::Network(error.to_string())
     }

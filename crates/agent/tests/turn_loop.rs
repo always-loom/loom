@@ -57,10 +57,10 @@ impl OutboundRequestGuard for TestGuard {
     async fn sanitize(&self, request: ChatRequest) -> Result<ChatRequest> {
         self.requests
             .lock()
-            .map_err(|_| LoomError::Internal("test guard lock rusak".into()))?
+            .map_err(|_| LoomError::Internal("test guard lock is poisoned".into()))?
             .push(request.clone());
         if self.reject {
-            return Err(LoomError::Config("request ditolak oleh test guard".into()));
+            return Err(LoomError::Config("request denied by test guard".into()));
         }
         Ok(request)
     }
@@ -100,7 +100,7 @@ async fn next_event(
         match events.recv().await {
             Ok(event) if predicate(&event) => return event,
             Ok(_) => {}
-            Err(error) => panic!("event channel gagal: {error}"),
+            Err(error) => panic!("event channel failed: {error}"),
         }
     }
 }
@@ -136,7 +136,7 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
         ),
         vec![
             StreamEvent::TextDelta {
-                text: "File selesai dibuat.".into(),
+                text: "File created successfully.".into(),
             },
             StreamEvent::Usage {
                 usage: TokenUsage {
@@ -161,7 +161,7 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("Buat answer.txt")))
+        .submit(Op::UserInput(UserInput::text("Create answer.txt")))
         .await
         .unwrap();
 
@@ -221,9 +221,9 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
         17
     );
     let guarded_requests = guard.requests.lock().unwrap();
-    assert_eq!(guarded_requests.len(), 2);
-    assert_eq!(guarded_requests[0].tools[0].name, "write");
-    assert!(guarded_requests[1]
+    assert_eq!(guarded_requests.len(), 3);
+    assert_eq!(guarded_requests[1].tools[0].name, "write");
+    assert!(guarded_requests[2]
         .messages
         .iter()
         .any(|message| message.role == loom_protocol::Role::Tool));
@@ -241,7 +241,7 @@ async fn denied_write_approval_returns_tool_error_without_changing_files() {
         ),
         vec![
             StreamEvent::TextDelta {
-                text: "Saya tidak mengubah file karena izin ditolak.".into(),
+                text: "I did not modify the file because permission was denied.".into(),
             },
             StreamEvent::Finished { reason: None },
         ],
@@ -259,7 +259,7 @@ async fn denied_write_approval_returns_tool_error_without_changing_files() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("Buat blocked.txt")))
+        .submit(Op::UserInput(UserInput::text("Create blocked.txt")))
         .await
         .unwrap();
 
@@ -326,7 +326,7 @@ async fn multiple_tool_approvals_use_distinct_call_ids() {
         ],
         vec![
             StreamEvent::TextDelta {
-                text: "Kedua file dibuat.".into(),
+                text: "Both files were created.".into(),
             },
             StreamEvent::Finished { reason: None },
         ],
@@ -344,7 +344,7 @@ async fn multiple_tool_approvals_use_distinct_call_ids() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("Buat a.txt dan b.txt")))
+        .submit(Op::UserInput(UserInput::text("Create a.txt and b.txt")))
         .await
         .unwrap();
 
@@ -411,7 +411,7 @@ async fn plan_mode_requires_approval_before_any_write() {
     let provider = Arc::new(MockProvider::with_responses([
         vec![
             StreamEvent::TextDelta {
-                text: "1. Buat berkas hasil.".into(),
+                text: "1. Create the output file.".into(),
             },
             StreamEvent::Finished { reason: None },
         ],
@@ -422,7 +422,7 @@ async fn plan_mode_requires_approval_before_any_write() {
         ),
         vec![
             StreamEvent::TextDelta {
-                text: "Berkas berhasil dibuat.".into(),
+                text: "File created successfully.".into(),
             },
             StreamEvent::Finished { reason: None },
         ],
@@ -440,7 +440,7 @@ async fn plan_mode_requires_approval_before_any_write() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("Buat result.txt")))
+        .submit(Op::UserInput(UserInput::text("Create result.txt")))
         .await
         .unwrap();
 
@@ -500,8 +500,8 @@ async fn plan_mode_requires_approval_before_any_write() {
         "approved"
     );
     let requests = guard.requests.lock().unwrap();
-    assert!(requests[0].tools.is_empty());
-    assert!(requests[1].tools.iter().any(|tool| tool.name == "write"));
+    assert!(requests[1].tools.is_empty());
+    assert!(requests[2].tools.iter().any(|tool| tool.name == "write"));
 }
 
 #[tokio::test]
@@ -514,7 +514,7 @@ async fn rejected_outbound_request_never_reaches_provider() {
     });
     let provider = Arc::new(MockProvider::with_responses([vec![
         StreamEvent::TextDelta {
-            text: "tidak boleh dipakai".into(),
+            text: "must not be used".into(),
         },
         StreamEvent::Finished { reason: None },
     ]]));
@@ -529,12 +529,12 @@ async fn rejected_outbound_request_never_reaches_provider() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("uji guard")))
+        .submit(Op::UserInput(UserInput::text("test guard")))
         .await
         .unwrap();
 
     let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
-    assert!(matches!(error, Event::Error { message } if message.contains("request ditolak")));
+    assert!(matches!(error, Event::Error { message } if message.contains("request denied")));
     next_event(&mut events, |event| {
         matches!(
             event,
@@ -571,7 +571,7 @@ impl LlmProvider for WaitingProvider {
                 if !sent_text {
                     return Some((
                         Ok(StreamEvent::TextDelta {
-                            text: "jawaban parsial".into(),
+                            text: "partial answer".into(),
                         }),
                         (cancel, true),
                     ));
@@ -598,7 +598,7 @@ async fn interrupt_cancels_provider_stream() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("tunggu")))
+        .submit(Op::UserInput(UserInput::text("wait")))
         .await
         .unwrap();
     next_event(&mut events, |event| {
@@ -607,7 +607,7 @@ async fn interrupt_cancels_provider_stream() {
     .await;
     next_event(
         &mut events,
-        |event| matches!(event, Event::TextDelta { text, .. } if text == "jawaban parsial"),
+        |event| matches!(event, Event::TextDelta { text, .. } if text == "partial answer"),
     )
     .await;
     session.submit(Op::Interrupt).await.unwrap();
@@ -626,7 +626,7 @@ async fn interrupt_cancels_provider_stream() {
     assert_eq!(store.messages("session-1").unwrap().len(), 2);
     assert_eq!(
         store.messages("session-1").unwrap()[1].message,
-        loom_protocol::Message::new(loom_protocol::Role::Assistant, "jawaban parsial")
+        loom_protocol::Message::new(loom_protocol::Role::Assistant, "partial answer")
     );
 }
 
@@ -649,7 +649,7 @@ async fn provider_error_is_propagated_as_failed_turn() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("gagal")))
+        .submit(Op::UserInput(UserInput::text("fail")))
         .await
         .unwrap();
 
@@ -678,14 +678,14 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
                 "session-1",
                 loom_protocol::Message::new(
                     loom_protocol::Role::User,
-                    "informasi lama ".repeat(1_000),
+                    "old information ".repeat(1_000),
                 ),
             )
             .unwrap();
         store
             .append_message(
                 "session-1",
-                loom_protocol::Message::new(loom_protocol::Role::Assistant, "jawaban lama"),
+                loom_protocol::Message::new(loom_protocol::Role::Assistant, "old answer"),
             )
             .unwrap();
     }
@@ -694,7 +694,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
     let provider = Arc::new(MockProvider::with_responses([
         vec![
             StreamEvent::TextDelta {
-                text: "Ringkasan konteks lama.".into(),
+                text: "Old context summary.".into(),
             },
             StreamEvent::Usage {
                 usage: TokenUsage {
@@ -707,7 +707,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         ],
         vec![
             StreamEvent::TextDelta {
-                text: "Selesai.".into(),
+                text: "Done.".into(),
             },
             StreamEvent::Usage {
                 usage: TokenUsage {
@@ -742,7 +742,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
     let session = spawn_session(runner);
     let mut events = session.subscribe();
     session
-        .submit(Op::UserInput(UserInput::text("lanjutkan")))
+        .submit(Op::UserInput(UserInput::text("continue")))
         .await
         .unwrap();
     next_event(&mut events, |event| {
@@ -757,11 +757,11 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
     .await;
 
     let requests = guard.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].messages[1]
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].messages[1]
         .content
         .iter()
-        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("informasi lama"))));
+        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("old information"))));
     let store = store.lock().unwrap();
     let history = store.messages("session-1").unwrap();
     assert_eq!(history.len(), 3);
@@ -769,6 +769,6 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         .message
         .content
         .iter()
-        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("Ringkasan konteks lama"))));
+        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("Old context summary"))));
     assert_eq!(store.usage_records("session-1").unwrap().len(), 2);
 }

@@ -1,4 +1,4 @@
-//! Pemetaan respons HTTP dan error transport ke error protokol.
+//! Map HTTP responses and transport errors to protocol errors.
 
 use futures_util::StreamExt;
 use loom_protocol::{LoomError, Result};
@@ -37,7 +37,7 @@ pub(super) async fn require_success(
             Some(Err(error)) => {
                 if body.is_empty() {
                     body.extend_from_slice(
-                        format!("gagal membaca isi respons error: {error}").as_bytes(),
+                        format!("failed to read error response body: {error}").as_bytes(),
                     );
                 }
                 break;

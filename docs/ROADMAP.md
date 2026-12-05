@@ -54,9 +54,13 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       bawaan karena implementasi scanner di `security` menunggu roadmap 4.5. Tes integrasi tanpa jaringan memakai
       `provider::mock` di `crates/agent/tests/turn_loop.rs`.
       *Selesai bila*: tes integrasi dengan `provider::mock` lulus.
-- [ ] **1.8 core + cli**: `core` merakit semuanya; `loom` (REPL sederhana), `loom exec "tugas"`,
-      `--output-format json|stream-json`, `loom auth|config|doctor`.
-      *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock).
+- [x] **1.8 core + cli** *(implementasi lokal selesai; menunggu CI native 3 OS sebelum dicentang)*:
+      `core` merakit konfigurasi, provider, tools, session store, outbound secret guard, dan runtime;
+      `loom` (REPL sederhana), `loom exec "tugas"`, `--output-format json|stream-json`, `loom auth|config|doctor`.
+      Auth memeriksa environment tanpa mencetak key; Ollama memakai endpoint lokal bila tidak dikonfigurasi.
+      Tes mock mengizinkan tool write lalu memverifikasi file sungguhan end-to-end. Scanner outbound memblokir pola
+      umum secara fail-closed, tetapi belum menggantikan pekerjaan security 4.5.
+      *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock) dan CI native 3 OS hijau.
 
 ## Fase 2 — TUI
 - [ ] **2.1 tui dasar**: ratatui; render `Event` streaming; `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`.

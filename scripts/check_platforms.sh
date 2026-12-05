@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Cek KOMPILASI lintas target dari Linux (tidak menjalankan tes; binary asing tidak bisa dieksekusi).
-# Ini pengaman cepat untuk kesalahan `cfg`/API OS. Kebenaran perilaku tetap dibuktikan CI native
-# (ubuntu/macos/windows) dan daftar uji manual di docs/PLATFORMS.md.
+# Check cross-target compilation from Linux (does not run tests; foreign binaries cannot be executed).
+# This is a quick check for `cfg`/OS API errors. Behavior is verified by native CI
+# (Ubuntu/macOS/Windows) and the manual test list in docs/PLATFORMS.md.
 #
-# Crate yang membawa dependensi C (mis. rusqlite "bundled" di loom-session dan aws-lc-sys lewat reqwest
-# di loom-provider) butuh compiler C untuk target asing, jadi dikecualikan di sini beserta crate yang
-# bergantung padanya; CI native mencakupnya. Perbarui EXCLUDE saat dependensi C baru ditambahkan.
+# Crates with C dependencies (e.g. bundled rusqlite in loom-session and aws-lc-sys through reqwest
+# in loom-provider) need a C compiler for foreign targets, so they and their dependents are excluded
+# here; native CI covers them. Update EXCLUDE when adding a new C dependency.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,4 +23,4 @@ for t in "${TARGETS[@]}"; do
   echo "== cargo check --target $t =="
   cargo check --workspace --locked "${args[@]}" --target "$t"
 done
-echo "OK: kompilasi lulus untuk ${TARGETS[*]} (crate dikecualikan: ${EXCLUDE[*]})"
+echo "OK: compilation passed for ${TARGETS[*]} (excluded crates: ${EXCLUDE[*]})"

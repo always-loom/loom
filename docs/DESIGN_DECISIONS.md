@@ -68,3 +68,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Serialisasi mencegah tool yang mengubah workspace berjalan paralel; guard wajib dipasang tanpa fallback permisif karena
     scanner konkret belum ada. Compaction mengganti riwayat dalam satu transaksi dan mempertahankan pasangan tool call/result.
     Alternatif mengirim langsung ke provider ditolak karena melanggar batas secret scanning; eksekusi paralel ditunda ke 4.2.
+31. **5 Des 2026 — Core menjadi satu-satunya perakit runtime untuk CLI dan frontend berikutnya.** Core memuat config, membangun
+    adapter provider, tools, SQLite, agent, dan outbound guard; frontend hanya mengirim `Op` dan membaca `Event`. Secret scanner
+    memblokir pola umum secara fail-closed, dan preflight input berjalan sebelum pesan disimpan. Auth CLI hanya memeriksa
+    environment; keyring/OAuth, audit log, budget, serta deteksi secret menyeluruh tetap ditunda ke roadmap 4.5/4.6.

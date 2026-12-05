@@ -1,4 +1,4 @@
-//! Konfigurasi agent dan kontrak pemeriksaan data keluar.
+//! Agent configuration and outbound data inspection contract.
 
 use crate::modes::AgentMode;
 use async_trait::async_trait;
@@ -48,16 +48,16 @@ impl AgentConfig {
 
     pub(crate) fn validate(&self) -> Result<()> {
         if self.session_id.trim().is_empty() {
-            return Err(LoomError::Config("id sesi agent tidak boleh kosong".into()));
+            return Err(LoomError::Config(
+                "agent session ID must not be empty".into(),
+            ));
         }
         if self.model.id.trim().is_empty() {
-            return Err(LoomError::Config(
-                "id model agent tidak boleh kosong".into(),
-            ));
+            return Err(LoomError::Config("agent model ID must not be empty".into()));
         }
         if self.max_tool_rounds == 0 {
             return Err(LoomError::Config(
-                "batas putaran tool harus lebih besar dari nol".into(),
+                "tool round limit must be greater than zero".into(),
             ));
         }
         if !self.compaction_threshold.is_finite()
@@ -65,12 +65,12 @@ impl AgentConfig {
             || self.compaction_threshold == 0.0
         {
             return Err(LoomError::Config(
-                "ambang compaction harus lebih besar dari nol dan paling besar satu".into(),
+                "compaction threshold must be greater than zero and at most one".into(),
             ));
         }
         if self.preserve_recent_messages == 0 {
             return Err(LoomError::Config(
-                "compaction harus mempertahankan setidaknya satu pesan terbaru".into(),
+                "compaction must retain at least one recent message".into(),
             ));
         }
         Ok(())

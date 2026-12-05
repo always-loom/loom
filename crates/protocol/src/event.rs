@@ -1,4 +1,4 @@
-//! Event: kejadian yang keluar dari sesi untuk ditampilkan/diproses frontend.
+//! Events emitted by a session for frontend display or processing.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

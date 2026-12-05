@@ -1,4 +1,4 @@
-//! Broker approval: tool meminta izin, frontend menjawab lewat `Op::ApprovalDecision`.
+//! Approval broker: tools request permission, and the frontend responds with `Op::ApprovalDecision`.
 use crate::sink::EventSink;
 use loom_protocol::{event::Event, op::Approval};
 use std::{
@@ -14,7 +14,7 @@ pub struct ApprovalBroker {
 }
 
 impl ApprovalBroker {
-    /// Minta izin dan tunggu jawaban. Jika turn dibatalkan, hasilnya `Deny`.
+    /// Request permission and wait for a decision. If the turn is cancelled, return `Deny`.
     pub async fn request(
         &self,
         sink: &EventSink,
@@ -38,7 +38,7 @@ impl ApprovalBroker {
         decision
     }
 
-    /// Dipanggil saat `Op::ApprovalDecision` tiba. `false` bila tidak ada yang menunggu.
+    /// Called when `Op::ApprovalDecision` arrives. Returns `false` if nothing is waiting.
     pub fn resolve(&self, call_id: &str, decision: Approval) -> bool {
         match self.lock().remove(call_id) {
             Some(tx) => tx.send(decision).is_ok(),

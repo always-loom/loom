@@ -1,4 +1,4 @@
-//! Penerapan Landlock pada thread launcher terpisah.
+//! Apply Landlock on a dedicated launcher thread.
 
 use crate::policy::SandboxPolicy;
 use landlock::{
@@ -28,18 +28,18 @@ where
             apply(policy, &workspace)?;
             action()
         })
-        .map_err(|error| LoomError::Internal(format!("gagal membuat launcher Landlock: {error}")))?
-        .join()
-        .map_err(|_| {
-            LoomError::Internal("launcher Landlock berhenti secara tidak terduga".into())
+        .map_err(|error| {
+            LoomError::Internal(format!("failed to create Landlock launcher: {error}"))
         })?
+        .join()
+        .map_err(|_| LoomError::Internal("Landlock launcher stopped unexpectedly".into()))?
 }
 
 pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatus> {
     if policy == SandboxPolicy::Full {
         return Err(LoomError::Tool {
             name: "sandbox".into(),
-            message: "Landlock tidak diterapkan untuk kebijakan full".into(),
+            message: "Landlock is not applied for the full policy".into(),
         });
     }
 
@@ -52,22 +52,20 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
         .and_then(|ruleset| ruleset.create())
         .map_err(|error| LoomError::Tool {
             name: "sandbox".into(),
-            message: format!(
-                "kernel tidak mendukung seluruh aturan Landlock yang diwajibkan: {error}"
-            ),
+            message: format!("kernel does not support all required Landlock rules: {error}"),
         })?;
 
     ruleset = ruleset
         .add_rule(PathBeneath::new(
             PathFd::new(Path::new("/")).map_err(|error| LoomError::Tool {
                 name: "sandbox".into(),
-                message: format!("gagal membuka root filesystem untuk Landlock: {error}"),
+                message: format!("failed to open filesystem root for Landlock: {error}"),
             })?,
             AccessFs::from_read(ABI::V10),
         ))
         .map_err(|error| LoomError::Tool {
             name: "sandbox".into(),
-            message: format!("gagal menambahkan aturan baca Landlock: {error}"),
+            message: format!("failed to add Landlock read rule: {error}"),
         })?;
 
     if policy == SandboxPolicy::WorkspaceWrite {
@@ -75,24 +73,24 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
             .add_rule(PathBeneath::new(
                 PathFd::new(workspace).map_err(|error| LoomError::Tool {
                     name: "sandbox".into(),
-                    message: format!("gagal membuka workspace untuk Landlock: {error}"),
+                    message: format!("failed to open workspace for Landlock: {error}"),
                 })?,
                 fs_access,
             ))
             .map_err(|error| LoomError::Tool {
                 name: "sandbox".into(),
-                message: format!("gagal menambahkan aturan workspace Landlock: {error}"),
+                message: format!("failed to add Landlock workspace rule: {error}"),
             })?;
     }
 
     let status = ruleset.restrict_self().map_err(|error| LoomError::Tool {
         name: "sandbox".into(),
-        message: format!("Landlock gagal membatasi proses: {error}"),
+        message: format!("Landlock failed to restrict the process: {error}"),
     })?;
     if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
         return Err(LoomError::Tool {
             name: "sandbox".into(),
-            message: "Landlock hanya aktif sebagian; shell tidak dijalankan".into(),
+            message: "Landlock is only partially active; the shell was not started".into(),
         });
     }
     Ok(status)

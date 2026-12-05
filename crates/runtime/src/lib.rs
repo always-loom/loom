@@ -1,7 +1,7 @@
-//! Runtime sesi: antrean Op masuk, siaran Event keluar, pembatalan, approval.
+//! Session runtime: incoming operation queue, outgoing event stream, cancellation, and approval.
 //!
-//! Kontrak antara core dan semua frontend (TUI, exec, server, ACP):
-//! `spawn_session(runner)` -> `SessionHandle` dengan `submit(Op)` dan `subscribe()`.
+//! Contract between core and all frontends (TUI, exec, server, ACP):
+//! `spawn_session(runner)` -> `SessionHandle` with `submit(Op)` and `subscribe()`.
 mod approval;
 mod session;
 mod sink;

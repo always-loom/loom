@@ -1,4 +1,4 @@
-//! Pembentukan profil Seatbelt tanpa shell interpolation.
+//! Build Seatbelt profiles without shell interpolation.
 
 use crate::policy::SandboxPolicy;
 use loom_protocol::{LoomError, Result};
@@ -36,7 +36,7 @@ fn escape_profile_path(path: &Path) -> Result<String> {
         return Err(LoomError::Tool {
             name: "sandbox".into(),
             message:
-                "path workspace memuat karakter kontrol yang tidak dapat dipakai di profil Seatbelt"
+                "workspace path contains control characters that cannot be used in a Seatbelt profile"
                     .into(),
         });
     }

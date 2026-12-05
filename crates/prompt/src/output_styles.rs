@@ -1,4 +1,4 @@
-//! Gaya jawaban yang dapat dipilih untuk system prompt.
+//! Selectable response styles for the system prompt.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputStyle {
@@ -13,11 +13,11 @@ impl OutputStyle {
         match self {
             Self::Default => None,
             Self::Concise => {
-                Some("Jawab langsung dan ringkas. Utamakan hasil dan langkah penting.")
+                Some("Answer directly and concisely. Prioritize results and important steps.")
             }
-            Self::Detailed => {
-                Some("Jelaskan alasan, perubahan, dan hasil verifikasi dengan cukup terperinci.")
-            }
+            Self::Detailed => Some(
+                "Explain the reasoning, changes, and verification results in sufficient detail.",
+            ),
         }
     }
 }

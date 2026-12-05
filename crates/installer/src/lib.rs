@@ -1,4 +1,4 @@
-//! Install dari git/npx/GitHub, pin versi, lockfile
+//! Install from git/npx/GitHub, pin versions, and maintain a lockfile.
 pub mod git;
 pub mod lockfile;
 pub mod npx;

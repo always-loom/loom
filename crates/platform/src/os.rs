@@ -1,6 +1,6 @@
-//! Tipe OS dan keluarga path/shell yang dipakai sebagai input logika lintas platform.
+//! OS and path/shell family types used as inputs to cross-platform logic.
 
-/// Sistem operasi yang didukung loom.
+/// Operating systems supported by Loom.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Os {
     Linux,
@@ -9,7 +9,7 @@ pub enum Os {
 }
 
 impl Os {
-    /// Mengidentifikasi sistem operasi tempat proses loom sedang berjalan.
+    /// Identify the operating system on which the Loom process is running.
     pub const fn current() -> Option<Self> {
         #[cfg(target_os = "linux")]
         {
@@ -44,14 +44,14 @@ impl Os {
     }
 }
 
-/// Aturan sintaks path, dapat dipilih eksplisit agar bisa diuji pada OS lain.
+/// Path syntax rules, selectable explicitly to enable testing for other operating systems.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PathStyle {
     Unix,
     Windows,
 }
 
-/// Keluarga shell untuk membangun argumen dan melakukan quoting.
+/// Shell family used to build arguments and quote values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellKind {
     Sh,

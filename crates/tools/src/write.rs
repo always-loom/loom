@@ -1,4 +1,4 @@
-//! Tool penulisan file workspace dengan penggantian atomik.
+//! Workspace file-writing tool with atomic replacement.
 
 use crate::{
     ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error, write_file_atomically,
@@ -25,7 +25,7 @@ impl Tool for WriteTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Menulis atau mengganti file di dalam workspace secara atomik.".into(),
+            description: "Atomically write or replace a file inside the workspace.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -45,17 +45,21 @@ impl Tool for WriteTool {
         context.authorize_file_write(NAME, &path).await?;
         match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => {
-                return Err(tool_error(NAME, "path tujuan adalah direktori"));
+                return Err(tool_error(NAME, "destination path is a directory"));
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
-                return Err(crate::io_error(NAME, "gagal memeriksa path tujuan", error));
+                return Err(crate::io_error(
+                    NAME,
+                    "failed to inspect destination path",
+                    error,
+                ));
             }
         }
         write_file_atomically(context, &path, arguments.content.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
-            "File '{}' berhasil ditulis.",
+            "File '{}' was written successfully.",
             arguments.path
         )))
     }
@@ -100,7 +104,7 @@ mod tests {
         assert_eq!(
             fs::read_dir(temp.path()).unwrap().count(),
             2,
-            "file temporer harus dibersihkan setelah rename"
+            "temporary file should be cleaned up after rename"
         );
     }
 
@@ -114,7 +118,7 @@ mod tests {
             .execute(request.clone(), &context)
             .await
             .unwrap_err();
-        assert!(denied.to_string().contains("approval diperlukan"));
+        assert!(denied.to_string().contains("approval required"));
         assert!(!temp.path().join("approved.txt").exists());
 
         let target = context.workspace_root().join("approved.txt");
@@ -134,7 +138,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(denied_again.to_string().contains("approval diperlukan"));
+        assert!(denied_again.to_string().contains("approval required"));
         assert_eq!(
             fs::read_to_string(temp.path().join("approved.txt")).unwrap(),
             "first"

@@ -1,10 +1,10 @@
-//! Resolusi direktori pengguna dan data loom dari environment yang diinjeksi.
+//! Resolve user and Loom data directories from injected environment values.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::os::Os;
 
-/// Mengembalikan direktori home berdasarkan environment OS yang diberikan.
+/// Return the home directory based on the provided OS environment.
 pub fn home_dir(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
     let variable = match os {
         Os::Linux | Os::Macos => "HOME",
@@ -15,7 +15,7 @@ pub fn home_dir(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Mengembalikan direktori data loom, dengan `LOOM_HOME` sebagai override.
+/// Return the Loom data directory, using `LOOM_HOME` as an override.
 pub fn loom_home(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
     env.get("LOOM_HOME")
         .filter(|value| !value.is_empty())

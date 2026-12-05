@@ -1,4 +1,4 @@
-//! Pencatatan pemakaian dan estimasi biaya berdasarkan harga katalog model.
+//! Usage tracking and cost estimation based on model catalog prices.
 
 use crate::store::{timestamp_now, Result, SessionError, SessionStore, UsageRecord};
 use loom_models::Catalog;
@@ -9,7 +9,7 @@ use rusqlite::{params, Row};
 pub struct SessionCost {
     pub usage: TokenUsage,
     pub records: usize,
-    /// `None` bila harga salah satu model tidak diketahui.
+    /// `None` if the price of any model is unknown.
     pub estimated_usd: Option<f64>,
 }
 
@@ -22,7 +22,7 @@ impl SessionStore {
     ) -> Result<UsageRecord> {
         if model.is_some_and(|model| model.trim().is_empty()) {
             return Err(SessionError::InvalidInput(
-                "id model pemakaian tidak boleh kosong".into(),
+                "usage model ID must not be empty".into(),
             ));
         }
         let created_at = timestamp_now()?;

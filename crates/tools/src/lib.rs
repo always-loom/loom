@@ -1,4 +1,4 @@
-//! Tool workspace: kontrak, registry, utilitas path aman, dan tool bawaan.
+//! Workspace tools: contracts, registry, safe path utilities, and built-in tools.
 
 pub mod apply_patch;
 pub mod checkpoint_tool;
@@ -71,10 +71,10 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// Membuat konteks dengan direktori kerja yang sudah dikanonisasi.
+    /// Create a context with a canonicalized working directory.
     pub fn new(workspace_root: impl AsRef<Path>, cancellation: CancellationToken) -> Result<Self> {
         let os = Os::current().ok_or_else(|| {
-            LoomError::Internal("sistem operasi ini belum didukung oleh loom-tools".into())
+            LoomError::Internal("this operating system is not supported by loom-tools".into())
         })?;
         Self::with_os(workspace_root, cancellation, os)
     }
@@ -87,12 +87,12 @@ impl ToolContext {
         let workspace_root =
             fs::canonicalize(workspace_root.as_ref()).map_err(|error| LoomError::Tool {
                 name: "context".into(),
-                message: format!("workspace tidak dapat dibuka: {error}"),
+                message: format!("workspace could not be opened: {error}"),
             })?;
         if !workspace_root.is_dir() {
             return Err(LoomError::Tool {
                 name: "context".into(),
-                message: "workspace harus berupa direktori".into(),
+                message: "workspace must be a directory".into(),
             });
         }
         let permissions =
@@ -175,7 +175,7 @@ impl ToolContext {
                 let Some(handler) = &self.approval_handler else {
                     return Err(tool_error(
                         &request.tool,
-                        format!("approval diperlukan: {reason}"),
+                        format!("approval required: {reason}"),
                     ));
                 };
                 let decision = tokio::select! {
@@ -189,7 +189,7 @@ impl ToolContext {
                     PermissionOutcome::Allowed => self.permissions.authorize(&request),
                     PermissionOutcome::RequiresApproval(reason) => Err(tool_error(
                         &request.tool,
-                        format!("approval diperlukan: {reason}"),
+                        format!("approval required: {reason}"),
                     )),
                     PermissionOutcome::Denied(reason) => Err(permission_error(&request, reason)),
                 }
@@ -205,7 +205,7 @@ pub trait ToolApprovalHandler: Send + Sync {
 }
 
 fn permission_error(request: &PermissionRequest, reason: String) -> LoomError {
-    tool_error(&request.tool, format!("akses ditolak: {reason}"))
+    tool_error(&request.tool, format!("access denied: {reason}"))
 }
 
 #[async_trait]
@@ -222,7 +222,7 @@ pub trait Tool: Send + Sync {
 pub(crate) fn parse_arguments<T: DeserializeOwned>(tool: &str, arguments: Value) -> Result<T> {
     serde_json::from_value(arguments).map_err(|error| LoomError::Tool {
         name: tool.into(),
-        message: format!("argumen tidak valid: {error}"),
+        message: format!("invalid arguments: {error}"),
     })
 }
 
@@ -265,17 +265,14 @@ pub(crate) fn validate_relative_path(
     tool: &str,
 ) -> Result<PathBuf> {
     if raw.trim().is_empty() || raw.contains('\0') {
-        return Err(tool_error(
-            tool,
-            "path harus berupa path relatif yang tidak kosong",
-        ));
+        return Err(tool_error(tool, "path must be a non-empty relative path"));
     }
     if raw.starts_with(['/', '\\'])
         || (raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':')
     {
         return Err(tool_error(
             tool,
-            "path absolut di luar workspace tidak diizinkan",
+            "absolute paths outside the workspace are not allowed",
         ));
     }
 
@@ -289,7 +286,7 @@ pub(crate) fn validate_relative_path(
     {
         return Err(tool_error(
             tool,
-            "path tidak boleh keluar dari workspace dengan '..'",
+            "path must not escape the workspace using '..'",
         ));
     }
     if path_style == PathStyle::Windows {
@@ -310,7 +307,7 @@ fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
         {
             return Err(tool_error(
                 tool,
-                "path mengandung nama file atau karakter yang tidak valid di Windows",
+                "path contains a reserved file name or characters that are invalid on Windows",
             ));
         }
         let basename = component
@@ -326,10 +323,7 @@ fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
                 matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
             })
         }) {
-            return Err(tool_error(
-                tool,
-                "path memakai nama perangkat yang dicadangkan Windows",
-            ));
+            return Err(tool_error(tool, "path uses a reserved Windows device name"));
         }
     }
     Ok(())
@@ -346,7 +340,7 @@ pub(crate) async fn resolve_existing_path(
     let resolved = tokio::select! {
         _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
         result = tokio::fs::canonicalize(&candidate) => {
-            result.map_err(|error| io_error(tool, "tidak dapat mengakses path", error))?
+            result.map_err(|error| io_error(tool, "could not access path", error))?
         }
     };
     if !path_is_within(&context.workspace_root, &resolved, context.os) {
@@ -367,19 +361,19 @@ pub(crate) async fn resolve_write_path(
     let candidate = context.workspace_root.join(relative);
     let parent = candidate
         .parent()
-        .ok_or_else(|| tool_error(tool, "path harus menunjuk ke sebuah file"))?;
+        .ok_or_else(|| tool_error(tool, "path must point to a file"))?;
     let canonical_parent = tokio::fs::canonicalize(parent)
         .await
-        .map_err(|error| io_error(tool, "direktori tujuan tidak dapat diakses", error))?;
+        .map_err(|error| io_error(tool, "destination directory could not be accessed", error))?;
     if !path_is_within(&context.workspace_root, &canonical_parent, context.os) {
         return Err(tool_error(
             tool,
-            "direktori tujuan berada di luar workspace",
+            "destination directory is outside the workspace",
         ));
     }
     let filename = candidate
         .file_name()
-        .ok_or_else(|| tool_error(tool, "path harus memiliki nama file"))?;
+        .ok_or_else(|| tool_error(tool, "path must have a file name"))?;
     let target = canonical_parent.join(filename);
     match tokio::fs::canonicalize(&target).await {
         Ok(resolved) if path_is_within(&context.workspace_root, &resolved, context.os) => {
@@ -387,7 +381,7 @@ pub(crate) async fn resolve_write_path(
         }
         Ok(_) => Err(tool_error(tool, "path mengarah ke luar workspace")),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(target),
-        Err(error) => Err(io_error(tool, "tidak dapat memeriksa path tujuan", error)),
+        Err(error) => Err(io_error(tool, "could not inspect destination path", error)),
     }
 }
 
@@ -425,19 +419,19 @@ pub(crate) async fn read_text_file(
     ensure_not_cancelled(context)?;
     let file = tokio::fs::File::open(path)
         .await
-        .map_err(|error| io_error(tool, "gagal membuka file", error))?;
+        .map_err(|error| io_error(tool, "failed to open file", error))?;
     let mut reader = file.take(MAX_TEXT_FILE_BYTES + 1);
     let mut bytes = Vec::new();
     tokio::select! {
         _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
         result = reader.read_to_end(&mut bytes) => {
-            result.map_err(|error| io_error(tool, "gagal membaca file", error))?;
+            result.map_err(|error| io_error(tool, "failed to read file", error))?;
         }
     };
     if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
         return Err(tool_error(
             tool,
-            "file terlalu besar untuk operasi teks (maksimum 8 MiB)",
+            "file is too large for text operations (maximum 8 MiB)",
         ));
     }
     decode_text(bytes, tool)
@@ -447,7 +441,7 @@ pub(crate) fn decode_text(mut bytes: Vec<u8>, tool: &str) -> Result<String> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         bytes.drain(..3);
     }
-    String::from_utf8(bytes).map_err(|_| tool_error(tool, "file bukan UTF-8 yang valid"))
+    String::from_utf8(bytes).map_err(|_| tool_error(tool, "file is not valid UTF-8"))
 }
 
 pub(crate) async fn write_file_atomically(
@@ -459,7 +453,7 @@ pub(crate) async fn write_file_atomically(
     ensure_not_cancelled(context)?;
     let parent = path
         .parent()
-        .ok_or_else(|| tool_error(tool, "file tidak memiliki direktori induk"))?;
+        .ok_or_else(|| tool_error(tool, "file has no parent directory"))?;
     let mut temporary = None;
     let mut file = None;
     for _ in 0..16 {
@@ -477,30 +471,30 @@ pub(crate) async fn write_file_atomically(
                 break;
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(io_error(tool, "gagal membuat file sementara", error)),
+            Err(error) => return Err(io_error(tool, "failed to create temporary file", error)),
         }
     }
-    let temporary =
-        temporary.ok_or_else(|| tool_error(tool, "gagal membuat nama file sementara yang unik"))?;
-    let mut file = file.ok_or_else(|| tool_error(tool, "gagal membuka file sementara"))?;
+    let temporary = temporary
+        .ok_or_else(|| tool_error(tool, "failed to create a unique temporary file name"))?;
+    let mut file = file.ok_or_else(|| tool_error(tool, "failed to open temporary file"))?;
 
     let write_result = async {
         tokio::select! {
             _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
             result = file.write_all(contents) => {
-                result.map_err(|error| io_error(tool, "gagal menulis file sementara", error))?
+                result.map_err(|error| io_error(tool, "failed to write temporary file", error))?
             }
         }
         tokio::select! {
             _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
             result = file.flush() => {
-                result.map_err(|error| io_error(tool, "gagal menyelesaikan penulisan", error))?
+                result.map_err(|error| io_error(tool, "failed to finish writing", error))?
             }
         }
         tokio::select! {
             _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
             result = file.sync_all() => {
-                result.map_err(|error| io_error(tool, "gagal menyinkronkan file sementara", error))?
+                result.map_err(|error| io_error(tool, "failed to sync temporary file", error))?
             }
         }
         Ok(())
@@ -534,7 +528,7 @@ pub(crate) async fn write_file_atomically(
                     return cleanup_temporary(
                         &temporary,
                         tool,
-                        io_error(tool, "gagal mengganti file tujuan", error),
+                        io_error(tool, "failed to replace destination file", error),
                     )
                     .await;
                 }
@@ -544,7 +538,7 @@ pub(crate) async fn write_file_atomically(
     cleanup_temporary(
         &temporary,
         tool,
-        tool_error(tool, "rename gagal setelah percobaan ulang"),
+        tool_error(tool, "rename failed after retrying"),
     )
     .await
 }
@@ -555,7 +549,7 @@ async fn cleanup_temporary(path: &Path, tool: &str, original: LoomError) -> Resu
         Err(error) if error.kind() == ErrorKind::NotFound => Err(original),
         Err(error) => Err(tool_error(
             tool,
-            format!("{original}; file sementara gagal dihapus: {error}"),
+            format!("{original}; failed to remove temporary file: {error}"),
         )),
     }
 }

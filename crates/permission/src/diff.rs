@@ -1,4 +1,4 @@
-//! Pembentukan unified diff sederhana untuk ditampilkan sebelum approval.
+//! Build a simple unified diff to display before approval.
 
 use loom_protocol::{LoomError, Result};
 use std::path::Path;
@@ -11,14 +11,12 @@ pub fn unified_diff(path: &Path, before: &str, after: &str) -> Result<String> {
         return Ok(String::new());
     }
     if before.len().saturating_add(after.len()) > MAX_DIFF_BYTES {
-        return Err(diff_error("konten terlalu besar untuk pratinjau diff"));
+        return Err(diff_error("content is too large for a diff preview"));
     }
     let old = before.lines().collect::<Vec<_>>();
     let new = after.lines().collect::<Vec<_>>();
     if old.len().max(new.len()) > MAX_DIFF_LINES {
-        return Err(diff_error(
-            "jumlah baris terlalu besar untuk pratinjau diff",
-        ));
+        return Err(diff_error("too many lines for a diff preview"));
     }
 
     let columns = new.len() + 1;

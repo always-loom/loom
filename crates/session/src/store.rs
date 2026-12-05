@@ -1,4 +1,4 @@
-//! Penyimpanan sesi, pesan, dan pemakaian token di SQLite.
+//! SQLite storage for sessions, messages, and token usage.
 
 use crate::migrations::{self, MigrateError};
 use loom_protocol::{ContentBlock, Message, Role, TokenUsage};
@@ -19,19 +19,19 @@ pub type Result<T> = std::result::Result<T, SessionError>;
 pub enum SessionError {
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("migrasi database: {0}")]
+    #[error("database migration: {0}")]
     Migration(#[from] MigrateError),
-    #[error("serialisasi JSON: {0}")]
+    #[error("JSON serialization: {0}")]
     Serialization(#[from] serde_json::Error),
-    #[error("permintaan sesi tidak valid: {0}")]
+    #[error("invalid session request: {0}")]
     InvalidInput(String),
-    #[error("sesi '{0}' tidak ditemukan")]
+    #[error("session '{0}' was not found")]
     SessionNotFound(String),
-    #[error("jam sistem tidak valid: {0}")]
+    #[error("invalid system clock: {0}")]
     Clock(#[from] SystemTimeError),
-    #[error("timestamp sesi melebihi rentang SQLite")]
+    #[error("session timestamp exceeds the SQLite range")]
     TimestampOutOfRange,
-    #[error("role pesan tidak dikenal: {0}")]
+    #[error("unknown message role: {0}")]
     UnknownRole(String),
 }
 
@@ -90,12 +90,12 @@ impl SessionStore {
     pub fn create_session(&mut self, new_session: NewSession) -> Result<Session> {
         if new_session.id.trim().is_empty() {
             return Err(SessionError::InvalidInput(
-                "id sesi tidak boleh kosong".into(),
+                "session ID must not be empty".into(),
             ));
         }
         if new_session.cwd.trim().is_empty() {
             return Err(SessionError::InvalidInput(
-                "direktori kerja sesi tidak boleh kosong".into(),
+                "session working directory must not be empty".into(),
             ));
         }
         let now = timestamp_now()?;
@@ -137,11 +137,11 @@ impl SessionStore {
         Ok(sessions)
     }
 
-    /// Mengganti judul, direktori kerja, dan model; `created_at` tetap dipertahankan.
+    /// Replace the title, working directory, and model; preserve `created_at`.
     pub fn update_session(&mut self, session: &Session) -> Result<bool> {
         if session.id.trim().is_empty() || session.cwd.trim().is_empty() {
             return Err(SessionError::InvalidInput(
-                "id dan direktori kerja sesi tidak boleh kosong".into(),
+                "session ID and working directory must not be empty".into(),
             ));
         }
         let changed = self.connection.execute(
@@ -205,7 +205,7 @@ impl SessionStore {
         Ok(messages)
     }
 
-    /// Mengganti riwayat secara atomik, dipakai setelah ringkasan compaction berhasil dibuat.
+    /// Atomically replace history after a compaction summary has been created.
     pub fn replace_messages(
         &mut self,
         session_id: &str,
@@ -282,7 +282,7 @@ pub(crate) fn stored_message_from_row(row: &Row<'_>) -> rusqlite::Result<StoredM
                     4,
                     rusqlite::types::Type::Text,
                     Box::new(SessionError::InvalidInput(
-                        "penanda format blok pesan tidak dikenal".into(),
+                        "unknown message block format marker".into(),
                     )),
                 )
             })?;
@@ -373,7 +373,7 @@ mod tests {
             id: id.into(),
             cwd: "/workspace".into(),
             model: Some("model-a".into()),
-            title: Some("Tugas".into()),
+            title: Some("Task".into()),
         }
     }
 
@@ -388,7 +388,7 @@ mod tests {
             Role::Assistant,
             vec![
                 ContentBlock::Text {
-                    text: "selesai".into(),
+                    text: "done".into(),
                 },
                 ContentBlock::ToolUse {
                     id: "call-1".into(),
@@ -402,12 +402,12 @@ mod tests {
         assert_eq!(store.messages("s1").unwrap(), vec![saved_message]);
 
         let mut changed = created.clone();
-        changed.title = Some("Judul baru".into());
+        changed.title = Some("New title".into());
         changed.cwd = "/workspace/loom".into();
         changed.model = None;
         assert!(store.update_session(&changed).unwrap());
         let updated = store.get_session("s1").unwrap().unwrap();
-        assert_eq!(updated.title.as_deref(), Some("Judul baru"));
+        assert_eq!(updated.title.as_deref(), Some("New title"));
         assert_eq!(updated.cwd, "/workspace/loom");
         assert_eq!(updated.model, None);
         assert_eq!(updated.created_at, created.created_at);
@@ -436,7 +436,7 @@ mod tests {
             Err(SessionError::Sqlite(_))
         ));
         assert!(matches!(
-            store.append_message("missing", Message::new(Role::User, "halo")),
+            store.append_message("missing", Message::new(Role::User, "hello")),
             Err(SessionError::Sqlite(_))
         ));
         assert!(!store
@@ -459,14 +459,14 @@ mod tests {
             .connection
             .execute(
                 "INSERT INTO messages(session_id, role, content, created_at)
-                 VALUES ('s1', 'user', 'teks lama', 1)",
+                 VALUES ('s1', 'user', 'old text', 1)",
                 [],
             )
             .unwrap();
 
         assert_eq!(
             store.messages("s1").unwrap()[0].message,
-            Message::new(Role::User, "teks lama")
+            Message::new(Role::User, "old text")
         );
     }
 

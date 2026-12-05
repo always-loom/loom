@@ -1,6 +1,6 @@
-//! Tipe bersama: pesan, Op (masuk ke sesi), Event (keluar dari sesi), error.
+//! Shared types: messages, operations (session input), events (session output), and errors.
 //!
-//! Crate ini tidak bergantung pada crate loom lain.
+//! This crate does not depend on any other Loom crate.
 pub mod attachment;
 pub mod chat;
 pub mod error;
@@ -28,7 +28,7 @@ mod tests {
                 Role::Assistant,
                 vec![
                     ContentBlock::Text {
-                        text: "jalankan tool".into(),
+                        text: "run tool".into(),
                     },
                     ContentBlock::ToolUse {
                         id: "call-1".into(),
@@ -41,7 +41,7 @@ mod tests {
             temperature: Some(0.2),
             tools: vec![ToolDefinition {
                 name: "lookup".into(),
-                description: "Cari data".into(),
+                description: "Search data".into(),
                 input_schema: serde_json::json!({"type": "object"}),
             }],
         };
@@ -51,7 +51,7 @@ mod tests {
 
     #[test]
     fn op_round_trip_json() {
-        let op = Op::UserInput(UserInput::text("halo"));
+        let op = Op::UserInput(UserInput::text("hello"));
         let json = serde_json::to_string(&op).unwrap();
         assert!(json.contains("\"type\":\"user_input\""));
         assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);

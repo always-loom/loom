@@ -1,4 +1,4 @@
-//! Pesan percakapan dan blok konten yang netral terhadap provider.
+//! Provider-neutral conversation messages and content blocks.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

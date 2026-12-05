@@ -1,4 +1,4 @@
-//! Saluran siaran Event ke banyak pelanggan (TUI, log, server, ...).
+//! Event broadcast channel for multiple subscribers (TUI, logs, server, ...).
 use loom_protocol::event::Event;
 use tokio::sync::broadcast;
 
@@ -13,7 +13,7 @@ impl EventSink {
         Self { tx }
     }
 
-    /// Kirim event. Tidak apa-apa bila belum ada pelanggan.
+    /// Send an event. This is a no-op if there are no subscribers.
     pub fn emit(&self, event: Event) {
         let _ = self.tx.send(event);
     }

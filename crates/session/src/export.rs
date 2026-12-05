@@ -1,4 +1,4 @@
-//! Ekspor sesi sebagai JSON portabel.
+//! Export sessions as portable JSON.
 
 use crate::{
     resume::ResumedSession,
@@ -50,7 +50,7 @@ mod tests {
             })
             .unwrap();
         store
-            .append_message("s1", Message::new(Role::User, "halo"))
+            .append_message("s1", Message::new(Role::User, "hello"))
             .unwrap();
 
         let json = store.export_json("s1").unwrap();
@@ -58,7 +58,7 @@ mod tests {
         assert_eq!(exported.session.id, "s1");
         assert_eq!(
             exported.messages[0].message,
-            Message::new(Role::User, "halo")
+            Message::new(Role::User, "hello")
         );
         assert!(exported.usage.is_empty());
         assert!(matches!(

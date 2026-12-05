@@ -1,4 +1,4 @@
-//! Implementasi `TurnRunner`: provider, tool, riwayat sesi, dan event.
+//! `TurnRunner` implementation: provider, tools, session history, and events.
 
 use crate::{
     definitions::{AgentConfig, OutboundRequestGuard, SharedSessionStore},
@@ -90,12 +90,12 @@ impl AgentRunner {
                 history.push(message);
             }
             return Err(LoomError::Provider(
-                "provider mengirim tool call saat mode plan tidak menyediakan tool".into(),
+                "provider sent a tool call when plan mode provides no tools".into(),
             ));
         }
         if response.text.trim().is_empty() {
             return Err(LoomError::Provider(
-                "provider tidak menghasilkan rencana dalam mode plan".into(),
+                "provider did not produce a plan in plan mode".into(),
             ));
         }
 
@@ -109,7 +109,7 @@ impl AgentRunner {
         match request_plan_approval(context, &response.text).await {
             Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
             Approval::Deny => {
-                let message = "Rencana ditolak; tidak ada perubahan yang diterapkan.";
+                let message = "Plan denied; no changes were applied.";
                 context.events.emit(Event::TextDelta {
                     turn_id: context.turn_id,
                     text: message.into(),
@@ -122,7 +122,7 @@ impl AgentRunner {
             Approval::Allow | Approval::AllowForSession => {
                 let message = Message::new(
                     Role::User,
-                    "Rencana telah disetujui. Terapkan rencana tersebut tanpa mengubah tujuan pengguna.",
+                    "Plan approved. Apply it without changing the user's goals.",
                 );
                 self.append_message(message.clone()).await?;
                 history.push(message);
@@ -137,7 +137,7 @@ impl AgentRunner {
             && (!self.config.model.supports_tools || !self.provider.capabilities().tools)
         {
             return Err(LoomError::Config(format!(
-                "model '{}' atau provider '{}' tidak mendukung tool",
+                "model '{}' or provider '{}' does not support tools",
                 self.config.model.id,
                 self.provider.name()
             )));
@@ -157,7 +157,7 @@ impl AgentRunner {
             if response.tool_calls.is_empty() {
                 if response.text.trim().is_empty() {
                     return Err(LoomError::Provider(
-                        "provider menghasilkan respons kosong".into(),
+                        "provider returned an empty response".into(),
                     ));
                 }
                 let message = assistant_message(&response, true);
@@ -185,7 +185,7 @@ impl AgentRunner {
                     history.push(message);
                 }
                 return Err(LoomError::Provider(format!(
-                    "agent mencapai batas {} putaran tool",
+                    "agent reached the {}-round tool limit",
                     self.config.max_tool_rounds
                 )));
             }
@@ -283,18 +283,18 @@ impl AgentRunner {
         let response = self.stream_response(context, request, false).await?;
         if !response.tool_calls.is_empty() {
             return Err(LoomError::Provider(
-                "provider mengirim tool call saat merangkum riwayat".into(),
+                "provider sent a tool call while summarizing history".into(),
             ));
         }
         if response.text.trim().is_empty() {
             return Err(LoomError::Provider(
-                "provider menghasilkan ringkasan kosong saat compaction".into(),
+                "provider returned an empty summary during compaction".into(),
             ));
         }
 
         let mut replacement = vec![Message::new(
             Role::Assistant,
-            format!("Ringkasan percakapan sebelumnya:\n{}", response.text.trim()),
+            format!("Previous conversation summary:\n{}", response.text.trim()),
         )];
         replacement.extend(plan.recent_messages);
         let session_id = self.config.session_id.clone();
@@ -317,7 +317,7 @@ impl AgentRunner {
         };
         if request.model.trim().is_empty() {
             return Err(LoomError::Config(
-                "security guard mengembalikan id model kosong".into(),
+                "security guard returned an empty model ID".into(),
             ));
         }
         let mut stream = tokio::select! {
@@ -379,7 +379,7 @@ impl AgentRunner {
                     self.finish_failed_response(context, &response, display_text)
                         .await?;
                     return Err(LoomError::Provider(
-                        "stream provider berakhir sebelum event Finished".into(),
+                        "provider stream ended before the Finished event".into(),
                     ));
                 }
             }
@@ -472,12 +472,12 @@ impl AgentRunner {
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("lock session store rusak".into()))?;
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
             operation(&mut store)
                 .map_err(|error| LoomError::Internal(format!("session store: {error}")))
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("thread session store gagal: {error}")))?
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
     fn build_prompt(
@@ -497,7 +497,7 @@ impl AgentRunner {
             .with_output_style(self.config.output_style)
             .build()?;
         if mode == AgentMode::Plan {
-            let instruction = "Mode plan aktif: jangan mengubah file atau menjalankan perintah. Berikan rencana langkah demi langkah yang dapat ditinjau pengguna.";
+            let instruction = "Plan mode is active: do not modify files or run commands. Provide a step-by-step plan the user can review.";
             match prompt.system_message.content.first_mut() {
                 Some(ContentBlock::Text { text }) => {
                     text.push_str("\n\n# Mode plan\n");
@@ -505,7 +505,7 @@ impl AgentRunner {
                 }
                 _ => {
                     return Err(LoomError::Internal(
-                        "system prompt tidak memiliki blok teks".into(),
+                        "system prompt has no text block".into(),
                     ))
                 }
             }
@@ -563,6 +563,20 @@ impl TurnRunner for AgentRunner {
             return Err(LoomError::Cancelled);
         }
         let message = self.user_message(input)?;
+        let preflight = ChatRequest::new(self.config.model.id.clone(), vec![message]);
+        let sanitized = tokio::select! {
+            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            result = self.guard.sanitize(preflight) => result?,
+        };
+        let mut messages = sanitized.messages.into_iter();
+        let message = messages
+            .next()
+            .ok_or_else(|| LoomError::Internal("security guard removed user input".into()))?;
+        if messages.next().is_some() || message.role != Role::User {
+            return Err(LoomError::Internal(
+                "security guard changed the structure of user input".into(),
+            ));
+        }
         let mut history = self.load_history_with_input(message).await?;
         match self.config.mode {
             AgentMode::Build => self.run_build(&context, &mut history).await,
@@ -588,13 +602,13 @@ impl ToolApprovalHandler for RuntimeToolApproval {
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
         let action = match request.action {
-            PermissionAction::Read => "membaca",
-            PermissionAction::Write => "menulis",
-            PermissionAction::Execute => "menjalankan",
-            PermissionAction::Network => "mengakses jaringan",
+            PermissionAction::Read => "read",
+            PermissionAction::Write => "write",
+            PermissionAction::Execute => "run",
+            PermissionAction::Network => "access the network",
         };
         let summary = format!(
-            "{} meminta izin {} '{}'. {}",
+            "{} requests permission to {} '{}'. {}",
             request.tool, action, request.resource, reason
         );
         Ok(self
@@ -631,14 +645,14 @@ impl ProviderResponse {
             && self.pending_calls.len() >= MAX_TOOL_CALLS_PER_RESPONSE
         {
             return Err(LoomError::Provider(
-                "provider mengirim terlalu banyak tool call dalam satu respons".into(),
+                "provider sent too many tool calls in one response".into(),
             ));
         }
         let call = self.pending_calls.entry(index).or_default();
         if let Some(id) = id {
             if id.is_empty() || id.len() > 256 || call.id.as_ref().is_some_and(|old| old != &id) {
                 return Err(LoomError::Provider(
-                    "id tool call provider tidak valid atau berubah di tengah stream".into(),
+                    "provider tool call ID is invalid or changed during the stream".into(),
                 ));
             }
             call.id = Some(id);
@@ -649,14 +663,14 @@ impl ProviderResponse {
                 || call.name.as_ref().is_some_and(|old| old != &name)
             {
                 return Err(LoomError::Provider(
-                    "nama tool call provider tidak valid atau berubah di tengah stream".into(),
+                    "provider tool call name is invalid or changed during the stream".into(),
                 ));
             }
             call.name = Some(name);
         }
         if call.arguments.len().saturating_add(arguments_delta.len()) > MAX_TOOL_ARGUMENT_BYTES {
             return Err(LoomError::Provider(
-                "argumen tool call provider melebihi batas 1 MiB".into(),
+                "provider tool call arguments exceed the 1 MiB limit".into(),
             ));
         }
         call.arguments.push_str(&arguments_delta);
@@ -668,15 +682,17 @@ impl ProviderResponse {
         self.pending_calls
             .values()
             .map(|pending| {
-                let id = pending.id.clone().ok_or_else(|| {
-                    LoomError::Provider("tool call provider tidak memiliki id".into())
-                })?;
-                let name = pending.name.clone().ok_or_else(|| {
-                    LoomError::Provider("tool call provider tidak memiliki nama".into())
-                })?;
+                let id = pending
+                    .id
+                    .clone()
+                    .ok_or_else(|| LoomError::Provider("provider tool call has no ID".into()))?;
+                let name = pending
+                    .name
+                    .clone()
+                    .ok_or_else(|| LoomError::Provider("provider tool call has no name".into()))?;
                 if !ids.insert(id.clone()) {
                     return Err(LoomError::Provider(
-                        "provider mengirim id tool call duplikat".into(),
+                        "provider sent a duplicate tool call ID".into(),
                     ));
                 }
                 let input: Value = if pending.arguments.is_empty() {
@@ -684,13 +700,13 @@ impl ProviderResponse {
                 } else {
                     serde_json::from_str(&pending.arguments).map_err(|error| {
                         LoomError::Provider(format!(
-                            "argumen tool call '{name}' bukan JSON valid: {error}"
+                            "arguments for tool call '{name}' are not valid JSON: {error}"
                         ))
                     })?
                 };
                 if !input.is_object() {
                     return Err(LoomError::Provider(format!(
-                        "argumen tool call '{name}' harus berupa objek JSON"
+                        "arguments for tool call '{name}' must be a JSON object"
                     )));
                 }
                 Ok(ToolCall { id, name, input })
@@ -780,7 +796,7 @@ impl AgentRunner {
                 Attachment::Image { mime, data } => {
                     if !self.config.model.supports_images || !self.provider.capabilities().images {
                         return Err(LoomError::Config(format!(
-                            "model '{}' atau provider '{}' tidak mendukung gambar",
+                            "model '{}' or provider '{}' does not support images",
                             self.config.model.id,
                             self.provider.name()
                         )));
@@ -789,7 +805,7 @@ impl AgentRunner {
                 }
                 Attachment::File { path } => content.push(ContentBlock::Text {
                     text: format!(
-                        "File terlampir: {}. Gunakan tool read bila file berupa teks di workspace.",
+                        "Attached file: {}. Use the read tool if the file is text in the workspace.",
                         path.display()
                     ),
                 }),

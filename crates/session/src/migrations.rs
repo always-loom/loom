@@ -1,6 +1,6 @@
 //! Migrasi skema SQLite berbasis `PRAGMA user_version`.
 //!
-//! Aturan: jangan ubah migrasi yang sudah dirilis; tambahkan versi baru di akhir `MIGRATIONS`.
+//! Rule: never modify a released migration; append new versions to `MIGRATIONS`.
 use rusqlite::Connection;
 use std::fmt;
 
@@ -74,7 +74,7 @@ pub const MIGRATIONS: &[Migration] = &[
 #[derive(Debug)]
 pub enum MigrateError {
     Sqlite(rusqlite::Error),
-    /// Database dibuat oleh versi loom yang lebih baru.
+    /// The database was created by a newer version of Loom.
     TooNew {
         db: u32,
         app: u32,
@@ -87,7 +87,7 @@ impl fmt::Display for MigrateError {
             MigrateError::Sqlite(e) => write!(f, "sqlite: {e}"),
             MigrateError::TooNew { db, app } => write!(
                 f,
-                "database versi {db} lebih baru dari aplikasi (versi {app}); perbarui loom"
+                "database version {db} is newer than the application (version {app}); update Loom"
             ),
         }
     }
@@ -109,8 +109,8 @@ pub fn current_version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
 
-/// Terapkan migrasi yang belum jalan (masing-masing dalam satu transaksi).
-/// Mengembalikan versi skema setelah migrasi.
+/// Apply pending migrations, each in its own transaction.
+/// Return the schema version after migration.
 pub fn migrate(conn: &mut Connection) -> Result<u32, MigrateError> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     let current = current_version(conn)?;
@@ -145,7 +145,7 @@ mod tests {
             assert_eq!(
                 m.version as usize,
                 i + 1,
-                "migrasi {} tidak berurutan",
+                "migration {} is out of order",
                 m.name
             );
         }
@@ -166,7 +166,7 @@ mod tests {
             [],
         )
         .unwrap();
-        c.execute("INSERT INTO messages(session_id, role, content, created_at) VALUES ('s1','user','tolong perbaiki bug login',0)", []).unwrap();
+        c.execute("INSERT INTO messages(session_id, role, content, created_at) VALUES ('s1','user','please fix the login bug',0)", []).unwrap();
         let hits: i64 = c
             .query_row(
                 "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'login'",

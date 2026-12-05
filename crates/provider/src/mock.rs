@@ -1,4 +1,4 @@
-//! Provider deterministik untuk tes dan simulasi tanpa jaringan.
+//! Deterministic provider for tests and simulations without network access.
 
 use crate::{LlmProvider, ProviderCapabilities, ProviderStream};
 use async_trait::async_trait;
@@ -34,7 +34,7 @@ impl MockProvider {
     fn push_script(&self, response: Result<Vec<StreamEvent>>) -> Result<()> {
         self.script
             .lock()
-            .map_err(|_| LoomError::Internal("antrian mock rusak".into()))?
+            .map_err(|_| LoomError::Internal("mock response queue lock is poisoned".into()))?
             .push_back(response);
         Ok(())
     }
@@ -66,7 +66,7 @@ impl LlmProvider for MockProvider {
         let response = self
             .script
             .lock()
-            .map_err(|_| LoomError::Internal("antrian mock rusak".into()))?
+            .map_err(|_| LoomError::Internal("mock response queue lock is poisoned".into()))?
             .pop_front()
             .ok_or_else(|| LoomError::Provider("skrip mock habis".into()))??;
         Ok(Box::pin(stream::unfold(

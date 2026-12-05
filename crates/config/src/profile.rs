@@ -1,4 +1,4 @@
-//! Tipe dan validasi profil konfigurasi.
+//! Configuration profile types and validation.
 
 use serde::Deserialize;
 

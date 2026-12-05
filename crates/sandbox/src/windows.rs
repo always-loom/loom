@@ -1,4 +1,4 @@
-//! Kebijakan path Windows; isolasi OS penuh belum tersedia.
+//! Windows path policy; full OS isolation is not yet available.
 
 use crate::policy::SandboxPolicy;
 use std::path::Path;

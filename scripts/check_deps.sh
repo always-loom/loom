@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Memeriksa dependensi yang belum versi terbaru. Kebijakan proyek: SELALU versi terbaru.
+# Check for dependencies that are not on the latest version. Project policy: ALWAYS use the latest.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-echo "== Perubahan yang akan terjadi bila 'cargo update' dijalankan =="
+echo "== Changes that would occur if 'cargo update' were run =="
 cargo update --dry-run 2>&1 | tail -n +1
 echo
 echo "== Versi terbaru dependensi langsung (workspace.dependencies) =="

@@ -1,4 +1,4 @@
-//! Penyimpan sesi SQLite, riwayat, estimasi biaya, resume, dan ekspor.
+//! SQLite session storage, history, cost estimation, resume, and export.
 pub mod cost;
 pub mod export;
 pub mod history;

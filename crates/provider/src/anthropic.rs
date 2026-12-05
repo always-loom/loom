@@ -1,4 +1,4 @@
-//! Adapter streaming untuk Anthropic Messages API.
+//! Streaming adapter for the Anthropic Messages API.
 
 use crate::{
     http::require_success,
@@ -31,7 +31,7 @@ impl AnthropicProvider {
         let api_key = api_key.into();
         if api_key.trim().is_empty() {
             return Err(LoomError::Config(
-                "API key Anthropic tidak boleh kosong".into(),
+                "Anthropic API key must not be empty".into(),
             ));
         }
         let client = Client::builder()
@@ -124,7 +124,7 @@ fn request_body(request: &ChatRequest) -> Result<Value> {
                     ContentBlock::Text { text } => system.push(text.as_str()),
                     _ => {
                         return Err(LoomError::Provider(
-                            "pesan system Anthropic hanya mendukung teks".into(),
+                            "Anthropic system messages support text only".into(),
                         ));
                     }
                 }
@@ -140,7 +140,7 @@ fn request_body(request: &ChatRequest) -> Result<Value> {
                     .all(|block| matches!(block, ContentBlock::ToolResult { .. })))
         {
             return Err(LoomError::Provider(
-                "pesan tool Anthropic harus berisi hasil tool".into(),
+                "Anthropic tool messages must contain a tool result".into(),
             ));
         }
         let role = if message.role == Role::Assistant {
@@ -222,7 +222,7 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
         return Ok(Vec::new());
     }
     let payload: Value = serde_json::from_str(&event.data)
-        .map_err(|error| LoomError::Provider(format!("event Anthropic tidak valid: {error}")))?;
+        .map_err(|error| LoomError::Provider(format!("invalid Anthropic event: {error}")))?;
     let event_type = payload
         .get("type")
         .and_then(Value::as_str)
@@ -234,7 +234,7 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
             let message = payload
                 .pointer("/error/message")
                 .and_then(Value::as_str)
-                .unwrap_or("provider mengirim error");
+                .unwrap_or("provider returned an error");
             Err(LoomError::Provider(message.to_owned()))
         }
         "message_start" => {
@@ -324,9 +324,9 @@ fn read_required_u32(value: &Value, key: &str) -> Result<u32> {
     let number = value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or_else(|| LoomError::Provider(format!("field event Anthropic '{key}' tidak valid")))?;
+        .ok_or_else(|| LoomError::Provider(format!("invalid Anthropic event field '{key}'")))?;
     u32::try_from(number)
-        .map_err(|_| LoomError::Provider(format!("field event Anthropic '{key}' terlalu besar")))
+        .map_err(|_| LoomError::Provider(format!("Anthropic event field '{key}' is too large")))
 }
 
 fn required_string(value: &Value, key: &str) -> Result<String> {
@@ -334,7 +334,7 @@ fn required_string(value: &Value, key: &str) -> Result<String> {
         .get(key)
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| LoomError::Provider(format!("field event Anthropic '{key}' tidak valid")))
+        .ok_or_else(|| LoomError::Provider(format!("invalid Anthropic event field '{key}'")))
 }
 
 #[cfg(test)]

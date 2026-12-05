@@ -1,35 +1,35 @@
-//! Migrasi versi berkas konfigurasi TOML.
+//! Migrate TOML configuration file versions.
 
 use loom_protocol::{LoomError, Result};
 use toml::Value;
 
 pub const CURRENT_CONFIG_VERSION: u32 = 1;
 
-/// Memigrasikan konfigurasi lama ke versi yang didukung saat ini.
+/// Migrate an older configuration to the currently supported version.
 ///
-/// Berkas tanpa `version` dianggap versi 0 dan dinaikkan ke versi pertama.
+/// Files without `version` are treated as version 0 and upgraded to the first version.
 pub fn migrate(config: &mut Value) -> Result<u32> {
     let Some(table) = config.as_table_mut() else {
         return Err(LoomError::Config(
-            "konfigurasi TOML harus berupa tabel di tingkat teratas".into(),
+            "TOML configuration must be a top-level table".into(),
         ));
     };
 
     let mut version = match table.get("version") {
         None => 0,
         Some(Value::Integer(version)) => u32::try_from(*version).map_err(|_| {
-            LoomError::Config("versi konfigurasi harus bilangan bulat non-negatif".into())
+            LoomError::Config("configuration version must be a non-negative integer".into())
         })?,
         Some(_) => {
             return Err(LoomError::Config(
-                "versi konfigurasi harus berupa bilangan bulat".into(),
+                "configuration version must be an integer".into(),
             ))
         }
     };
 
     if version > CURRENT_CONFIG_VERSION {
         return Err(LoomError::Config(format!(
-            "konfigurasi versi {version} lebih baru daripada versi yang didukung ({CURRENT_CONFIG_VERSION}); perbarui Loom"
+            "configuration version {version} is newer than the supported version ({CURRENT_CONFIG_VERSION}); update Loom"
         )));
     }
 
@@ -44,7 +44,7 @@ pub fn migrate(config: &mut Value) -> Result<u32> {
             }
             _ => {
                 return Err(LoomError::Config(format!(
-                    "tidak ada migrasi konfigurasi dari versi {version}"
+                    "no configuration migration exists from version {version}"
                 )))
             }
         }
@@ -74,12 +74,12 @@ mod tests {
         assert!(migrate(&mut future)
             .unwrap_err()
             .to_string()
-            .contains("lebih baru"));
+            .contains("newer"));
 
         let mut invalid: Value = toml::from_str("version = 'one'\n").unwrap();
         assert!(migrate(&mut invalid)
             .unwrap_err()
             .to_string()
-            .contains("bilangan bulat"));
+            .contains("integer"));
     }
 }

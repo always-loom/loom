@@ -1,4 +1,4 @@
-//! Meminta persetujuan eksplisit sebelum agent meninggalkan mode plan.
+//! Request explicit approval before the agent leaves plan mode.
 
 use loom_protocol::op::Approval;
 use loom_runtime::TurnContext;
@@ -10,7 +10,7 @@ pub async fn request_plan_approval(context: &TurnContext, plan: &str) -> Approva
         .chars()
         .take(MAX_PLAN_SUMMARY_CHARS)
         .collect::<String>();
-    let summary = format!("Setujui rencana ini untuk dilanjutkan dalam mode build?\n\n{summary}");
+    let summary = format!("Approve this plan to continue in build mode?\n\n{summary}");
     context
         .approvals
         .request(

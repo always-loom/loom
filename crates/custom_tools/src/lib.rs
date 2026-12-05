@@ -1,3 +1,3 @@
-//! Tool kustom dari config (command template + schema)
+//! Custom tools from config (command template + schema).
 pub mod runner;
 pub mod spec;

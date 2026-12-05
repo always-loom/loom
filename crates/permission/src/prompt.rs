@@ -1,4 +1,4 @@
-//! Model prompt approval yang dapat dipakai runtime dan frontend.
+//! Approval prompt model shared by the runtime and frontends.
 
 use crate::rules::{PermissionAction, PermissionRequest};
 use loom_protocol::op::Approval;
@@ -19,13 +19,13 @@ impl ApprovalPrompt {
 
     pub fn render(&self) -> String {
         let action = match self.request.action {
-            PermissionAction::Read => "membaca",
-            PermissionAction::Write => "mengubah",
-            PermissionAction::Execute => "menjalankan",
-            PermissionAction::Network => "mengakses jaringan untuk",
+            PermissionAction::Read => "read",
+            PermissionAction::Write => "write",
+            PermissionAction::Execute => "run",
+            PermissionAction::Network => "access the network",
         };
         format!(
-            "Tool '{}' meminta izin untuk {action}: {}\nPilih: ya / ya sesi ini / tolak",
+            "Tool '{}' requests permission to {action}: {}\nChoose: yes / yes for this session / no",
             self.request.tool, self.request.resource
         )
     }
@@ -33,10 +33,10 @@ impl ApprovalPrompt {
 
 pub fn parse_approval(choice: &str) -> std::result::Result<Approval, String> {
     match choice.trim().to_lowercase().as_str() {
-        "ya" => Ok(Approval::Allow),
-        "ya sesi ini" => Ok(Approval::AllowForSession),
-        "tolak" => Ok(Approval::Deny),
-        _ => Err("pilihan approval harus 'ya', 'ya sesi ini', atau 'tolak'".into()),
+        "yes" => Ok(Approval::Allow),
+        "yes for this session" => Ok(Approval::AllowForSession),
+        "no" => Ok(Approval::Deny),
+        _ => Err("approval must be 'yes', 'yes for this session', or 'no'".into()),
     }
 }
 
@@ -47,12 +47,12 @@ mod tests {
 
     #[test]
     fn parses_only_the_supported_approval_choices() {
-        assert_eq!(parse_approval(" ya ").unwrap(), Approval::Allow);
+        assert_eq!(parse_approval(" Yes ").unwrap(), Approval::Allow);
         assert_eq!(
-            parse_approval("YA SESI INI").unwrap(),
+            parse_approval("YES FOR THIS SESSION").unwrap(),
             Approval::AllowForSession
         );
-        assert_eq!(parse_approval("tolak").unwrap(), Approval::Deny);
+        assert_eq!(parse_approval("no").unwrap(), Approval::Deny);
         assert!(parse_approval("allow").is_err());
     }
 
@@ -65,6 +65,6 @@ mod tests {
         let rendered = prompt.render();
         assert!(rendered.contains("write"));
         assert!(rendered.contains("src/main.rs"));
-        assert!(rendered.contains("ya sesi ini"));
+        assert!(rendered.contains("yes for this session"));
     }
 }

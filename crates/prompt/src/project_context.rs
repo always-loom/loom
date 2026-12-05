@@ -1,4 +1,4 @@
-//! Memuat instruksi proyek dari `AGENTS.md` di akar workspace.
+//! Load project instructions from `AGENTS.md` at the workspace root.
 
 use loom_protocol::{LoomError, Result};
 use std::{
@@ -19,13 +19,13 @@ impl ProjectContext {
     pub fn load(root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(root.as_ref()).map_err(|error| {
             LoomError::Config(format!(
-                "tidak dapat mengakses akar proyek {}: {error}",
+                "could not access project root {}: {error}",
                 root.as_ref().display()
             ))
         })?;
         if !root.is_dir() {
             return Err(LoomError::Config(format!(
-                "akar proyek bukan direktori: {}",
+                "project root is not a directory: {}",
                 root.display()
             )));
         }
@@ -41,7 +41,7 @@ impl ProjectContext {
             }
             Err(error) => {
                 return Err(LoomError::Config(format!(
-                    "tidak dapat mengakses {}: {error}",
+                    "could not access {}: {error}",
                     agents_file.display()
                 )));
             }
@@ -53,7 +53,7 @@ impl ProjectContext {
         }
         if !canonical_agents_file.is_file() {
             return Err(LoomError::Config(
-                "AGENTS.md proyek harus berupa file biasa".into(),
+                "project AGENTS.md must be a regular file".into(),
             ));
         }
 
@@ -64,21 +64,18 @@ impl ProjectContext {
                     .read_to_end(&mut bytes)
             })
             .map_err(|error| {
-                LoomError::Config(format!(
-                    "tidak dapat membaca {}: {error}",
-                    agents_file.display()
-                ))
+                LoomError::Config(format!("could not read {}: {error}", agents_file.display()))
             })?;
         if bytes.len() as u64 > MAX_INSTRUCTIONS_BYTES {
             return Err(LoomError::Config(format!(
-                "{} melebihi batas {} byte",
+                "{} exceeds the {}-byte limit",
                 agents_file.display(),
                 MAX_INSTRUCTIONS_BYTES
             )));
         }
         let instructions = String::from_utf8(bytes).map_err(|error| {
             LoomError::Config(format!(
-                "{} bukan teks UTF-8 yang valid: {error}",
+                "{} is not valid UTF-8 text: {error}",
                 agents_file.display()
             ))
         })?;
@@ -133,9 +130,9 @@ mod tests {
         assert_eq!(empty.root(), fs::canonicalize(&temp.0).unwrap());
         assert_eq!(empty.instructions(), None);
 
-        fs::write(temp.0.join("AGENTS.md"), "  Gunakan Rust stable.\n").unwrap();
+        fs::write(temp.0.join("AGENTS.md"), "  Use stable Rust.\n").unwrap();
         let context = ProjectContext::load(&temp.0).unwrap();
-        assert_eq!(context.instructions(), Some("  Gunakan Rust stable.\n"));
+        assert_eq!(context.instructions(), Some("  Use stable Rust.\n"));
     }
 
     #[test]
@@ -149,7 +146,7 @@ mod tests {
         assert!(ProjectContext::load(&temp.0)
             .unwrap_err()
             .to_string()
-            .contains("melebihi batas"));
+            .contains("exceeds the"));
 
         fs::write(temp.0.join("AGENTS.md"), [0xff]).unwrap();
         assert!(ProjectContext::load(&temp.0)

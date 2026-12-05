@@ -1,4 +1,4 @@
-//! Deteksi & konversi lampiran: gambar, PDF, office, path file
+//! Attachment detection and conversion: images, PDFs, office documents, and file paths.
 pub mod detect;
 pub mod image_resize;
 pub mod limits;

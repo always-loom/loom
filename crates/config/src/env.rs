@@ -1,23 +1,23 @@
-//! Pembacaan berkas `.env` tanpa mengubah environment proses.
+//! Read `.env` files without modifying the process environment.
 
 use loom_protocol::{LoomError, Result};
 use std::collections::BTreeMap;
 
 pub type Environment = BTreeMap<String, String>;
 
-/// Membaca pasangan environment dari teks `.env`; deklarasi pertama menang.
+/// Read environment key-value pairs from `.env` text; the first declaration wins.
 pub fn parse_dotenv(source: &str) -> Result<Environment> {
     let mut variables = Environment::new();
     for (index, entry) in dotenvy::from_read_iter(source.as_bytes()).enumerate() {
         let (key, value) = entry.map_err(|_| {
-            LoomError::Config(format!("format .env tidak valid pada entri {}", index + 1))
+            LoomError::Config(format!("invalid .env format at entry {}", index + 1))
         })?;
         variables.entry(key).or_insert(value);
     }
     Ok(variables)
 }
 
-/// Menggabungkan `.env` dan environment proses; environment proses menang.
+/// Merge `.env` values with the process environment; process values take precedence.
 pub fn merge(dotenv: Environment, process: &Environment) -> Environment {
     let mut merged = dotenv;
     merged.extend(
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn rejects_invalid_dotenv_instead_of_ignoring_it() {
         let error = parse_dotenv("=secret-value\n").unwrap_err();
-        assert!(error.to_string().contains("entri 1"));
+        assert!(error.to_string().contains("entry 1"));
         assert!(!error.to_string().contains("secret-value"));
     }
 }

@@ -1,4 +1,4 @@
-//! Deteksi terminal dan konteks koneksi dari environment yang diinjeksi.
+//! Detect terminal and connection context from injected environment values.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ pub struct TerminalInfo {
     pub supports_color: bool,
 }
 
-/// Mendeteksi karakteristik terminal tanpa membaca environment proses secara langsung.
+/// Detect terminal characteristics without reading the process environment directly.
 pub fn detect_terminal(env: &BTreeMap<String, String>) -> TerminalInfo {
     let program = non_empty(env, "TERM_PROGRAM");
     let term = non_empty(env, "TERM");

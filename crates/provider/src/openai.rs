@@ -1,4 +1,4 @@
-//! Adapter SSE untuk API OpenAI dan endpoint yang kompatibel dengannya.
+//! SSE adapter for the OpenAI API and compatible endpoints.
 
 use crate::{
     http::require_success,
@@ -171,7 +171,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
         if message.role == Role::Tool {
             if message.content.is_empty() {
                 return Err(LoomError::Provider(
-                    "pesan tool OpenAI tidak boleh kosong".into(),
+                    "OpenAI tool message must not be empty".into(),
                 ));
             }
             for block in &message.content {
@@ -187,7 +187,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                     })),
                     _ => {
                         return Err(LoomError::Provider(
-                            "pesan tool OpenAI harus berisi hasil tool".into(),
+                            "OpenAI tool messages must contain a tool result".into(),
                         ));
                     }
                 }
@@ -213,7 +213,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                 ContentBlock::ToolUse { id, name, input } => {
                     if message.role != Role::Assistant {
                         return Err(LoomError::Provider(
-                            "tool call OpenAI hanya valid pada pesan assistant".into(),
+                            "OpenAI tool calls are only valid in assistant messages".into(),
                         ));
                     }
                     tool_calls.push(json!({
@@ -227,7 +227,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                 }
                 ContentBlock::ToolResult { .. } => {
                     return Err(LoomError::Provider(
-                        "hasil tool OpenAI harus memakai role tool".into(),
+                        "OpenAI tool results must use the tool role".into(),
                     ));
                 }
             }
@@ -294,13 +294,13 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
     }
 
     let payload: Value = serde_json::from_str(&event.data)
-        .map_err(|error| LoomError::Provider(format!("event OpenAI tidak valid: {error}")))?;
+        .map_err(|error| LoomError::Provider(format!("invalid OpenAI event: {error}")))?;
     if let Some(error) = payload.get("error") {
         let message = error
             .get("message")
             .and_then(Value::as_str)
             .or_else(|| error.as_str())
-            .unwrap_or("provider mengirim error");
+            .unwrap_or("provider returned an error");
         return Err(LoomError::Provider(message.to_owned()));
     }
 
@@ -329,7 +329,7 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
             if let Some(content) = delta.get("content") {
                 if !content.is_null() && !content.is_string() {
                     return Err(LoomError::Provider(
-                        "delta content OpenAI harus berupa teks".into(),
+                        "OpenAI content delta must be text".into(),
                     ));
                 }
                 if let Some(text) = content.as_str() {
@@ -383,9 +383,9 @@ fn read_required_u32(value: &Value, key: &str) -> Result<u32> {
     let number = value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or_else(|| LoomError::Provider(format!("field event OpenAI '{key}' tidak valid")))?;
+        .ok_or_else(|| LoomError::Provider(format!("invalid OpenAI event field '{key}'")))?;
     u32::try_from(number)
-        .map_err(|_| LoomError::Provider(format!("field event OpenAI '{key}' terlalu besar")))
+        .map_err(|_| LoomError::Provider(format!("OpenAI event field '{key}' is too large")))
 }
 
 #[cfg(test)]

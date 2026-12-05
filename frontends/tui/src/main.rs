@@ -1,4 +1,4 @@
-//! TUI interaktif (ratatui)
+//! Interactive TUI (ratatui).
 mod app;
 mod clipboard_bridge;
 mod dialogs;
@@ -18,5 +18,5 @@ mod spinner;
 mod statusbar;
 mod theme;
 fn main() {
-    println!("loom-tui: belum diimplementasi");
+    println!("loom-tui: not implemented");
 }

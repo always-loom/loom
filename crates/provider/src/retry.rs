@@ -1,15 +1,15 @@
-//! Retry dengan exponential backoff, menghormati Retry-After dan pembatalan.
+//! Retry with exponential backoff, respecting Retry-After and cancellation.
 use loom_protocol::error::{LoomError, Result};
 use std::{future::Future, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone)]
 pub struct RetryPolicy {
-    /// Total percobaan termasuk yang pertama.
+    /// Total attempts, including the first one.
     pub max_attempts: u32,
     pub base_delay: Duration,
     pub max_delay: Duration,
-    /// Batas atas untuk Retry-After dari server.
+    /// Upper bound for the server's Retry-After value.
     pub max_retry_after: Duration,
 }
 
@@ -25,8 +25,8 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Jeda sebelum percobaan berikutnya. `attempt` dimulai dari 1 (percobaan yang baru gagal).
-    /// Tanpa jitter (sengaja, agar deterministik dan tanpa dependensi acak).
+    /// Delay before the next attempt. `attempt` starts at 1 (the attempt that just failed).
+    /// No jitter by design, keeping behavior deterministic without a random dependency.
     pub fn delay_for(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         let shift = attempt.saturating_sub(1).min(16);
         let backoff = self
@@ -40,7 +40,7 @@ impl RetryPolicy {
     }
 }
 
-/// Error mana yang layak dicoba ulang.
+/// Determine which errors are retryable.
 pub fn is_retryable(err: &LoomError) -> bool {
     match err {
         LoomError::Network(_) => true,
@@ -61,12 +61,12 @@ fn retry_after_of(err: &LoomError) -> Option<Duration> {
     }
 }
 
-/// Parse header `Retry-After` berbentuk detik. Format tanggal HTTP belum didukung.
+/// Parse a `Retry-After` header expressed in seconds. HTTP date format is not supported yet.
 pub fn parse_retry_after(value: &str) -> Option<Duration> {
     value.trim().parse::<u64>().ok().map(Duration::from_secs)
 }
 
-/// Jalankan `op` (menerima nomor percobaan, mulai 1) dengan retry.
+/// Run `op` (which receives the attempt number, starting at 1) with retries.
 pub async fn retry<T, F, Fut>(
     policy: &RetryPolicy,
     cancel: &CancellationToken,

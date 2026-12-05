@@ -1,4 +1,4 @@
-//! Penerapan patch teks workspace dengan validasi seluruh operasi sebelum penulisan.
+//! Apply workspace text patches after validating all operations and before writing.
 
 use crate::{
     ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path,
@@ -45,7 +45,7 @@ impl Tool for ApplyPatchTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Menerapkan patch unified-style pada file workspace.".into(),
+            description: "Apply a unified-style patch to a workspace file.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {"patch": {"type": "string"}},
@@ -69,9 +69,9 @@ impl Tool for ApplyPatchTool {
                     let target = resolve_write_path(context, &path, NAME).await?;
                     if tokio::fs::try_exists(&target)
                         .await
-                        .map_err(|error| crate::io_error(NAME, "gagal memeriksa target", error))?
+                        .map_err(|error| crate::io_error(NAME, "failed to inspect target", error))?
                     {
-                        return Err(tool_error(NAME, format!("file '{path}' sudah ada")));
+                        return Err(tool_error(NAME, format!("file '{path}' already exists")));
                     }
                     (path, target, Some(contents))
                 }
@@ -79,10 +79,10 @@ impl Tool for ApplyPatchTool {
                     let target = resolve_existing_path(context, &path, NAME).await?;
                     if tokio::fs::metadata(&target)
                         .await
-                        .map_err(|error| crate::io_error(NAME, "gagal memeriksa target", error))?
+                        .map_err(|error| crate::io_error(NAME, "failed to inspect target", error))?
                         .is_dir()
                     {
-                        return Err(tool_error(NAME, "patch tidak dapat menghapus direktori"));
+                        return Err(tool_error(NAME, "patch cannot delete a directory"));
                     }
                     (path, target, None)
                 }
@@ -96,7 +96,7 @@ impl Tool for ApplyPatchTool {
             if !seen.insert(target.clone()) {
                 return Err(tool_error(
                     NAME,
-                    format!("patch memuat lebih dari satu operasi untuk '{raw_path}'"),
+                    format!("patch contains more than one operation for '{raw_path}'"),
                 ));
             }
             prepared.push(PreparedOperation {
@@ -120,14 +120,14 @@ impl Tool for ApplyPatchTool {
                     tokio::select! {
                         _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
                         result = tokio::fs::remove_file(&operation.path) => {
-                            result.map_err(|error| crate::io_error(NAME, "gagal menghapus file", error))?
+                            result.map_err(|error| crate::io_error(NAME, "failed to delete file", error))?
                         }
                     }
                 }
             }
         }
         Ok(ToolOutput::new(format!(
-            "{} operasi patch berhasil diterapkan.",
+            "Applied {} patch operation(s) successfully.",
             prepared.len()
         )))
     }
@@ -138,7 +138,7 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
     if lines.first() != Some(&"*** Begin Patch") || lines.last() != Some(&"*** End Patch") {
         return Err(tool_error(
             NAME,
-            "patch harus diawali *** Begin Patch dan diakhiri *** End Patch",
+            "patch must start with *** Begin Patch and end with *** End Patch",
         ));
     }
     let mut operations = Vec::new();
@@ -150,7 +150,7 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
             let mut contents = Vec::new();
             while index + 1 < lines.len() && !lines[index].starts_with("*** ") {
                 let Some(line) = lines[index].strip_prefix('+') else {
-                    return Err(tool_error(NAME, "baris file baru harus diawali '+'"));
+                    return Err(tool_error(NAME, "new file line must start with '+'"));
                 };
                 contents.push(line);
                 index += 1;
@@ -174,7 +174,7 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
             let mut hunks = Vec::new();
             while index + 1 < lines.len() && !lines[index].starts_with("*** ") {
                 if !lines[index].starts_with("@@") {
-                    return Err(tool_error(NAME, "setiap hunk update harus diawali '@@'"));
+                    return Err(tool_error(NAME, "every update hunk must start with '@@'"));
                 }
                 let mut hunk = Hunk {
                     old_start: parse_old_start(lines[index]),
@@ -197,7 +197,7 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
                         _ => {
                             return Err(tool_error(
                                 NAME,
-                                format!("baris hunk harus diawali spasi, '+' atau '-': {line:?}"),
+                                format!("hunk line must start with a space, '+' or '-': {line:?}"),
                             ))
                         }
                     };
@@ -210,14 +210,14 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
                     index += 1;
                 }
                 if hunk.old_lines.is_empty() && hunk.new_lines.is_empty() {
-                    return Err(tool_error(NAME, "hunk patch tidak boleh kosong"));
+                    return Err(tool_error(NAME, "patch hunk must not be empty"));
                 }
                 hunks.push(hunk);
             }
             if hunks.is_empty() {
                 return Err(tool_error(
                     NAME,
-                    "update file harus memiliki minimal satu hunk",
+                    "file update must contain at least one hunk",
                 ));
             }
             operations.push(Operation::Update {
@@ -225,21 +225,18 @@ fn parse_patch(patch: &str) -> Result<Vec<Operation>> {
                 hunks,
             });
         } else {
-            return Err(tool_error(
-                NAME,
-                format!("header patch tidak dikenal: {header}"),
-            ));
+            return Err(tool_error(NAME, format!("unknown patch header: {header}")));
         }
     }
     if operations.is_empty() {
-        return Err(tool_error(NAME, "patch tidak memuat operasi"));
+        return Err(tool_error(NAME, "patch contains no operations"));
     }
     Ok(operations)
 }
 
 fn nonempty_path(path: &str) -> Result<String> {
     if path.trim().is_empty() {
-        return Err(tool_error(NAME, "path patch tidak boleh kosong"));
+        return Err(tool_error(NAME, "patch path must not be empty"));
     }
     Ok(path.to_owned())
 }
@@ -280,21 +277,18 @@ fn apply_hunks(original: &str, hunks: &[Hunk]) -> Result<String> {
                 .filter_map(|(index, window)| (window == hunk.old_lines).then_some(index))
                 .collect::<Vec<_>>();
             if positions.is_empty() {
-                return Err(tool_error(NAME, "konteks hunk tidak ditemukan di file"));
+                return Err(tool_error(NAME, "hunk context was not found in the file"));
             }
             if positions.len() > 1 {
                 return Err(tool_error(
                     NAME,
-                    "konteks hunk cocok lebih dari sekali; tambahkan konteks yang spesifik",
+                    "hunk context matches more than once; add more specific context",
                 ));
             }
             positions[0]
         };
         if start < previous_end {
-            return Err(tool_error(
-                NAME,
-                "hunk patch tumpang tindih atau tidak berurutan",
-            ));
+            return Err(tool_error(NAME, "patch hunks overlap or are out of order"));
         }
         let end = start + hunk.old_lines.len();
         lines.splice(start..end, hunk.new_lines.iter().cloned());
@@ -373,7 +367,7 @@ mod tests {
             .execute(json!({"patch": patch}), &context)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("tidak ditemukan"));
+        assert!(error.to_string().contains("was not found"));
         assert_eq!(
             fs::read_to_string(temp.path().join("source.txt")).unwrap(),
             "before\n"
@@ -396,7 +390,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string()
-            .contains("lebih dari sekali"));
+            .contains("more than once"));
 
         let duplicate_adds = "*** Begin Patch\n\
 *** Add File: created.txt\n\
@@ -409,6 +403,6 @@ mod tests {
             .await
             .unwrap_err()
             .to_string()
-            .contains("lebih dari satu operasi"));
+            .contains("more than one operation"));
     }
 }

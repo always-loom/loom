@@ -1,4 +1,4 @@
-//! Tool pembacaan file teks workspace dengan batas output dan dukungan pembatalan.
+//! Workspace text-file reader with output limits and cancellation support.
 
 use crate::{
     ensure_not_cancelled, parse_arguments, resolve_existing_path, tool_error, Tool, ToolContext,
@@ -25,7 +25,7 @@ impl Tool for ReadTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Membaca file UTF-8 di dalam workspace.".into(),
+            description: "Read a UTF-8 file inside the workspace.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
@@ -42,14 +42,14 @@ impl Tool for ReadTool {
 
         let file = tokio::fs::File::open(&path)
             .await
-            .map_err(|error| crate::io_error(NAME, "gagal membuka file", error))?;
+            .map_err(|error| crate::io_error(NAME, "failed to open file", error))?;
         let read_limit = context.max_output_bytes().saturating_add(5) as u64;
         let mut bytes = Vec::new();
         let mut limited_reader = file.take(read_limit);
         tokio::select! {
             _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
             result = limited_reader.read_to_end(&mut bytes) => {
-                result.map_err(|error| crate::io_error(NAME, "gagal membaca file", error))?
+                result.map_err(|error| crate::io_error(NAME, "failed to read file", error))?
             }
         };
 
@@ -71,7 +71,7 @@ impl Tool for ReadTool {
                 Err(error) if truncated && error.error_len().is_none() => {
                     bytes.truncate(error.valid_up_to());
                 }
-                Err(_) => return Err(tool_error(NAME, "file bukan UTF-8 yang valid")),
+                Err(_) => return Err(tool_error(NAME, "file is not valid UTF-8")),
             }
         }
     }
