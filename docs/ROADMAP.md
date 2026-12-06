@@ -13,7 +13,7 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
 - [x] `prompt.md` + dokumen pendukung
 
 ## Fase 1 — Agent pertama berjalan (CLI, tanpa TUI)
-- [x] **1.0 platform** *(implementasi lokal selesai; CI native 3 OS ditunda atas keputusan pemilik)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
+- [ ] **1.0 platform** *(implementasi lokal selesai; CI native 3 OS ditunda atas keputusan pemilik)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
       env disuntikkan), `shell` (pilih shell per OS; quoting murni per `ShellKind`), `terminal` (deteksi terminal dari env),
       `paths` (`resolve_dropped`: kutip, escape spasi, `file://`, `C:\`, UNC), `process` (antarmuka kill pohon proses).
       *Selesai bila*: tes untuk ketiga gaya berjalan di Linux; `just platforms` lulus; CI 3 OS hijau.
@@ -27,14 +27,14 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       Implementasi: global → proyek digabung rekursif, environment proses mengalahkan `.env`, profil/model/provider
       aktif dapat dipilih lewat `LOOM_PROFILE`/`LOOM_MODEL`/`LOOM_PROVIDER`, dan API key dirujuk melalui `api_key_env`.
       *Selesai*: tes presedensi dan validasi pesan error yang jelas lulus; `just check` dan `just platforms` lulus.
-- [x] **1.3 tools** *(implementasi lokal selesai; menunggu CI native 3 OS)*: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
+- [ ] **1.3 tools** *(implementasi lokal selesai; menunggu CI native 3 OS)*: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
       `grep`, `glob`, `shell` (timeout, batal, output dipotong), `apply_patch`; penanganan output besar.
       Lintas OS: shell per OS (sh/`$SHELL` vs `pwsh`→`powershell.exe`→`cmd.exe`) dan OS/shell diberitahukan ke model; batal
       membunuh seluruh pohon proses; `edit`/`apply_patch` mempertahankan CRLF/LF dan membuang BOM saat baca; tulis atomik
       (temp + rename, coba ulang bila terkunci di Windows); tolak nama file terlarang Windows.
       *Selesai bila*: tes dengan direktori sementara; shell berhenti saat `cancel` dan proses anak tidak yatim;
       tes CRLF; CI hijau di 3 OS.
-- [x] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
+- [ ] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
       approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows tahap awal
       = path policy + approval wajib untuk shell (+ batas Job Object). `/doctor` melaporkan sandbox yang benar-benar aktif;
       bila tidak ada, naikkan tingkat approval. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
@@ -54,7 +54,7 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       bawaan karena implementasi scanner di `security` menunggu roadmap 4.5. Tes integrasi tanpa jaringan memakai
       `provider::mock` di `crates/agent/tests/turn_loop.rs`.
       *Selesai bila*: tes integrasi dengan `provider::mock` lulus.
-- [x] **1.8 core + cli** *(implementasi lokal selesai; menunggu CI native 3 OS sebelum dicentang)*:
+- [ ] **1.8 core + cli** *(implementasi lokal selesai; menunggu CI native 3 OS sebelum dicentang)*:
       `core` merakit konfigurasi, provider, tools, session store, outbound secret guard, dan runtime;
       `loom` (REPL sederhana), `loom exec "tugas"`, `--output-format json|stream-json`, `loom auth|config|doctor`.
       Auth memeriksa environment tanpa mencetak key; Ollama memakai endpoint lokal bila tidak dikonfigurasi.
@@ -63,9 +63,9 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock) dan CI native 3 OS hijau.
 
 ## Fase 2 — TUI
-- [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
+- [ ] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
       `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`; input satu baris dan pilihan approval tool.
-- [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
+- [ ] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
       (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
 - [ ] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
   - [x] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
@@ -79,17 +79,17 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
   - [x] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
   - [ ] 2.3g **uji manual** di macOS, Windows, Linux, SSH, tmux (daftar di `docs/KEYBINDINGS.md` §10) — dijalankan manusia;
         agent tidak boleh mencentang ini sendiri.
-- [x] **2.4 lampiran** *(implementasi lokal selesai; uji manual lintas OS menyusul bersama 2.3g)*: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
+- [] **2.4 lampiran** *(implementasi lokal selesai; uji manual lintas OS menyusul bersama 2.3g)*: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
       `image_chip`, peringatan kapabilitas model. Jalur gambar: lihat 2.3e dan `docs/KEYBINDINGS.md` §5.
       `Attachment`/`ContentBlock` memuat `Document` dan `Text`: PDF dikirim inline hanya bila model dan provider mendukung,
       selain itu teks hasil ekstraksi; Word/Excel/CSV menjadi teks. Mention file teks/kode tetap dibaca lewat tool agar
       tidak menggandakan isi ke konteks.
-- [x] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
+- [] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
       (diff dihitung tool `write`/`edit`/`apply_patch` lalu dikirim lewat `Event::ApprovalRequested`), picker sesi/model,
       dan resume yang memuat riwayat serta model tercatat.
 
 ## Fase 3 — Ekstensibilitas
-- [ ] **3.1 mcp** (dipecah menjadi tiga sub-iterasi):
+- [x] **3.1 mcp** (dipecah menjadi tiga sub-iterasi):
   - [x] 3.1a client stdio + `manager` + integrasi tool: `list_tools`, `call_tool`, prompts/resources, nama
         `mcp__<server>__<tool>`, lazy start + approval, sandbox mengikuti `[sandbox] policy`, bunuh pohon proses
         saat batal. Windows: resolusi executable lewat PATHEXT (`npx.cmd`). *Selesai secara lokal di Linux; uji
@@ -99,9 +99,16 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
         query/header/token diredaksi, server 401/403 dilaporkan sebagai kebutuhan autentikasi. Dispatcher
         `DefaultConnector` memilih stdio atau HTTP tanpa mengubah manager/agent. *Selesai secara lokal di Linux;
         uji server HTTP nyata dan native Windows/macOS menyusul.*
-  - [ ] 3.1c OAuth interaktif untuk server remote.
-- [ ] **3.2 skills**: loader `SKILL.md` (frontmatter), indeks, muat isi saat relevan.
-- [ ] **3.3 custom_tools**: tool dari config (template perintah + skema input).
+  - [x] 3.1c OAuth interaktif untuk server remote: `loom mcp login <server>` (authorization code + PKCE
+        S256 + DCR, browser best-effort, callback loopback episodik, batas 5 menit) dan
+        `loom mcp logout <server>`; kredensial tersimpan per server di
+        `<LOOM_HOME>/mcp-oauth/<hex>.json` (0600/0700 Unix, tulis atomik, terikat URL + issuer,
+        dikunci lintas proses via `fs4`) dan dipakai otomatis oleh transport HTTP,
+        termasuk refresh token. Tanpa kredensial perilaku 3.1b tidak berubah; 401/403 memandu ke
+        `loom mcp login`. Batas: DCR saja (tanpa client pra-terdaftar), token tidak berada di keyring
+        OS, native Windows/macOS belum diuji, dan `just platforms` tidak menambah target/exclusion.
+- [x] **3.2 skills**: loader `SKILL.md` (frontmatter subset YAML), indeks global `~/.loom/skills` + proyek `.loom/skills` (proyek menang), warning skill rusak, dan muat isi on-demand lewat tool `skill` atau `loom skills load`; hanya `name`/`description` (opsional `disable-model-invocation`) masuk prompt. Batas: lokal saja, tanpa plugin/marketplace, tanpa perintah TUI, dan skill proyek perlu ditinjau bila dari repo pihak ketiga.
+- [x] **3.3 custom_tools**: tool dari `[[tools]]` di config (command argv + `input_schema` JSON string) dengan parser/validator subset JSON Schema, substitusi placeholder setelah split, permission/sandbox/timeout/batas output/pembatalan, hubungannya ke `ToolRegistry` di core, `loom tools list`, tes dan dokumentasi. Batas: definisi lokal saja, tanpa plugin/URL/setting per tool, dan native Windows/macOS belum diverifikasi.
 - [ ] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
 - [ ] **3.5 plugin + marketplace + installer**: manifest, `hook_bridge`, `marketplace.json`, install via git/npx,
       pin commit, lockfile, uninstall, approval pertama. Cocokkan format dengan spesifikasi terbaru. Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang.

@@ -3,7 +3,10 @@
 mod auth_cmd;
 mod config_cmd;
 mod doctor_cmd;
+mod mcp_cmd;
 mod output;
+mod skill_cmd;
+mod tools_cmd;
 
 use clap::{Parser, Subcommand};
 use loom_core::CoreBuilder;
@@ -37,6 +40,21 @@ enum Command {
     Config,
     /// Check configuration and runtime capabilities.
     Doctor,
+    /// Login/logout OAuth untuk server MCP remote.
+    Mcp {
+        #[command(subcommand)]
+        command: mcp_cmd::McpCommand,
+    },
+    /// List or load skills.
+    Skills {
+        #[command(subcommand)]
+        command: skill_cmd::SkillCommand,
+    },
+    /// List registered tools, including custom tools from configuration.
+    Tools {
+        #[command(subcommand)]
+        command: tools_cmd::ToolsCommand,
+    },
 }
 
 #[tokio::main]
@@ -86,6 +104,21 @@ async fn run() -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Some(Command::Mcp { command }) => {
+            let builder = CoreBuilder::discover()?;
+            mcp_cmd::run(&builder, command).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Skills { command }) => {
+            let builder = CoreBuilder::discover()?;
+            skill_cmd::run(&builder, command)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Tools { command }) => {
+            let builder = CoreBuilder::discover()?;
+            tools_cmd::run(&builder, command)?;
+            Ok(ExitCode::SUCCESS)
         }
         None => run_repl().await,
     }
@@ -159,5 +192,13 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "auth"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "config"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "doctor"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "tools", "list"]).is_ok());
+    }
+
+    #[test]
+    fn cli_accepts_mcp_login_and_logout() {
+        assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "mcp", "login"]).is_err());
     }
 }

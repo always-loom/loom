@@ -105,8 +105,60 @@ subprocess stdio, atau `url` untuk server remote Streamable HTTP (+ `headers` st
 konfigurasi dimuat dan tidak bisa ditulis langsung di TOML. Query string pada `url` tidak pernah
 ditampilkan utuh, dan nilai header/token tidak pernah dicetak. Header `Accept`, `Mcp-Session-Id`,
 `Mcp-Protocol-Version`, `Last-Event-Id`, nama yang hanya berbeda kapitalisasi, serta kombinasi
-header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang
-membawa token/header memunculkan Warning di `loom doctor` (bukan error load).
+header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang membawa token/header memunculkan Warning di `loom doctor` (bukan error load).
+
+### OAuth interaktif
+
+Server remote yang memakai OAuth (bukan header/bearer statis) dipakai lewat dua perintah eksplisit:
+
+```
+loom mcp login <server>
+loom mcp logout <server>
+```
+
+`login` menvalidasi server, membuka browser (best-effort; URL selalu dicetak bila browser tidak
+terbuka), menunggu callback di loopback episodik (batas 5 menit, Ctrl-C membatalkan tanpa
+menyimpan kredensial), lalu menukar kode dan menyimpan token. Alur memakai authorization code +
+PKCE S256 dan Dynamic Client Registration (DCR); server yang mewajibkan client pra-terdaftar
+belum didukung. `logout` menghapus kredensial dan bersifat idempoten.
+
+OAuth berlaku untuk server `url` yang tidak punya `bearer_token_env`, token statis, atau header
+`Authorization`, dan memakai `https://` atau `http://` ke host loopback (`localhost`,
+`*.localhost`, IP loopback). Server stdio, server bearer/header statis, dan `http://` non-loopback
+ditolak saat login dengan alasan yang jelas. `enabled = false` tidak menghalangi login; kredensial
+disimpan untuk dipakai bila server diaktifkan.
+
+Kredensial disimpan per server sebagai file JSON 0600 di direktori 0700 Unix di
+`<LOOM_HOME>/mcp-oauth/` (nama file di-encode hex), ditulis atomik. File menyimpan URL server,
+issuer OAuth, dan token; token tidak pernah di TOML, `.env`, atau argumen CLI, dan tidak dicetak
+di output/error/Debug. Saat load, kredensial hanya dipakai bila URL dan issuer OAuth masih sama
+dengan metadata terbaru; mismatch menghapus kredensial lama. Setelah login, `loom exec`, REPL, dan
+TUI memakai token itu otomatis, termasuk refresh otomatis bila ada refresh token; token yang
+ditolak memicu pesan `MCP server '<server>' requires authentication; run 'loom mcp login <server>'`.
+Dua proses Loom yang me-refresh token yang sama diserialkan lewat lock file. Windows memakai ACL
+profil pengguna (bukan keyring OS); perilaku native macOS/Windows belum diverifikasi.
+
+### Skills
+
+Skill ditulis sebagai `SKILL.md` di `~/.loom/skills/<nama>/SKILL.md` atau
+`./.loom/skills/<nama>/SKILL.md`; skill proyek menimpa skill global dengan nama sama. Hanya
+`name` dan `description` (opsional `disable-model-invocation`) masuk prompt; isi dimuat saat
+relevan lewat tool `skill` atau `loom skills load <nama>`.
+
+```
+---
+name: ringkas
+description: Kapan skill ini dipakai.
+---
+
+Instruksi skill...
+```
+
+Dengan `disable-model-invocation: true`, skill tetap terlihat di `loom skills list` tetapi tidak
+masuk prompt model dan tidak bisa dimuat lewat tool `skill`; gunakan untuk manual-only. Skill yang
+rusak (frontmatter tidak valid, body kosong, field unknown) dilewati dengan warning di
+`loom skills list` dan tidak menggagalkan sesi. Isi skill adalah instruksi dari filesystem, bukan kode
+yang dijalankan Loom; skill dari repo pihak ketiga tetap perlu ditinjau.
 
 Field lain pada `[mcp.servers.<nama>]`: `enabled` (default `true`), `command` (wajib untuk stdio),
 `args`, `env`, dan `cwd`. Nama server tidak boleh kosong atau mengandung karakter kontrol; nama
@@ -123,9 +175,52 @@ tidak dicoba ulang selama proses Loom hidup; bila server berhenti, tool-nya dita
 menjadi gagal tanpa auto-restart. Mode Plan tidak pernah menjalankan server. Hasil tool MCP
 diperlakukan sebagai data eksternal yang tidak tepercaya dan dipotong ke `max_output_bytes`.
 
+## Custom tools dari konfigurasi
+
+Definisi tool lokal ditulis sebagai tabel `[[tools]]` di `loom.toml` proyek atau
+`~/.loom/config.toml`:
+
+```toml
+[[tools]]
+name = "deploy"
+description = "Deploy ke environment yang diberikan"
+command = "./scripts/deploy.sh {env}"
+input_schema = '''
+{"type":"object","properties":{"env":{"type":"string"}},"required":["env"]}
+'''
+```
+
+| Field | Wajib | Isi |
+|---|---|---|
+| `name` | ya | `[A-Za-z0-9_]+`, unik, tidak menimpa tool bawaan |
+| `description` | ya | Teks ringkas untuk model; tidak kosong |
+| `command` | ya | Program + argumen dengan aturan quoting shell sederhana; placeholder `{name}` |
+| `input_schema` | ya | JSON object (dalam string); root `type: "object"` |
+
+Command dijalankan langsung sebagai program + argumen, **bukan** melalui shell: tidak ada pipe,
+redirect, glob, ekspansi variabel, atau operator shell. Untuk kebutuhan itu, tulis script lalu
+jadikan program-nya. Placeholder harus ada di `properties` dan `required`; nilai hanya string,
+number, atau boolean dan tidak di-split ulang. Program relatif dengan pemisah diselesaikan dari
+akar workspace; nama tanpa pemisah dicari lewat `PATH` proses anak. Tool ini mewarisi permission,
+sandbox, timeout, batas output, dan pembatalan dari `ToolContext`; exit non-zero adalah output,
+bukan error tool.
+
+`input_schema` memakai subset JSON Schema: `type`, `properties`, `required`,
+`additionalProperties`, `enum`, `const`, batas number/string/array/object, `pattern`, `items`,
+`minItems`/`maxItems`, dan `uniqueItems`. `$schema`, `title`, `description`, `default`, dan
+`examples` diizinkan sebagai anotasi. Keyword lain (`$ref`, `oneOf`, `format`, dll.) ditolak saat
+load agar skema tidak lolos tanpa validasi. Skema atau placeholder yang tidak konsisten juga
+ditolak saat load. Definisi global dan proyek digabung seperti konfigurasi lain; array `[[tools]]`
+diganti (bukan digabung) saat proyek mendefinisikan tool.
+
+Tool custom muncul di prompt mode Build seperti tool bawaan, tersedia untuk `loom tools list`, dan
+tidak butuh plugin atau jaringan. `loom tools list` menampilkan nama, deskripsi, dan schema semua
+tool registry tanpa memulai model atau sesi. Tool custom tidak menggagalkan `loom doctor`; pemeriksaan
+eksekusi command dioptimalkan nanti.
+
 ## Perintah CLI
 
-- `loom config` menampilkan pilihan aktif, model/provider terdaftar, dan lokasi berkas konfigurasi.
+- `loom config` menampilkan pilihan aktif, model/provider terdaftar, lokasi berkas konfigurasi, dan daftar tool custom.
 - `loom auth` hanya melaporkan apakah variabel API key yang dirujuk tersedia; ia tidak mencetak atau
   menyimpan nilai key. Keyring/OAuth belum tersedia.
 - `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.

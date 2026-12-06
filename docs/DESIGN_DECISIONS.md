@@ -117,3 +117,31 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     `http://` non-loopback dengan secret menjadi Warning doctor, bukan error load. OAuth interaktif ditunda ke 3.1c,
     sementara 401/403 dilaporkan sebagai pesan autentikasi yang jelas. Client HTTP berjalan di dalam proses Loom,
     sehingga sandbox subprocess tidak berlaku; approval menampilkannya sebagai "not applicable".
+
+42. **6 Des 2026 — OAuth MCP memakai alur eksplisit, file 0600, DCR + PKCE, dan binding URL/issuer.**
+    Hanya `loom mcp login <server>` yang membuka browser; agent loop tidak pernah membuka browser atau
+    menunggu OAuth di tengah turn. Kredensial disimpan per server di `<LOOM_HOME>/mcp-oauth` sebagai
+    file JSON atomik 0600 (direktori 0700 Unix), terikat pada URL server dan issuer OAuth yang
+    menerbitkan token; `rmcp` membuang kredensial bila issuer berubah dan refresh bersamaan
+    diserialkan dengan lock `fs4`. Transport HTTP memakai `AuthClient` hanya bila kredensial ada dan
+    issuer cocok; tanpa kredensial perilaku 3.1b tidak berubah. OAuth client pra-terdaftar, keyring OS,
+    dan login reaktif dari agent loop ditunda/ditolak untuk 3.1c. Token, kode, dan nilai header tidak
+    pernah dicetak; `Debug` store meredaksi isinya.
+
+43. **6 Des 2026 — Skills memakai indeks metadata + muat on-demand; proyek menimpa global; skill rusak non-fatal.**
+    `SKILL.md` hanya frontmatter subset YAML (`name`, `description`, opsional `disable-model-invocation`)
+    dan body. Indeks dibaca saat sesi dibuat; prompt memuat daftar `name`/`description`, sedangkan isi
+    dibaca ulang saat tool `skill` memanggil sehingga edit langsung berlaku. Lokasi
+    `~/.loom/skills` + `<workspace>/.loom/skills`; root akhir menang, skill rusak menjadi warning,
+    `disable-model-invocation` menyembunyikan dari model/tool tetapi tetap di CLI. Tanpa plugin/marketplace/
+    URL jarak jauh di 3.2; skill proyek dianggap instruksi pengguna dan perlu ditinjau bila dari repo pihak
+    ketiga. Tool tidak mengeksekusi isi skill; tool lain tetap lewat permission/sandbox.
+
+44. **6 Des 2026 — Custom tool dari config memakai top-level `[[tools]]`, command argv, dan subset JSON Schema.**
+    Definisi `name`/`description`/`command`/`input_schema` di config global/proyek; `input_schema`
+    string JSON, semua placeholder wajib ada di `properties`+`required`, dan dukungan schema dibatasi
+    supaya keyword tidak dikenal gagal load (tidak diam-diam tidak divalidasi). Command dipecah
+    `shlex` lalu disubstitusi setelah split, jadi nilai dari model tidak bisa memutus argumen; eksekusi
+    memakai `launch.run(...)` agar Landlock/Seatbelt benar-benar diterapkan, dengan approval, timeout,
+    batas output, dan pembatalan yang sama dengan tool shell. Tidak ada plugin/URL/setting per tool di 3.3;
+    tool local hanya ditampilkan prompt dan `loom tools list`.

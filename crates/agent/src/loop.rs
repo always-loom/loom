@@ -23,6 +23,7 @@ use loom_protocol::{
 use loom_provider::{LlmProvider, ProviderStream};
 use loom_runtime::{TurnContext, TurnRunner};
 use loom_session::{SessionError, SessionStore};
+use loom_skills::SkillIndex;
 use loom_tools::{registry::ToolRegistry, ToolApprovalHandler, ToolContext};
 use serde_json::Value;
 use std::{
@@ -47,6 +48,7 @@ pub struct AgentRunner {
     guard: Arc<dyn OutboundRequestGuard>,
     workspace_root: PathBuf,
     project_context: ProjectContext,
+    skills: Arc<SkillIndex>,
     permissions: PermissionManager,
     mcp: Option<Arc<dyn McpProvider>>,
 }
@@ -75,6 +77,7 @@ impl AgentRunner {
             guard,
             workspace_root,
             project_context,
+            skills: Arc::new(SkillIndex::default()),
             permissions,
             mcp: None,
         })
@@ -83,6 +86,12 @@ impl AgentRunner {
     /// Aktifkan tool dari server MCP pada mode Build.
     pub fn with_mcp(mut self, mcp: Arc<dyn McpProvider>) -> Self {
         self.mcp = Some(mcp);
+        self
+    }
+
+    /// Provide the skill index used by the build-mode prompt and `skill` tool.
+    pub fn with_skills(mut self, skills: Arc<SkillIndex>) -> Self {
+        self.skills = skills;
         self
     }
 
@@ -518,12 +527,15 @@ impl AgentRunner {
                 runtime_context.extend(mcp.runtime_context());
             }
         }
-        let mut prompt = PromptBuilder::new()
+        let mut builder = PromptBuilder::new()
             .with_project_context(self.project_context.clone())
             .with_tools(tools.to_vec())
             .with_runtime_context(runtime_context)
-            .with_output_style(self.config.output_style)
-            .build()?;
+            .with_output_style(self.config.output_style);
+        if mode == AgentMode::Build {
+            builder = builder.with_skills(&self.skills);
+        }
+        let mut prompt = builder.build()?;
         if mode == AgentMode::Plan {
             let instruction = "Plan mode is active: do not modify files or run commands. Provide a step-by-step plan the user can review.";
             match prompt.system_message.content.first_mut() {

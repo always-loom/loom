@@ -16,13 +16,18 @@ loom-sandbox = { workspace = true }
 loom-tools = { workspace = true }
 loom-permission = { workspace = true }
 async-trait = { workspace = true }
-rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
+rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest", "auth"] }
 reqwest = { workspace = true }
 http = { workspace = true }
+serde = { workspace = true }
+url = { workspace = true }
+fs4 = { workspace = true }
+webbrowser = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = [
   "io-util",
   "macros",
+  "net",
   "process",
   "rt",
   "sync",
@@ -32,5 +37,6 @@ tokio-util = { workspace = true, features = ["rt"] }
 command-group = { workspace = true, features = ["with-tokio"] }
 
 [dev-dependencies]
+oauth2 = { version = "5", default-features = false }
 rmcp = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

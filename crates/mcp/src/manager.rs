@@ -125,8 +125,14 @@ pub struct McpManager {
 }
 
 impl McpManager {
-    pub fn new(settings: McpSettings, workspace: PathBuf, policy: SandboxPolicy) -> Self {
-        let connector: Arc<dyn McpConnector> = Arc::new(DefaultConnector::new(Os::current()));
+    pub fn new(
+        settings: McpSettings,
+        workspace: PathBuf,
+        policy: SandboxPolicy,
+        oauth_root: Option<PathBuf>,
+    ) -> Self {
+        let connector: Arc<dyn McpConnector> =
+            Arc::new(DefaultConnector::new(Os::current(), oauth_root));
         Self::with_connector(settings, workspace, policy, connector)
     }
 

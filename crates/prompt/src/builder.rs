@@ -2,6 +2,7 @@
 
 use crate::{output_styles::OutputStyle, project_context::ProjectContext};
 use loom_protocol::{LoomError, Message, Role, ToolDefinition};
+use loom_skills::SkillIndex;
 
 const BASE_INSTRUCTIONS: &str = "You are Loom, a coding assistant that works through the CLI.
 Help the user complete tasks accurately and explain results concisely.
@@ -17,6 +18,7 @@ pub struct BuiltPrompt {
 #[derive(Clone, Debug, Default)]
 pub struct PromptBuilder {
     project_context: Option<ProjectContext>,
+    skills: Option<SkillIndex>,
     tools: Vec<ToolDefinition>,
     runtime_context: Vec<String>,
     output_style: OutputStyle,
@@ -29,6 +31,12 @@ impl PromptBuilder {
 
     pub fn with_project_context(mut self, context: ProjectContext) -> Self {
         self.project_context = Some(context);
+        self
+    }
+
+    /// Add the skill index used by the on-demand `skill` tool.
+    pub fn with_skills(mut self, skills: &SkillIndex) -> Self {
+        self.skills = Some(skills.clone());
         self
     }
 
@@ -56,6 +64,26 @@ impl PromptBuilder {
                     "# Instruksi proyek ({})\n{instructions}",
                     context.root().display()
                 ));
+            }
+        }
+
+        if let Some(skills) = &self.skills {
+            let available = skills.available().collect::<Vec<_>>();
+            if !available.is_empty() {
+                const MAX_PROMPT_SKILLS: usize = 200;
+                let mut section = String::from(
+                    "# Skills\nThe following skills are available. Call the `skill` tool with the exact name to load its full instructions. Load a skill only when its description is relevant to the task.\n",
+                );
+                for entry in available.iter().take(MAX_PROMPT_SKILLS) {
+                    section.push_str(&format!("- {} — {}\n", entry.name, entry.description));
+                }
+                if available.len() > MAX_PROMPT_SKILLS {
+                    section.push_str(&format!(
+                        "\n... and {} more skills. Use `loom skills list` to see them.\n",
+                        available.len() - MAX_PROMPT_SKILLS
+                    ));
+                }
+                sections.push(section.trim_end().to_string());
             }
         }
 
@@ -99,7 +127,9 @@ impl PromptBuilder {
 mod tests {
     use super::*;
     use loom_protocol::{ContentBlock, Role};
+    use loom_skills::{SkillIndex, SkillRoot};
     use serde_json::json;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn default_prompt_snapshot_is_stable() {
@@ -148,7 +178,54 @@ mod tests {
         assert_eq!(built.tools, vec![tool]);
     }
 
-    struct TestDir(std::path::PathBuf);
+    #[test]
+    fn includes_available_skills_and_hides_disabled_ones() {
+        let temp = TestDir::new();
+        write_skill(temp.path(), "alpha", "Alpha description.", false);
+        write_skill(temp.path(), "beta", "Beta description.", true);
+        let index = SkillIndex::load(&[SkillRoot::project(temp.path().to_path_buf())]).unwrap();
+
+        let built = PromptBuilder::new().with_skills(&index).build().unwrap();
+        let prompt = system_text(&built);
+
+        assert!(prompt.contains("# Skills\n"));
+        assert!(prompt.contains("- alpha — Alpha description."));
+        assert!(!prompt.contains("beta"));
+    }
+
+    #[test]
+    fn omits_skill_section_when_no_skill_is_available() {
+        let temp = TestDir::new();
+        write_skill(temp.path(), "manual", "Human only.", true);
+        let index = SkillIndex::load(&[SkillRoot::project(temp.path().to_path_buf())]).unwrap();
+
+        let built = PromptBuilder::new().with_skills(&index).build().unwrap();
+        assert!(!system_text(&built).contains("# Skills"));
+    }
+
+    fn system_text(built: &BuiltPrompt) -> &str {
+        match &built.system_message.content[0] {
+            ContentBlock::Text { text } => text,
+            _ => panic!("system prompt must be text"),
+        }
+    }
+
+    fn write_skill(root: &Path, name: &str, description: &str, disabled: bool) {
+        let directory = root.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        let disabled_line = if disabled {
+            "\ndisable-model-invocation: true"
+        } else {
+            ""
+        };
+        std::fs::write(
+            directory.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}{disabled_line}\n---\n\nBody.\n"),
+        )
+        .unwrap();
+    }
+
+    struct TestDir(PathBuf);
 
     impl TestDir {
         fn new() -> Self {

@@ -13,6 +13,7 @@ pub fn run(builder: &CoreBuilder) {
     print_list("Provider", &summary.providers);
     print_list("Model", &summary.models);
     print_list("MCP server", &summary.mcp_servers);
+    print_list("Custom tool", &summary.custom_tools);
     println!("Secrets are not displayed; run `loom auth` to check credential status.");
 }
 

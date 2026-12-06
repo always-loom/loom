@@ -1,4 +1,4 @@
-use loom_config::{Config, ModelConfig};
+use loom_config::{Config, CustomToolConfig, CustomToolSettings, ModelConfig};
 use loom_core::CoreBuilder;
 use loom_protocol::{
     event::{Event, FinishReason},
@@ -153,6 +153,116 @@ async fn assembled_core_uses_real_write_tool_after_runtime_approval() {
     assert_eq!(
         fs::read_to_string(root.path().join("note.txt")).unwrap(),
         "end-to-end result"
+    );
+}
+
+#[tokio::test]
+async fn assembled_core_runs_custom_tool_after_approval() {
+    let root = TempDir::new();
+    let script = root.path().join("greet.sh");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+printf 'hello %s
+' "$1" > "$2"
+"#,
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&script).unwrap().permissions();
+    use std::os::unix::fs::PermissionsExt;
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).unwrap();
+
+    let config = Config {
+        active_model: Some("mock-model".into()),
+        active_provider: Some("openai".into()),
+        models: [(
+            "mock-model".into(),
+            ModelConfig {
+                provider: "openai".into(),
+                ..ModelConfig::default()
+            },
+        )]
+        .into(),
+        custom_tools: CustomToolSettings {
+            tools: vec![CustomToolConfig {
+                name: "greet".into(),
+                description: "Write a greeting to a file".into(),
+                command: "./greet.sh {name} {out}".into(),
+                input_schema: r#"{"type":"object","properties":{"name":{"type":"string"},"out":{"type":"string"}},"required":["name","out"],"additionalProperties":false}"#.into(),
+            }],
+        },
+        ..Config::default()
+    };
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            StreamEvent::ToolCallDelta {
+                index: 0,
+                id: Some("greet-call".into()),
+                name: Some("greet".into()),
+                arguments_delta: r#"{"name":"Ada","out":"greeting.txt"}"#.into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("tool_calls".into()),
+            },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Done".into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("stop".into()),
+            },
+        ],
+    ]));
+    let core = CoreBuilder::from_config(config, root.path())
+        .with_provider(provider)
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core
+        .new_session(Some("greet Ada".to_string()))
+        .await
+        .unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text(
+            "Greet Ada into greeting.txt",
+        )))
+        .await
+        .unwrap();
+
+    let approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "greet"),
+    )
+    .await;
+    let Event::ApprovalRequested { call_id, .. } = approval else {
+        unreachable!()
+    };
+    session
+        .handle()
+        .submit(Op::ApprovalDecision {
+            call_id,
+            decision: Approval::Allow,
+        })
+        .await
+        .unwrap();
+    let finished = next_event(&mut events, |event| {
+        matches!(event, Event::TurnFinished { .. })
+    })
+    .await;
+    assert!(matches!(
+        finished,
+        Event::TurnFinished {
+            reason: FinishReason::Completed,
+            ..
+        }
+    ));
+    assert_eq!(
+        fs::read_to_string(root.path().join("greeting.txt")).unwrap(),
+        "hello Ada\n"
     );
 }
 

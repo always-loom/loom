@@ -2,9 +2,11 @@
 
 use crate::{
     apply_patch::ApplyPatchTool, edit::EditTool, glob::GlobTool, grep::GrepTool, read::ReadTool,
-    shell::ShellTool, write::WriteTool, Tool, ToolContext, ToolDefinition, ToolOutput,
+    shell::ShellTool, skill::SkillTool, write::WriteTool, Tool, ToolContext, ToolDefinition,
+    ToolOutput,
 };
 use loom_protocol::{LoomError, Result};
+use loom_skills::SkillIndex;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -28,6 +30,15 @@ impl ToolRegistry {
         registry.register(GlobTool)?;
         registry.register(ShellTool::detect()?)?;
         registry.register(ApplyPatchTool)?;
+        Ok(registry)
+    }
+
+    /// Register all basic tools plus `skill` when at least one skill is available.
+    pub fn with_skills(skills: Arc<SkillIndex>) -> Result<Self> {
+        let mut registry = Self::with_defaults()?;
+        if skills.available_count() > 0 {
+            registry.register(SkillTool::new(skills))?;
+        }
         Ok(registry)
     }
 
