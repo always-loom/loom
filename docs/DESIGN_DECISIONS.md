@@ -145,3 +145,50 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     memakai `launch.run(...)` agar Landlock/Seatbelt benar-benar diterapkan, dengan approval, timeout,
     batas output, dan pembatalan yang sama dengan tool shell. Tidak ada plugin/URL/setting per tool di 3.3;
     tool local hanya ditampilkan prompt dan `loom tools list`.
+
+45. **6 Des 2026 — Checkpoint memakai shadow Git repository bare di luar workspace, bukan `.git` proyek.**
+    Lokasi `<LOOM_HOME>/checkpoints/<fnv1a(canonical workspace)>/repo`; tiap checkpoint adalah commit
+    penuh dari snapshot file non-ignored, dan restore dilakukan `git checkout`/`read-tree` ke workspace
+    tanpa menjadikannya work tree Git kedua. Alasan: history/status/ignore milik pengguna tidak terkontaminasi,
+    checkpoint bisa dibersihkan terpisah, dan kerja di repo yang sudah punya `.git` tetap aman. Alternatif
+    memakai `.git` proyek ditolak karena mencampur ref/index pengguna dan tidak bisa dihapus tanpa menyentuh proyek.
+    Kunci workspace adalah hash FNV-1a dari path absolut terkanonal; file repo dan data home dikecualikan dari snapshot.
+
+46. **6 Des 2026 — Checkpoint mensyaratkan binary `git` di PATH.** Saat `CheckpointStore::open`, git dijalankan
+    untuk menginisialisasi/memeriksa repo; bila tidak ada, checkpoint tidak tersedia, Core tetap berjalan
+    (mode tanpa checkpoint), `/doctor` melaporkan Fail, dan tool/command memberi pesan "install git".
+    Alternatif memakai `git2`/libgit2 ditolak karena menambah dependensi C/toolchain dan menambah state
+    yang harus sinkron secara manual.
+
+47. **6 Des 2026 — Snapshot otomatis terjadi sebelum tool yang mengubah workspace, bukan sesudahnya.**
+    Hook `before_tool` yang menandai tool non-read-only memanggil `snapshot("before <tool>")` secara blocking;
+    tool read-only (termasuk `checkpoint` sendiri) tidak memicu snapshot. Bila snapshot gagal, tool ditolak
+    sebelum dieksekusi (fail-closed) sehingga undo tidak menyesatkan. Snapshot tidak membuat commit saat
+    tidak ada perubahan. `save` manual tetap tersedia untuk label eksplisit.
+
+48. **6 Des 2026 — Kebijakan ignore memakai krate `ignore` dengan `.gitignore` workspace, tanpa global/exclude/parent.**
+    `hidden(false)`, direktori `.git` (termasuk `.git` bersarang) dan data checkpoint dikecualikan; socket/FIFO/
+    device tidak merepresentasikan Git sehingga dilewati; symlink disimpan sebagai link beserta target,
+    mode executable dipertahankan, CRLF/BOM dianggap bytes. `.gitignore` sendiri dilacak kecuali diabaikan.
+    File yang diabaikan saat snapshot tidak pernah dipulihkan oleh undo/rewind.
+
+49. **6 Des 2026 — Undo/rewind destruktif dan menghapus file yang dibuat setelah checkpoint target.**
+    `undo` mengembalikan checkpoint terbaru; `rewind <target>` mengembalikan target (id, prefix, potongan
+    pesan, atau indeks 1-based terbaru→terlama). Keduanya melakukan `checkout -f`, menghapus path yang hanya
+    ada di checkpoint/head yang lebih baru, lalu `git clean -fd` (tanpa `-x`) untuk menghapus file untracked.
+    Data checkpoint dan file yang di-.gitignore tidak dihapus; karena itu file buatan tool yang tidak di-ignore
+    ikut terhapus, sementara artefak ignored tetap utuh. Undo/rewind bukan operasi aman untuk file untracked
+    pengguna yang tidak di-ignore; dokumentasi harus menyebutkan efek ini.
+
+50. **6 Des 2026 — File yang ada di `.gitignore` tidak dikelola checkpoint.** Kebijakan ini sengaja:
+    build output, `node_modules`, `.env`, dan artefak lokal tidak memenuhi shadow repo dan tidak akan
+    ter-restore atau ter-bersihkan oleh undo/rewind. Konsekuensinya perubahan file ignored tidak bisa
+    dibatalkan; pengguna yang butuh checkpoint untuk file tersebut harus mengeluarkan aturan ignore-nya
+    atau menyimpannya di luar ignore. Alternatif memaksa semua file ditolak karena ukuran/rahasia/performa.
+
+51. **6 Des 2026 — Angka pada `/rewind` dan tool `checkpoint rewind` adalah indeks 1-based dari daftar checkpoint
+    terbaru→terlama, mencakup semua commit yang tersedia (`--all`), bukan hanya cabang kerja saat ini.**
+    Setelah rewind, checkpoint yang lebih baru tetap dapat ditargetkan lagi; referensi numerik di luar rentang
+    gagal dengan pesan yang jelas. ID penuh, prefix unik, dan potongan pesan juga diterima; prefix/pesan yang
+    ambigu ditolak dan menampilkan kandidat. Alasan: angka mudah dipakai di TUI/CLI dan tidak bergantung pada
+    panjang riwayat cabang, sedangkan `--all` mencegah checkpoint tertinggal rapi setelah rewind.

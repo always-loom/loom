@@ -172,18 +172,18 @@ async fn run_repl() -> Result<ExitCode> {
         if matches!(task, "/exit" | "/quit") {
             break;
         }
-        let prompt = match core.resolve_input(task) {
-            Ok(InputCommand::Task(task)) => task,
-            Ok(InputCommand::Custom { prompt, .. }) => prompt,
-            Ok(InputCommand::ShellCommand(command)) => format!(
+        let prompt: Option<String> = match core.resolve_input(task) {
+            Ok(InputCommand::Task(task)) => Some(task),
+            Ok(InputCommand::Custom { prompt, .. }) => Some(prompt),
+            Ok(InputCommand::ShellCommand(command)) => Some(format!(
                 "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
-            ),
+            )),
             Ok(InputCommand::EmptyShellCommand) => {
                 eprintln!("Usage: !<shell command>");
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Help)) => {
-                println!("Commands: /help, /clear, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands.");
+                println!("Commands: /help, /clear, /undo, /rewind, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands.");
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Clear)) => {
@@ -191,6 +191,50 @@ async fn run_repl() -> Result<ExitCode> {
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Exit)) => break,
+            Ok(InputCommand::Builtin(BuiltinCommand::Undo)) => {
+                match core.checkpoint_undo() {
+                    Ok(info) => println!(
+                        "Undo complete: restored to {} ({}).",
+                        info.short_id, info.message
+                    ),
+                    Err(error) => eprintln!("{error}"),
+                }
+                None
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::Rewind(target))) => {
+                let result = match target {
+                    Some(target) => core
+                        .checkpoint_rewind(&target)
+                        .map(|info| format!("Rewind complete: restored to {} ({}).", info.short_id, info.message)),
+                    None => match core.checkpoints(10) {
+                        Ok(items) if items.is_empty() => {
+                            eprintln!("No checkpoints yet.");
+                            continue;
+                        }
+                        Ok(items) => {
+                            let lines = items
+                                .iter()
+                                .enumerate()
+                                .map(|(index, info)| {
+                                    format!(
+                                        "{}. {} — {}",
+                                        index + 1,
+                                        info.short_id,
+                                        info.message
+                                    )
+                                })
+                                .collect::<Vec<_>>();
+                            Ok(format!("Checkpoints (newest first):\n{}", lines.join("\n")))
+                        }
+                        Err(error) => Err(error),
+                    },
+                };
+                match result {
+                    Ok(message) => println!("{message}"),
+                    Err(error) => eprintln!("{error}"),
+                }
+                None
+            }
             Ok(InputCommand::Builtin(BuiltinCommand::Unknown(name))) => {
                 let custom = core.command_names();
                 if custom.is_empty() {
@@ -207,6 +251,9 @@ async fn run_repl() -> Result<ExitCode> {
                 eprintln!("{error}");
                 continue;
             }
+        };
+        let Some(prompt) = prompt else {
+            continue;
         };
         let outcome = output::run_turn(&session, &mut events, &prompt, OutputFormat::Text).await?;
         if !outcome.succeeded() {

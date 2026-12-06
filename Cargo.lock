@@ -1819,8 +1819,9 @@ dependencies = [
 name = "loom-checkpoint"
 version = "0.1.0"
 dependencies = [
+ "fs4",
+ "ignore",
  "loom-protocol",
- "loom-workspace",
 ]
 
 [[package]]

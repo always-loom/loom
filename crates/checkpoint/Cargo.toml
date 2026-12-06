@@ -8,5 +8,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+fs4 = { workspace = true }
+ignore = { workspace = true }
 loom-protocol = { workspace = true }
-loom-workspace = { workspace = true }
