@@ -65,6 +65,8 @@ pub enum AppAction {
     OpenSessionPicker,
     SwitchModel(String),
     ResumeSession(String),
+    CheckpointUndo,
+    CheckpointRewind(Option<String>),
     Quit,
 }
 
@@ -482,6 +484,11 @@ impl App {
             "/save-copy" => AppAction::SaveCopy,
             "/paste-image" => AppAction::PasteImage,
             "/doctor" => AppAction::Doctor,
+            "/undo" => AppAction::CheckpointUndo,
+            "/rewind" => AppAction::CheckpointRewind(None),
+            _ if let Some(target) = visible.strip_prefix("/rewind ") => {
+                AppAction::CheckpointRewind(Some(target.trim().to_owned()))
+            }
             "/model" | "/models" => AppAction::OpenModelPicker,
             "/resume" | "/sessions" => AppAction::OpenSessionPicker,
             _ => AppAction::Submit(self.paste_buffer.expand(&visible)),
@@ -491,13 +498,19 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                "Commands: /help, /clear, /exit, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.".into(),
+                "Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.".into(),
             ),
             BuiltinCommand::Clear => {
                 self.messages.clear();
                 self.scroll = ScrollState::new();
             }
             BuiltinCommand::Exit => return AppAction::Quit,
+            BuiltinCommand::Undo => self.push_notice(
+                "Undo restores the newest checkpoint; /rewind <id> restores a specific checkpoint.".into(),
+            ),
+            BuiltinCommand::Rewind(_) => self.push_notice(
+                "Rewind syntax: /rewind <id, prefix, message, or index>. Run /rewind to list checkpoints.".into(),
+            ),
             BuiltinCommand::Unknown(command) => self.push_message(
                 MessageRole::Error,
                 format!("Unknown command: {command}. Use /help."),
@@ -1084,7 +1097,7 @@ impl App {
         Text::from(lines)
     }
 
-    fn push_notice(&mut self, content: String) {
+    pub(crate) fn push_notice(&mut self, content: String) {
         self.push_message(MessageRole::Notice, content);
     }
 

@@ -242,6 +242,36 @@ async fn dispatch_action(
                 }
             }
         }
+        AppAction::CheckpointUndo => match core.checkpoint_undo() {
+            Ok(info) => app.push_notice(format!(
+                "Undo complete: restored to {} ({}).",
+                info.short_id, info.message
+            )),
+            Err(error) => app.input_error(error.to_string()),
+        },
+        AppAction::CheckpointRewind(target) => match target {
+            Some(target) => match core.checkpoint_rewind(&target) {
+                Ok(info) => app.push_notice(format!(
+                    "Rewind complete: restored to {} ({}).",
+                    info.short_id, info.message
+                )),
+                Err(error) => app.input_error(error.to_string()),
+            },
+            None => match core.checkpoints(10) {
+                Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
+                Ok(items) => {
+                    let lines = items
+                        .iter()
+                        .enumerate()
+                        .map(|(index, info)| {
+                            format!("{}. {} — {}", index + 1, info.short_id, info.message)
+                        })
+                        .collect::<Vec<_>>();
+                    app.push_notice(format!("Checkpoints (newest first):\n{}", lines.join("\n")));
+                }
+                Err(error) => app.input_error(error.to_string()),
+            },
+        },
         AppAction::SearchFiles(query) => match core.search_workspace_files(query, 100).await {
             Ok(results) => app.set_file_results(results),
             Err(error) => app.file_search_failed(error.to_string()),
