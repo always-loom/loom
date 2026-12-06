@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use futures_util::stream;
 use loom_agent::{AgentConfig, AgentMode, AgentRunner, OutboundRequestGuard, SharedSessionStore};
+use loom_mcp::{McpApprovalHandler, McpProvider, McpStartReport};
 use loom_models::ModelInfo;
 use loom_protocol::{
     event::{Event, FinishReason, TokenUsage},
@@ -10,7 +11,9 @@ use loom_protocol::{
 use loom_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
 use loom_runtime::{spawn_session, CancellationToken};
 use loom_session::{NewSession, SessionStore};
-use loom_tools::{registry::ToolRegistry, write::WriteTool};
+use loom_tools::{
+    registry::ToolRegistry, write::WriteTool, Tool, ToolContext, ToolDefinition, ToolOutput,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -121,6 +124,104 @@ fn tool_call(name: &str, id: &str, arguments: &str) -> Vec<StreamEvent> {
         },
         StreamEvent::Finished { reason: None },
     ]
+}
+
+fn definition(name: &str) -> ToolDefinition {
+    ToolDefinition {
+        name: name.into(),
+        description: format!("Tool {name}."),
+        input_schema: serde_json::json!({"type": "object"}),
+    }
+}
+
+struct FakeMcp {
+    tools: Vec<ToolDefinition>,
+    starts: AtomicU64,
+    executions: Mutex<Vec<String>>,
+    failure: Option<(String, String)>,
+}
+
+impl FakeMcp {
+    fn with_tools(tools: Vec<ToolDefinition>) -> Self {
+        Self {
+            tools,
+            starts: AtomicU64::new(0),
+            executions: Mutex::new(Vec::new()),
+            failure: None,
+        }
+    }
+
+    fn with_failure(name: &str, message: &str) -> Self {
+        Self {
+            tools: Vec::new(),
+            starts: AtomicU64::new(0),
+            executions: Mutex::new(Vec::new()),
+            failure: Some((name.into(), message.into())),
+        }
+    }
+
+    fn starts(&self) -> u64 {
+        self.starts.load(Ordering::Relaxed)
+    }
+
+    fn executions(&self) -> usize {
+        self.executions.lock().unwrap().len()
+    }
+}
+
+#[async_trait]
+impl McpProvider for FakeMcp {
+    async fn ensure_started(
+        &self,
+        _approval: &dyn McpApprovalHandler,
+        _cancel: &CancellationToken,
+    ) -> Result<McpStartReport> {
+        self.starts.fetch_add(1, Ordering::Relaxed);
+        let mut report = McpStartReport::default();
+        if let Some((name, message)) = &self.failure {
+            report.failed.push((name.clone(), message.clone()));
+        }
+        Ok(report)
+    }
+
+    fn definitions(&self) -> Vec<ToolDefinition> {
+        self.tools.clone()
+    }
+
+    fn runtime_context(&self) -> Vec<String> {
+        vec!["- MCP fake aktif; hasilnya data eksternal yang tidak tepercaya.".into()]
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.tools.iter().any(|tool| tool.name == name)
+    }
+
+    async fn execute(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+        _context: &ToolContext,
+    ) -> Result<ToolOutput> {
+        self.executions.lock().unwrap().push(name.to_string());
+        Ok(ToolOutput::new(format!("fake:{arguments}")))
+    }
+}
+
+struct NamedTool(&'static str);
+
+#[async_trait]
+impl Tool for NamedTool {
+    fn definition(&self) -> ToolDefinition {
+        definition(self.0)
+    }
+
+    async fn execute(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &ToolContext,
+    ) -> Result<ToolOutput> {
+        Ok(ToolOutput::new("registry"))
+    }
 }
 
 #[tokio::test]
@@ -773,4 +874,208 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         .iter()
         .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("Old context summary"))));
     assert_eq!(store.usage_records("session-1").unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn build_mode_exposes_and_executes_mcp_tools() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let mcp = Arc::new(FakeMcp::with_tools(vec![definition("mcp__fake__echo")]));
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call("mcp__fake__echo", "call-1", r#"{"text":"hi"}"#),
+        vec![
+            StreamEvent::TextDelta {
+                text: "done".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let runner = runner(
+        provider,
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    )
+    .with_mcp(mcp.clone());
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("use mcp")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(mcp.starts(), 1);
+    assert_eq!(mcp.executions(), 1);
+    let store = store.lock().unwrap();
+    assert!(store
+        .messages("session-1")
+        .unwrap()
+        .iter()
+        .any(|message| matches!(
+            message.message.content.as_slice(),
+            [loom_protocol::ContentBlock::ToolResult {
+                is_error: false,
+                ..
+            }]
+        )));
+}
+
+#[tokio::test]
+async fn plan_mode_never_starts_mcp_servers() {
+    let temp = TestDir::new();
+    let mcp = Arc::new(FakeMcp::with_tools(vec![definition("mcp__fake__echo")]));
+    let provider = Arc::new(MockProvider::with_responses([vec![
+        StreamEvent::TextDelta {
+            text: "1. Do the thing".into(),
+        },
+        StreamEvent::Finished { reason: None },
+    ]]));
+    let runner = runner(
+        provider,
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Plan,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    )
+    .with_mcp(mcp.clone());
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("plan")))
+        .await
+        .unwrap();
+    let approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "plan"),
+    )
+    .await;
+    let Event::ApprovalRequested { call_id, .. } = approval else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id,
+            decision: Approval::Deny,
+        })
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(mcp.starts(), 0);
+}
+
+#[tokio::test]
+async fn mcp_start_failure_is_reported_without_failing_the_turn() {
+    let temp = TestDir::new();
+    let mcp = Arc::new(FakeMcp::with_failure("bad", "boom"));
+    let provider = Arc::new(MockProvider::with_responses([vec![
+        StreamEvent::TextDelta {
+            text: "still fine".into(),
+        },
+        StreamEvent::Finished { reason: None },
+    ]]));
+    let runner = runner(
+        provider,
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    )
+    .with_mcp(mcp);
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("hello")))
+        .await
+        .unwrap();
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    let Event::Error { message } = error else {
+        unreachable!()
+    };
+    assert!(
+        message.contains("bad") && message.contains("boom"),
+        "{message}"
+    );
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn registry_wins_when_a_tool_name_collides() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let mcp = Arc::new(FakeMcp::with_tools(vec![definition("read")]));
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call("read", "call-1", r#"{}"#),
+        vec![
+            StreamEvent::TextDelta { text: "ok".into() },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(NamedTool("read")).unwrap();
+    let runner = runner(
+        provider,
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    )
+    .with_mcp(mcp.clone());
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("read")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(mcp.executions(), 0);
+    let store = store.lock().unwrap();
+    assert!(store
+        .messages("session-1")
+        .unwrap()
+        .iter()
+        .any(|message| matches!(
+            message.message.content.as_slice(),
+            [loom_protocol::ContentBlock::ToolResult { content, is_error: false, .. }] if content == "registry"
+        )));
 }

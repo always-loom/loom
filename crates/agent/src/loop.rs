@@ -7,6 +7,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures_util::StreamExt;
+use loom_mcp::{McpApprovalHandler, McpProvider};
 use loom_permission::{PermissionAction, PermissionManager, PermissionRequest};
 use loom_prompt::{
     compaction::{plan_compaction, CompactionPlan},
@@ -47,6 +48,7 @@ pub struct AgentRunner {
     workspace_root: PathBuf,
     project_context: ProjectContext,
     permissions: PermissionManager,
+    mcp: Option<Arc<dyn McpProvider>>,
 }
 
 impl AgentRunner {
@@ -74,7 +76,14 @@ impl AgentRunner {
             workspace_root,
             project_context,
             permissions,
+            mcp: None,
         })
+    }
+
+    /// Aktifkan tool dari server MCP pada mode Build.
+    pub fn with_mcp(mut self, mcp: Arc<dyn McpProvider>) -> Self {
+        self.mcp = Some(mcp);
+        self
     }
 
     async fn run_plan(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
@@ -132,6 +141,24 @@ impl AgentRunner {
     }
 
     async fn run_build(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
+        if let Some(mcp) = &self.mcp {
+            let approval = RuntimeMcpApproval {
+                turn_id: context.turn_id,
+                events: context.events.clone(),
+                broker: context.approvals.clone(),
+                cancellation: context.cancel.clone(),
+            };
+            let report = tokio::select! {
+                biased;
+                _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+                report = mcp.ensure_started(&approval, &context.cancel) => report?,
+            };
+            for (name, message) in report.failed {
+                context.events.emit(Event::Error {
+                    message: format!("MCP server '{name}' failed to start: {message}"),
+                });
+            }
+        }
         let definitions = self.tool_definitions();
         if !definitions.is_empty()
             && (!self.config.model.supports_tools || !self.provider.capabilities().tools)
@@ -205,8 +232,7 @@ impl AgentRunner {
                 });
                 let tool_context = self.tool_context(context)?;
                 let result = self
-                    .tools
-                    .execute(&call.name, call.input.clone(), &tool_context)
+                    .execute_tool(&call.name, call.input.clone(), &tool_context)
                     .await;
                 if context.cancel.is_cancelled() {
                     context.events.emit(Event::ToolCallEnd {
@@ -485,11 +511,13 @@ impl AgentRunner {
         mode: AgentMode,
         tools: &[ToolDefinition],
     ) -> Result<loom_prompt::BuiltPrompt> {
-        let runtime_context = if mode == AgentMode::Build {
-            self.tools.runtime_context()
-        } else {
-            Vec::new()
-        };
+        let mut runtime_context = Vec::new();
+        if mode == AgentMode::Build {
+            runtime_context.extend(self.tools.runtime_context());
+            if let Some(mcp) = &self.mcp {
+                runtime_context.extend(mcp.runtime_context());
+            }
+        }
         let mut prompt = PromptBuilder::new()
             .with_project_context(self.project_context.clone())
             .with_tools(tools.to_vec())
@@ -529,7 +557,8 @@ impl AgentRunner {
     }
 
     fn tool_definitions(&self) -> Vec<ToolDefinition> {
-        self.tools
+        let mut definitions: Vec<ToolDefinition> = self
+            .tools
             .definitions()
             .into_iter()
             .map(|definition| ToolDefinition {
@@ -537,7 +566,43 @@ impl AgentRunner {
                 description: definition.description,
                 input_schema: definition.input_schema,
             })
-            .collect()
+            .collect();
+        if let Some(mcp) = &self.mcp {
+            let mut names: HashSet<String> = definitions
+                .iter()
+                .map(|definition| definition.name.clone())
+                .collect();
+            for definition in mcp.definitions() {
+                if names.insert(definition.name.clone()) {
+                    definitions.push(ToolDefinition {
+                        name: definition.name,
+                        description: definition.description,
+                        input_schema: definition.input_schema,
+                    });
+                }
+            }
+        }
+        definitions
+    }
+
+    async fn execute_tool(
+        &self,
+        name: &str,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<loom_tools::ToolOutput> {
+        if self.tools.get(name).is_some() {
+            return self.tools.execute(name, arguments, context).await;
+        }
+        if let Some(mcp) = &self.mcp {
+            if mcp.contains(name) {
+                return mcp.execute(name, arguments, context).await;
+            }
+        }
+        Err(LoomError::Tool {
+            name: name.to_string(),
+            message: "tool is not registered".into(),
+        })
     }
 
     fn tool_context(&self, context: &TurnContext) -> Result<ToolContext> {
@@ -623,6 +688,39 @@ impl ToolApprovalHandler for RuntimeToolApproval {
                 diff,
             )
             .await)
+    }
+}
+
+struct RuntimeMcpApproval {
+    turn_id: u64,
+    events: loom_runtime::EventSink,
+    broker: loom_runtime::ApprovalBroker,
+    cancellation: CancellationToken,
+}
+
+#[async_trait]
+impl McpApprovalHandler for RuntimeMcpApproval {
+    async fn approve_server(
+        &self,
+        name: &str,
+        summary: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Approval> {
+        let call_id = format!("mcp-start:{}:{name}", self.turn_id);
+        let summary = format!("Mulai server MCP '{name}'.\n{summary}");
+        Ok(tokio::select! {
+            biased;
+            _ = self.cancellation.cancelled() => Approval::Deny,
+            _ = cancel.cancelled() => Approval::Deny,
+            decision = self.broker.request(
+                &self.events,
+                &self.cancellation,
+                &call_id,
+                "mcp",
+                &summary,
+                None,
+            ) => decision,
+        })
     }
 }
 

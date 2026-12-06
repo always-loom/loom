@@ -6,5 +6,9 @@ pub mod stdio;
 pub mod tool;
 pub mod transport;
 
+pub use manager::{
+    McpApprovalHandler, McpConnector, McpManager, McpProvider, McpStartReport, ServerStatus,
+};
+
 #[cfg(test)]
 pub(crate) mod test_support;
