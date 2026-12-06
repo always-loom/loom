@@ -9,8 +9,10 @@ pub fn run(builder: &CoreBuilder) {
     print_value("Active provider", summary.active_provider.as_deref());
     print_value("Active model", summary.active_model.as_deref());
     print_paths(&summary);
+    println!("Sandbox policy: {}", summary.sandbox_policy);
     print_list("Provider", &summary.providers);
     print_list("Model", &summary.models);
+    print_list("MCP server", &summary.mcp_servers);
     println!("Secrets are not displayed; run `loom auth` to check credential status.");
 }
 

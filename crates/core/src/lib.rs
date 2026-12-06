@@ -15,7 +15,10 @@ use loom_clipboard::{
     image::encode_resized_png,
     osc52,
 };
-use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, TuiConfig};
+use loom_config::{
+    env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting, TuiConfig,
+};
+use loom_mcp::{McpManager, McpProvider};
 use loom_models::{Catalog, ModelInfo};
 use loom_platform::{dirs::loom_home, os::Os};
 use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
@@ -57,6 +60,7 @@ pub struct Core {
     store: SharedSessionStore,
     guard: Arc<dyn OutboundRequestGuard>,
     sandbox_policy: SandboxPolicy,
+    mcp: Arc<dyn McpProvider>,
     file_index: Arc<FileIndex>,
     tui_config: TuiConfig,
     config: Config,
@@ -345,7 +349,8 @@ impl Core {
             Arc::clone(&self.store),
             agent_config,
             Arc::clone(&self.guard),
-        )?;
+        )?
+        .with_mcp(Arc::clone(&self.mcp));
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = self.model.id.clone();
@@ -490,13 +495,69 @@ impl Core {
             Arc::clone(&self.store),
             agent_config,
             Arc::clone(&self.guard),
-        )?;
+        )?
+        .with_mcp(Arc::clone(&self.mcp));
         Ok(CoreSession {
             session_id,
             model: model_id.to_owned(),
             handle: spawn_session(Arc::new(runner)),
         })
     }
+}
+
+fn sandbox_policy(setting: SandboxSetting) -> SandboxPolicy {
+    match setting {
+        SandboxSetting::ReadOnly => SandboxPolicy::ReadOnly,
+        SandboxSetting::WorkspaceWrite => SandboxPolicy::WorkspaceWrite,
+        SandboxSetting::Full => SandboxPolicy::Full,
+    }
+}
+
+fn sandbox_setting_label(setting: SandboxSetting) -> &'static str {
+    match setting {
+        SandboxSetting::ReadOnly => "read-only",
+        SandboxSetting::WorkspaceWrite => "workspace-write",
+        SandboxSetting::Full => "full",
+    }
+}
+
+/// Periksa server MCP aktif dan peringatkan bila sandbox dimatikan penuh.
+fn mcp_doctor_checks(config: &Config, workspace: &Path) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+    let os = Os::current();
+    for (name, server) in &config.mcp.servers {
+        if !server.enabled {
+            continue;
+        }
+        let check = match os {
+            Some(os) => match loom_mcp::stdio::describe_server(server, workspace, os) {
+                Ok(summary) => DoctorCheck {
+                    name: format!("mcp {name}"),
+                    status: CheckStatus::Pass,
+                    detail: summary,
+                },
+                Err(error) => DoctorCheck {
+                    name: format!("mcp {name}"),
+                    status: CheckStatus::Warning,
+                    detail: error.to_string(),
+                },
+            },
+            None => DoctorCheck {
+                name: format!("mcp {name}"),
+                status: CheckStatus::Warning,
+                detail: "this operating system is not supported for MCP servers".into(),
+            },
+        };
+        checks.push(check);
+    }
+    if config.sandbox.policy == SandboxSetting::Full {
+        checks.push(DoctorCheck {
+            name: "sandbox policy".into(),
+            status: CheckStatus::Warning,
+            detail: "policy = \"full\" disables OS sandboxing for shell and MCP; use it only when needed".into(),
+        });
+    }
+    checks
 }
 
 /// Run diagnostics without opening a database or creating an HTTP provider.
@@ -520,6 +581,7 @@ impl CoreBuilder {
         let config_paths = ConfigPaths::discover(&environment, Some(&workspace_root))?;
         let config = ConfigLoader::new(config_paths.clone()).load_with_env(&environment)?;
         let data_home = Os::current().and_then(|os| loom_home(os, &environment));
+        let sandbox_policy = sandbox_policy(config.sandbox.policy);
         Ok(Self {
             config,
             config_paths,
@@ -527,7 +589,7 @@ impl CoreBuilder {
             data_home,
             provider_override: None,
             store_override: None,
-            sandbox_policy: SandboxPolicy::WorkspaceWrite,
+            sandbox_policy,
         })
     }
 
@@ -535,6 +597,7 @@ impl CoreBuilder {
     pub fn from_config(config: Config, workspace_root: impl Into<PathBuf>) -> Self {
         let workspace_root = workspace_root.into();
         let config_paths = ConfigPaths::from_roots(None, Some(&workspace_root));
+        let sandbox_policy = sandbox_policy(config.sandbox.policy);
         Self {
             config,
             config_paths,
@@ -542,7 +605,7 @@ impl CoreBuilder {
             data_home: None,
             provider_override: None,
             store_override: None,
-            sandbox_policy: SandboxPolicy::WorkspaceWrite,
+            sandbox_policy,
         }
     }
 
@@ -572,6 +635,20 @@ impl CoreBuilder {
             global_config: display_path(self.config_paths.global_config.as_deref()),
             project_config: display_path(self.config_paths.project_config.as_deref()),
             dotenv: display_path(self.config_paths.dotenv.as_deref()),
+            sandbox_policy: sandbox_setting_label(self.config.sandbox.policy).into(),
+            mcp_servers: self
+                .config
+                .mcp
+                .servers
+                .iter()
+                .map(|(name, server)| {
+                    if server.enabled {
+                        name.clone()
+                    } else {
+                        format!("{name} (disabled)")
+                    }
+                })
+                .collect(),
         }
     }
 
@@ -667,6 +744,8 @@ impl CoreBuilder {
                 detail: "this operating system is not supported".into(),
             }),
         }
+
+        checks.extend(mcp_doctor_checks(&self.config, &self.workspace_root));
 
         let active_auth = self.auth_status().into_iter().find(|status| status.active);
         let (status, detail) = match active_auth {
@@ -798,6 +877,11 @@ impl CoreBuilder {
         };
 
         let tui_config = self.config.tui.clone();
+        let mcp: Arc<dyn McpProvider> = Arc::new(McpManager::new(
+            self.config.mcp.clone(),
+            workspace_root.clone(),
+            self.sandbox_policy,
+        ));
         Ok(Core {
             file_index: Arc::new(FileIndex::new(workspace_root.clone())),
             workspace_root,
@@ -807,6 +891,7 @@ impl CoreBuilder {
             store: Arc::new(Mutex::new(store)),
             guard,
             sandbox_policy: self.sandbox_policy,
+            mcp,
             tui_config,
             config: self.config,
             clipboard: Mutex::new(NativeClipboard::new()),
@@ -826,6 +911,8 @@ pub struct ConfigSummary {
     pub global_config: Option<String>,
     pub project_config: Option<String>,
     pub dotenv: Option<String>,
+    pub sandbox_policy: String,
+    pub mcp_servers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1143,5 +1230,66 @@ provider = "ollama"
         assert_eq!(fs::read_to_string(first).unwrap(), "response");
         assert_eq!(fs::read_to_string(second).unwrap(), "another response");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn config_summary_lists_sandbox_policy_and_mcp_servers() {
+        use loom_config::McpServerConfig;
+
+        let mut config = Config::default();
+        config.sandbox.policy = SandboxSetting::ReadOnly;
+        config.mcp.servers.insert(
+            "fs".into(),
+            McpServerConfig {
+                command: Some("server".into()),
+                ..McpServerConfig::default()
+            },
+        );
+        config.mcp.servers.insert(
+            "off".into(),
+            McpServerConfig {
+                enabled: false,
+                ..McpServerConfig::default()
+            },
+        );
+        let summary = CoreBuilder::from_config(config, "/tmp").config_summary();
+        assert_eq!(summary.sandbox_policy, "read-only");
+        assert!(summary.mcp_servers.contains(&"fs".to_string()));
+        assert!(summary.mcp_servers.contains(&"off (disabled)".to_string()));
+    }
+
+    #[test]
+    fn builder_passes_the_configured_sandbox_policy() {
+        let mut config = Config::default();
+        config.sandbox.policy = SandboxSetting::ReadOnly;
+        let builder = CoreBuilder::from_config(config, "/tmp");
+        assert_eq!(builder.sandbox_policy, SandboxPolicy::ReadOnly);
+    }
+
+    #[test]
+    fn doctor_reports_an_unresolvable_mcp_command_and_full_policy_warning() {
+        use loom_config::McpServerConfig;
+
+        let temp = std::env::temp_dir();
+        let mut config = Config::default();
+        config.sandbox.policy = SandboxSetting::Full;
+        config.mcp.servers.insert(
+            "bad".into(),
+            McpServerConfig {
+                command: Some("loom-no-such-binary".into()),
+                ..McpServerConfig::default()
+            },
+        );
+        let checks = mcp_doctor_checks(&config, &temp);
+        assert!(checks.iter().any(|check| {
+            check.name.contains("bad")
+                && check.status == CheckStatus::Warning
+                && check.detail.contains("loom-no-such-binary")
+        }));
+        assert!(checks.iter().any(|check| {
+            check.name.contains("sandbox")
+                && check.status == CheckStatus::Warning
+                && check.detail.contains("full")
+        }));
     }
 }
