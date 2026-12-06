@@ -1,5 +1,6 @@
 //! Klien MCP di atas rmcp dengan nama tool yang aman dan hasil terbatas.
 
+use crate::stdio::ChildProcess;
 use crate::tool::{assign_routes, render_result, tool_definition, McpToolRoute};
 use loom_protocol::{LoomError, Result};
 use loom_tools::ToolOutput;
@@ -13,7 +14,11 @@ use rmcp::{
     RoleClient, ServiceExt,
 };
 use serde_json::{Map, Value};
+use std::{sync::Mutex, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
+
+/// Batas waktu menunggu proses anak berhenti saat shutdown.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Satu koneksi MCP aktif beserta tool yang dipublikasikannya.
 pub struct McpClient {
@@ -21,6 +26,18 @@ pub struct McpClient {
     server: String,
     tools: Vec<Tool>,
     routes: Vec<McpToolRoute>,
+    process: Mutex<Option<ChildProcess>>,
+}
+
+impl std::fmt::Debug for McpClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpClient")
+            .field("server", &self.server)
+            .field("tools", &self.tools.len())
+            .field("closed", &self.service.is_closed())
+            .finish()
+    }
 }
 
 impl McpClient {
@@ -48,6 +65,7 @@ impl McpClient {
             server,
             tools,
             routes,
+            process: Mutex::new(None),
         })
     }
 
@@ -157,8 +175,28 @@ impl McpClient {
         self.service.is_closed()
     }
 
+    /// Simpan pemilik proses agar child group dimatikan saat klien di-drop.
+    pub(crate) fn set_process(&mut self, process: ChildProcess) {
+        *self
+            .process
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(process);
+    }
+
     pub async fn shutdown(self) {
         let _ = self.service.cancel().await;
+        let process = {
+            let mut slot = self
+                .process
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            slot.take()
+        };
+        if let Some(mut process) = process {
+            let _ = process.start_kill();
+            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, process.wait_until_exit()).await;
+            process.finish_stderr().await;
+        }
     }
 }
 
