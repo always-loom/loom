@@ -44,13 +44,13 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
-| Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 3 |
+| Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
 | Gateway | `frontends/gateway` | Telegram Bot API dan Discord REST, allowlist, mode Plan | 4 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **477 tes** lulus di Linux setelah implementasi fase 4.6 dan 4.7.
+Total: **478 tes** lulus di Linux setelah implementasi fase 4.6 dan 4.7.
 `just check` (fmt, clippy `-D warnings`, dan tes workspace) lulus dengan Rust 1.100.1.
 Security menambah sembilan tes untuk konfigurasi, pemindaian kredensial, audit paralel,
 penolakan tool saat audit gagal, dan pembatasan biaya pada resume, subagent, serta fallback.

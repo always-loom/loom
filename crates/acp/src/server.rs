@@ -1,7 +1,7 @@
 //! Adapter ACP stdio untuk sesi runtime Loom.
 use crate::protocol::*;
 use agent_client_protocol::{
-    schema::ProtocolVersion, v1::ConnectionTo, Agent, Client, Error, Stdio,
+    schema::ProtocolVersion, v1::ConnectionTo, Agent, Client, ConnectTo, Error, Stdio,
 };
 use async_trait::async_trait;
 use loom_protocol::{
@@ -24,7 +24,7 @@ pub trait SessionFactory: Send + Sync + 'static {
 
 struct Session {
     handle: SessionHandle,
-    turn: Semaphore,
+    turn: Arc<Semaphore>,
     _slot: OwnedSemaphorePermit,
 }
 
@@ -40,6 +40,13 @@ fn find(sessions: &Sessions, id: &SessionId) -> Result<Arc<Session>, Error> {
 }
 
 pub async fn serve(factory: Arc<dyn SessionFactory>) -> Result<(), Error> {
+    serve_on(factory, Stdio::new()).await
+}
+
+async fn serve_on(
+    factory: Arc<dyn SessionFactory>,
+    transport: impl ConnectTo<Agent> + 'static,
+) -> Result<(), Error> {
     let sessions: Sessions = Arc::default();
     let new = sessions.clone();
     let prompt = sessions.clone();
@@ -88,7 +95,7 @@ pub async fn serve(factory: Arc<dyn SessionFactory>) -> Result<(), Error> {
                     id.clone(),
                     Arc::new(Session {
                         handle,
-                        turn: Semaphore::new(1),
+                        turn: Arc::new(Semaphore::new(1)),
                         _slot: slot,
                     }),
                 );
@@ -99,9 +106,10 @@ pub async fn serve(factory: Arc<dyn SessionFactory>) -> Result<(), Error> {
         .on_receive_request(
             async move |request: PromptRequest, responder, connection| {
                 let session = find(&prompt, &request.session_id)?;
-                let _active = session
+                let active = session
                     .turn
-                    .try_acquire()
+                    .clone()
+                    .try_acquire_owned()
                     .map_err(|_| Error::invalid_params())?;
                 let text = prompt_text(request.prompt)?;
                 let mut events = session.handle.subscribe();
@@ -110,37 +118,46 @@ pub async fn serve(factory: Arc<dyn SessionFactory>) -> Result<(), Error> {
                     .submit(Op::UserInput(UserInput::text(text)))
                     .await
                     .map_err(|_| Error::internal_error())?;
-                let result = run_prompt(
-                    &request.session_id,
-                    &session.handle,
-                    &mut events,
-                    &connection,
-                )
-                .await;
-                if result.is_err() {
-                    let _ = session.handle.submit(Op::Interrupt).await;
-                    // Konsumsi akhir turn sebelum permit dapat dipakai prompt berikutnya.
-                    let stopped = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                        loop {
-                            match events.recv().await {
-                                Ok(Event::TurnFinished { .. } | Event::ShutdownComplete)
-                                | Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                                _ => {}
+                let prompt = prompt.clone();
+                let client = connection.clone();
+                // SDK menjalankan callback secara berurutan. Pindahkan turn ke tugas koneksi
+                // agar cancel dan respons izin dapat diterima ketika turn masih berjalan.
+                connection.spawn(async move {
+                    let _active = active;
+                    let result =
+                        run_prompt(&request.session_id, &session.handle, &mut events, &client)
+                            .await;
+                    if result.is_err() {
+                        let _ = session.handle.submit(Op::Interrupt).await;
+                        // Konsumsi akhir turn sebelum permit dapat dipakai prompt berikutnya.
+                        let stopped =
+                            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                                loop {
+                                    match events.recv().await {
+                                        Ok(
+                                            Event::TurnFinished { .. } | Event::ShutdownComplete,
+                                        )
+                                        | Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                            break
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            })
+                            .await;
+                        if stopped.is_err() {
+                            if let Ok(mut sessions) = prompt.lock() {
+                                sessions.remove(&request.session_id);
                             }
+                            let _ = session.handle.submit(Op::Shutdown).await;
                         }
-                    })
-                    .await;
-                    if stopped.is_err() {
-                        prompt
-                            .lock()
-                            .map_err(|_| Error::internal_error())?
-                            .remove(&request.session_id);
-                        let _ = session.handle.submit(Op::Shutdown).await;
                     }
-                }
-                responder.respond(PromptResponse::new(
-                    result?.ok_or_else(Error::internal_error)?,
-                ))
+                    match result {
+                        Ok(Some(reason)) => responder.respond(PromptResponse::new(reason)),
+                        Ok(None) => responder.respond_with_error(Error::internal_error()),
+                        Err(error) => responder.respond_with_error(error),
+                    }
+                })
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -153,7 +170,7 @@ pub async fn serve(factory: Arc<dyn SessionFactory>) -> Result<(), Error> {
             },
             agent_client_protocol::on_receive_notification!(),
         )
-        .connect_to(Stdio::new())
+        .connect_to(transport)
         .await
 }
 
@@ -325,5 +342,81 @@ mod tests {
             "halo"
         );
         assert!(prompt_text(Vec::new()).is_err());
+    }
+
+    struct WaitingTurn(Arc<tokio::sync::Notify>);
+
+    #[async_trait]
+    impl loom_runtime::TurnRunner for WaitingTurn {
+        async fn run_turn(
+            &self,
+            context: loom_runtime::TurnContext,
+            _: UserInput,
+        ) -> loom_protocol::Result<()> {
+            self.0.notify_one();
+            context.cancel.cancelled().await;
+            Ok(())
+        }
+    }
+
+    struct TestFactory {
+        root: PathBuf,
+        started: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl SessionFactory for TestFactory {
+        fn workspace(&self) -> &Path {
+            &self.root
+        }
+
+        async fn create(&self) -> loom_protocol::Result<(String, SessionHandle)> {
+            let runner = Arc::new(WaitingTurn(self.started.clone()));
+            Ok(("sesi-uji".into(), loom_runtime::spawn_session(runner)))
+        }
+    }
+
+    #[tokio::test]
+    async fn receives_cancel_while_prompt_is_running() {
+        use agent_client_protocol::Channel;
+        use std::time::Duration;
+
+        let (agent_transport, client_transport) = Channel::duplex();
+        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let factory = Arc::new(TestFactory {
+            root: root.clone(),
+            started: started.clone(),
+        });
+        let agent = tokio::spawn(serve_on(factory, agent_transport));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            Client
+                .v1()
+                .connect_with(client_transport, async move |connection| {
+                    connection
+                        .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    let session = connection
+                        .send_request(NewSessionRequest::new(root))
+                        .block_task()
+                        .await?;
+                    let session_id = session.session_id;
+                    let prompt = connection.send_request(PromptRequest::new(
+                        session_id.clone(),
+                        vec![ContentBlock::Text(TextContent::new("uji cancel"))],
+                    ));
+                    started.notified().await;
+                    connection.send_notification(CancelNotification::new(session_id))?;
+                    let response = prompt.block_task().await?;
+                    assert_eq!(response.stop_reason, StopReason::Cancelled);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            agent.await.unwrap().unwrap();
+        })
+        .await
+        .expect("ACP harus menerima cancel saat turn berlangsung");
     }
 }
