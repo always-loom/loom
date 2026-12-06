@@ -1,6 +1,6 @@
 //! Manajemen siklus hidup server MCP: state, approval, definisi, dan eksekusi.
 
-use crate::{client::McpClient, stdio::StdioConnector};
+use crate::{client::McpClient, transport::DefaultConnector};
 use async_trait::async_trait;
 use loom_config::{McpServerConfig, McpSettings};
 use loom_permission::PermissionRequest;
@@ -126,10 +126,7 @@ pub struct McpManager {
 
 impl McpManager {
     pub fn new(settings: McpSettings, workspace: PathBuf, policy: SandboxPolicy) -> Self {
-        let connector: Arc<dyn McpConnector> = match Os::current() {
-            Some(os) => Arc::new(StdioConnector::new(os)),
-            None => Arc::new(UnsupportedConnector),
-        };
+        let connector: Arc<dyn McpConnector> = Arc::new(DefaultConnector::new(Os::current()));
         Self::with_connector(settings, workspace, policy, connector)
     }
 
@@ -452,6 +449,9 @@ impl McpProvider for McpManager {
 }
 
 fn approval_summary(description: &str, config: &McpServerConfig, policy: SandboxPolicy) -> String {
+    if config.url.is_some() {
+        return format!("{description}\nsandbox: not applicable (in-process HTTP client)");
+    }
     let env = if config.env.is_empty() {
         "none".to_string()
     } else {
@@ -468,36 +468,6 @@ fn policy_label(policy: SandboxPolicy) -> &'static str {
         SandboxPolicy::ReadOnly => "read-only",
         SandboxPolicy::WorkspaceWrite => "workspace-write",
         SandboxPolicy::Full => "full",
-    }
-}
-
-/// Konektor pengganti pada OS yang tidak didukung; start selalu gagal dengan jelas.
-struct UnsupportedConnector;
-
-#[async_trait]
-impl McpConnector for UnsupportedConnector {
-    fn describe(
-        &self,
-        _name: &str,
-        _config: &McpServerConfig,
-        _workspace: &Path,
-    ) -> Result<String> {
-        Err(LoomError::Config(
-            "this operating system is not supported for MCP servers".into(),
-        ))
-    }
-
-    async fn connect(
-        &self,
-        _name: &str,
-        _config: &McpServerConfig,
-        _workspace: &Path,
-        _policy: SandboxPolicy,
-        _cancel: &CancellationToken,
-    ) -> Result<McpClient> {
-        Err(LoomError::Config(
-            "this operating system is not supported for MCP servers".into(),
-        ))
     }
 }
 
@@ -602,6 +572,31 @@ mod tests {
         }
     }
 
+    struct HangingConnector;
+
+    #[async_trait]
+    impl McpConnector for HangingConnector {
+        fn describe(
+            &self,
+            _name: &str,
+            _config: &McpServerConfig,
+            _workspace: &Path,
+        ) -> Result<String> {
+            Ok("command hanging".into())
+        }
+
+        async fn connect(
+            &self,
+            _name: &str,
+            _config: &McpServerConfig,
+            _workspace: &Path,
+            _policy: SandboxPolicy,
+            _cancel: &CancellationToken,
+        ) -> Result<McpClient> {
+            std::future::pending::<Result<McpClient>>().await
+        }
+    }
+
     struct FakeApproval {
         calls: Mutex<Vec<String>>,
         deny: Vec<String>,
@@ -644,7 +639,11 @@ mod tests {
         }
     }
 
-    fn manager_with(names: &[&str], connector: Arc<FakeConnector>, temp: &TempDir) -> McpManager {
+    fn manager_with(
+        names: &[&str],
+        connector: Arc<dyn McpConnector>,
+        temp: &TempDir,
+    ) -> McpManager {
         let mut servers = BTreeMap::new();
         for name in names {
             let mut config = McpServerConfig::default();
@@ -666,6 +665,33 @@ mod tests {
             .await
             .unwrap();
         manager
+    }
+
+    #[test]
+    fn http_approval_summary_marks_the_sandbox_as_not_applicable() {
+        let mut config = McpServerConfig::default();
+        config.url = Some("https://mcp.example.com/mcp".into());
+        let summary = approval_summary("transport http", &config, SandboxPolicy::ReadOnly);
+        assert!(summary.contains("not applicable"), "{summary}");
+        assert!(!summary.contains("env keys"), "{summary}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hanging_start_times_out_and_is_not_retried() {
+        let temp = TempDir::new();
+        let manager = manager_with(&["slow"], Arc::new(HangingConnector), &temp);
+        let report = manager
+            .ensure_started(&FakeApproval::allowing(), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(report.failed[0].1.contains("did not start within"));
+        assert_eq!(manager.status("slow"), Some("failed"));
+
+        let report = manager
+            .ensure_started(&FakeApproval::allowing(), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(report.is_empty());
     }
 
     #[tokio::test]

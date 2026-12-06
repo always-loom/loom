@@ -33,3 +33,4 @@ command-group = { workspace = true, features = ["with-tokio"] }
 
 [dev-dependencies]
 rmcp = { workspace = true, features = ["server"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
