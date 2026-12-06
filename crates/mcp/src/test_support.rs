@@ -130,3 +130,26 @@ pub(crate) async fn duplex_client(name: &str) -> (McpClient, tokio::task::JoinHa
         .expect("client should connect to the in-memory server");
     (client, server)
 }
+
+/// Klien yang servernya berhenti setelah handshake, untuk menguji penarikan tool.
+pub(crate) async fn closing_client(name: &str) -> McpClient {
+    let (client_side, server_side) = tokio::io::duplex(16 * 1024);
+    let (client_read, client_write) = tokio::io::split(client_side);
+    let (server_read, server_write) = tokio::io::split(server_side);
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let transport = AsyncRwTransport::new_server(server_read, server_write);
+        match TestServer.serve(transport).await {
+            Ok(running) => {
+                let _ = stopped.await;
+                let _ = running.cancel().await;
+            }
+            Err(error) => panic!("test server failed to start: {error}"),
+        }
+    });
+    let client = McpClient::connect_io(name, client_read, client_write)
+        .await
+        .expect("client should connect to the in-memory server");
+    let _ = stop.send(());
+    client
+}

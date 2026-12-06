@@ -90,6 +90,14 @@ impl McpClient {
         self.routes.iter().any(|route| route.qualified == qualified)
     }
 
+    /// Nama tool asli di server untuk nama yang sudah dipetakan.
+    pub fn original_name(&self, qualified: &str) -> Option<&str> {
+        self.routes
+            .iter()
+            .find(|route| route.qualified == qualified)
+            .map(|route| route.original.as_str())
+    }
+
     pub async fn call(
         &self,
         qualified: &str,
@@ -104,7 +112,7 @@ impl McpClient {
                 name: qualified.to_string(),
                 message: format!("MCP server '{}' does not provide this tool", self.server),
             })?;
-        if self.service.is_closed() {
+        if self.is_closed() {
             return Err(closed_error(&self.server, qualified));
         }
         let arguments = arguments_object(qualified, arguments)?;
@@ -171,8 +179,9 @@ impl McpClient {
             .map_err(|error| request_error(&self.server, "resources/read", error))
     }
 
+    /// True bila service dihentikan atau transport ke server sudah tertutup.
     pub fn is_closed(&self) -> bool {
-        self.service.is_closed()
+        self.service.is_closed() || self.service.is_transport_closed()
     }
 
     /// Simpan pemilik proses agar child group dimatikan saat klien di-drop.

@@ -169,7 +169,7 @@ impl ToolContext {
         self.authorize_permission_preview(request, diff).await
     }
 
-    pub(crate) async fn authorize_permission(&self, request: PermissionRequest) -> Result<()> {
+    pub async fn authorize_permission(&self, request: PermissionRequest) -> Result<()> {
         self.authorize_permission_preview(request, None).await
     }
 
@@ -628,6 +628,18 @@ mod tests {
 
         assert_eq!(output.text, "a");
         assert!(output.truncated);
+    }
+
+    #[tokio::test]
+    async fn full_policy_allows_a_command_without_an_approval_handler() {
+        let temp = test_support::TempDir::new();
+        let context = ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_sandbox_policy(SandboxPolicy::Full);
+        context
+            .authorize_permission(PermissionRequest::command("test", "echo hi"))
+            .await
+            .unwrap();
     }
 }
 
