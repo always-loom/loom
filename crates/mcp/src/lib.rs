@@ -3,4 +3,5 @@ pub mod client;
 pub mod http;
 pub mod manager;
 pub mod stdio;
+pub mod tool;
 pub mod transport;
