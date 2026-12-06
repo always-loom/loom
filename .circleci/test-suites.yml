@@ -1,0 +1,5 @@
+name: rust workspace
+discover: python3 .circleci/cargo-tests.py discover
+run: python3 .circleci/cargo-tests.py run "<< outputs.junit >>"
+outputs:
+  junit: target/circleci-test-results/junit.xml

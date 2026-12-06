@@ -1,0 +1,40 @@
+version: 2.1
+
+functions:
+  setup-rust: github.com/circleci-functions/setup-rust@v0.1.0
+  setup-python: github.com/circleci-functions/setup-python@v0.5.0
+
+jobs:
+  workspace:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - setup-rust:
+          with:
+            rust-src-dir: "."
+      - setup-python:
+          with:
+            python-version: "3.14"
+      - run:
+          name: Fetch Cargo dependencies
+          command: cargo fetch --locked
+      - run:
+          name: Build workspace
+          command: cargo build --workspace --all-targets --locked
+      - run:
+          name: Test workspace
+          command: circleci testsuite run "rust workspace"
+      - store_test_results:
+          path: target/circleci-test-results
+      - run:
+          name: Check formatting
+          command: cargo fmt --all -- --check
+      - run:
+          name: Lint workspace
+          command: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+workflows:
+  main:
+    jobs:
+      - workspace
