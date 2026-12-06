@@ -32,6 +32,7 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
 | Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, resolusi custom command (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 19 |
+| Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
 | CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 6 |
@@ -40,8 +41,8 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **415 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
-hooks + custom commands 3.4, dan plugin/marketplace/installer 3.5, dikonfirmasi dengan `just check`
+Total: **425 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
+hooks + custom commands 3.4, plugin/marketplace/installer 3.5, dan checkpoint 4.1, dikonfirmasi dengan `just check`
 (fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) dengan Rust 1.100.1.
 Hooks 3.4 menambah 10 tes `loom-hooks` (dispatch, matcher glob, deny `before_tool`, timeout,
 payload, pelaporan kegagalan) dan custom command menambah 7 tes `loom-commands` (frontmatter,
@@ -51,6 +52,12 @@ pencarian), 5 tes plugin (manifest, loader skills/commands/MCP/hook, traversal, 
 3 tes installer (path lokal, lockfile, uninstall, approval remote), dan 1 tes core (plugin
 menyuntikkan skill/command ke builder); `loom plugin` dan `loom plugin marketplace` juga
 berhasil diuji end-to-end dengan fixture lokal dan marketplace.
+Fase 4.1 menambah 10 tes: 5 tes integrasi `loom-checkpoint` (undo/rewind, resolve id/prefix/indeks,
+no-op, CRLF/BOM/exec/symlink, nama newline + `.git` bersarang), 4 unit `loom-tools` untuk tool
+`checkpoint` (save/list/undo/rewind dan target wajib untuk rewind), serta 1 tes integrasi `loom-core`
+(tool `write` otomatis ter-checkpoint, `/undo` kembali ke v1, `/rewind` ke checkpoint lama). Shadow
+repo berada di `<LOOM_HOME>/checkpoints/<hash>/repo`; `git` wajib, file `.gitignore` tidak dikelola, dan
+undo/rewind menghapus file untracked yang tidak di-ignore.
 MCP 3.1a menambah 22 tes `loom-mcp`, 5 tes resolver platform, 4 tes config, 1 tes policy tool,
 4 tes integrasi agent, dan 3 tes core; total bertambah 39 dari 248. MCP 3.1b menambah 21 tes:
 9 tes config (URL/header/token/redaksi), 11 tes `loom-mcp` (transport HTTP, dispatcher, timeout start),

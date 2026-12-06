@@ -113,7 +113,18 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
 - [x] **3.5 plugin + marketplace + installer**: manifest plugin, `hook_bridge`, `marketplace.json`, install via git/npx/path, pin revisi, `loom.lock`, uninstall, approval sumber remote, dan integrasi core (skills/command/MCP/hook). Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang. Batas: `npx` memakai `npm pack` + `tar` (perlu Node/npm/tar), marketplace lokal saja (`add` menerima path, bukan clone URL otomatis), dan native Windows/macOS belum diuji.
 
 ## Fase 4 — Fitur lanjutan
-- [ ] 4.1 `checkpoint` (shadow git repo) + `/undo` `/rewind`
+- [x] **4.1 checkpoint** (shadow git repo) + `/undo` `/rewind`: `crates/checkpoint` membuat bare Git repo di
+      `<LOOM_HOME>/checkpoints/<hash workspace>/repo`, menyimpan snapshot penuh file non-ignored (metadata,
+      symlink, CRLF/BOM, nama file aneh), dan memulihkan lewat `checkout -f`/`read-tree` plus penghapusan
+      path/file untracked. `undo` mengembalikan checkpoint terbaru; `rewind` menerima id, prefix, potongan
+      pesan, atau indeks 1-based terbaru→terlama; angka memakai `--all` sehingga checkpoint tetap terjaga
+      setelah rewind. Tool `checkpoint` (`save`/`list`/`undo`/`rewind`) dan command `/undo` `/rewind` terhubung
+      ke core; hook `before_tool` mengambil snapshot otomatis sebelum tool non-read-only, gagal = tool ditolak.
+      Batas: `git` wajib di PATH (tanpa git checkpoint tidak tersedia dan `/doctor` Fail); file di `.gitignore`
+      tidak disnapshot/dipulihkan; undo/rewind destruktif untuk file untracked yang tidak di-ignore. Tes:
+      5 integrasi `loom-checkpoint` (undo/rewind, resolve id/prefix/indeks, no-op, metadata, nama aneh),
+      4 unit `loom-tools` (`save`/`list`/`undo`/`rewind` + target wajib), dan 1 tes integrasi `loom-core`
+      (write tool otomatis ter-checkpoint, undo kembali ke v1, rewind ke checkpoint lama).
 - [ ] 4.2 subagent paralel (`agent/subagent`, `parallel`, tool `task`, git worktree opsional)
 - [ ] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
 - [ ] 4.4 `provider/router`, `fallback`, `cache` (prompt caching)
