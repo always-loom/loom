@@ -4,6 +4,23 @@ functions:
   setup-rust: github.com/circleci-functions/setup-rust@v0.1.0
   setup-python: github.com/circleci-functions/setup-python@v0.5.0
 
+commands:
+  native-workspace-checks:
+    steps:
+      - checkout
+      - setup-rust:
+          with:
+            rust-src-dir: "."
+      - run:
+          name: Check formatting
+          command: cargo fmt --all -- --check
+      - run:
+          name: Lint workspace
+          command: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run:
+          name: Test workspace
+          command: cargo test --workspace --locked
+
 jobs:
   workspace:
     docker:
@@ -34,7 +51,24 @@ jobs:
           name: Lint workspace
           command: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  workspace-macos:
+    macos:
+      xcode: "27.3.0"
+    resource_class: m4pro.medium
+    steps:
+      - native-workspace-checks
+
+  workspace-windows:
+    machine:
+      image: windows-server-2022-gui:current
+      shell: powershell.exe -ExecutionPolicy Bypass
+    resource_class: windows.medium
+    steps:
+      - native-workspace-checks
+
 workflows:
   main:
     jobs:
       - workspace
+      - workspace-macos
+      - workspace-windows
