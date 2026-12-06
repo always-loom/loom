@@ -7,7 +7,7 @@
 - Estimasi token, pemilihan riwayat, dan input ringkasan compaction: crates/prompt/compaction.rs
 - Session SQLite (CRUD, pesan, usage, migrasi v1-v3): crates/session/src/store.rs + migrations.rs
 - Pencarian FTS5, estimasi biaya, resume, ekspor JSON: crates/session/{history,cost,resume,export}.rs
-- Prompt caching: crates/provider/cache.rs
+- Prompt caching: crates/provider/src/{cache,anthropic,openai}.rs
 - Router model & fallback: crates/provider/router.rs, fallback.rs
 - Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)

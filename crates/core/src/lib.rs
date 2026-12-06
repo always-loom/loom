@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use loom_agent::{
     AgentConfig, AgentMode, AgentRunner, HookObserver, HookOutcome, HookRequest,
-    OutboundRequestGuard, SharedSessionStore,
+    OutboundRequestGuard, SessionBudget, SharedSessionStore,
 };
 use loom_attachments::{
     detect::{detect, AttachmentKind},
@@ -25,15 +25,16 @@ use loom_config::{
 };
 use loom_hooks::HookRunner;
 use loom_mcp::{McpManager, McpProvider};
-use loom_models::{Catalog, ModelInfo};
+use loom_memory::{store::MemoryStore, writer::MemoryTool};
 use loom_platform::{dirs::loom_home, os::Os};
 use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
 use loom_provider::{
-    anthropic::AnthropicProvider, openai::OpenAiProvider, LlmProvider, ProviderRegistry,
+    router::{ModelRoute, ModelRouter},
+    LlmProvider,
 };
 use loom_runtime::{spawn_session, CancellationToken, SessionHandle};
 use loom_sandbox::SandboxPolicy;
-use loom_security::secrets::SecretScanner;
+use loom_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
 use loom_session::{NewSession, SessionError, SessionStore};
 use loom_skills::{SkillIndex, SkillRoot};
 use loom_tools::{
@@ -57,6 +58,7 @@ pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
+pub use loom_memory::store::MemoryNote;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
@@ -64,19 +66,20 @@ static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
 /// Core components ready to create agent sessions.
 pub struct Core {
     workspace_root: PathBuf,
-    model: ModelInfo,
-    provider: Arc<dyn LlmProvider>,
+    router: ModelRouter,
     tools: Arc<ToolRegistry>,
     skills: Arc<SkillIndex>,
     commands: Arc<CommandIndex>,
     hooks: Option<Arc<dyn HookObserver>>,
     store: SharedSessionStore,
+    memory: Option<MemoryStore>,
     guard: Arc<dyn OutboundRequestGuard>,
+    audit_log: Option<AuditLog>,
+    budget: Option<SessionBudget>,
     sandbox_policy: SandboxPolicy,
     mcp: Arc<dyn McpProvider>,
     file_index: Arc<FileIndex>,
     tui_config: TuiConfig,
-    config: Config,
     clipboard: Mutex<NativeClipboard>,
     doctor_report: Vec<DoctorCheck>,
     checkpoint: Option<Arc<CheckpointStore>>,
@@ -108,7 +111,7 @@ pub struct ResumedCoreSession {
 /// Runtime session used by the REPL and one-shot execution.
 pub struct CoreSession {
     session_id: String,
-    model: String,
+    route: ModelRoute,
     handle: SessionHandle,
 }
 
@@ -118,7 +121,11 @@ impl CoreSession {
     }
 
     pub fn model_id(&self) -> &str {
-        &self.model
+        &self.route.model.id
+    }
+
+    pub fn model_supports_images(&self) -> bool {
+        self.route.capabilities().images
     }
 
     pub fn handle(&self) -> &SessionHandle {
@@ -158,12 +165,12 @@ impl Core {
     }
 
     pub fn model_supports_images(&self) -> bool {
-        self.model.supports_images && self.provider.capabilities().images
+        self.router.default_route().capabilities().images
     }
 
     /// Whether the active model and provider can accept inline document attachments (e.g. PDFs).
     pub fn model_supports_pdf(&self) -> bool {
-        self.model.supports_pdf && self.provider.capabilities().pdf
+        self.router.default_route().capabilities().pdf
     }
 
     /// Prepare `@path` mentions in `text` as attachments.
@@ -171,6 +178,23 @@ impl Core {
     /// Large or unreadable files are reported as warnings and skipped; the remaining mentions stay
     /// available to the agent as plain text so it can read them with a tool.
     pub fn prepare_mentions(&self, text: &str) -> (Vec<Attachment>, Vec<String>) {
+        self.prepare_mentions_for_route(self.router.default_route(), text)
+    }
+
+    pub fn prepare_session_mentions(
+        &self,
+        session: &CoreSession,
+        text: &str,
+    ) -> (Vec<Attachment>, Vec<String>) {
+        self.prepare_mentions_for_route(&session.route, text)
+    }
+
+    fn prepare_mentions_for_route(
+        &self,
+        route: &ModelRoute,
+        text: &str,
+    ) -> (Vec<Attachment>, Vec<String>) {
+        let capabilities = route.capabilities();
         let limits = AttachmentLimits::default();
         let mut attachments = Vec::new();
         let mut warnings = Vec::new();
@@ -180,10 +204,8 @@ impl Core {
             }
             match loom_attachments::prepare_file(&path, &self.workspace_root, &limits) {
                 Ok(prepared) => {
-                    let attachment = self.attachment_from_prepared(prepared);
-                    if matches!(attachment, Attachment::Image { .. })
-                        && !self.model_supports_images()
-                    {
+                    let attachment = map_prepared_attachment(prepared, capabilities.pdf);
+                    if matches!(attachment, Attachment::Image { .. }) && !capabilities.images {
                         warnings.push(format!(
                             "Skipped attachment {}: the active model does not accept images",
                             path.display()
@@ -200,11 +222,15 @@ impl Core {
         (attachments, warnings)
     }
 
-    fn attachment_from_prepared(&self, prepared: PreparedAttachment) -> Attachment {
-        map_prepared_attachment(prepared, self.model_supports_pdf())
+    pub fn tui_doctor_report(&self) -> Vec<DoctorCheck> {
+        self.tui_doctor_with_image_support(self.model_supports_images())
     }
 
-    pub fn tui_doctor_report(&self) -> Vec<DoctorCheck> {
+    pub fn tui_session_doctor_report(&self, session: &CoreSession) -> Vec<DoctorCheck> {
+        self.tui_doctor_with_image_support(session.model_supports_images())
+    }
+
+    fn tui_doctor_with_image_support(&self, supports_images: bool) -> Vec<DoctorCheck> {
         let mut checks = self.doctor_report.clone();
         let environment = std::env::vars().collect::<HashMap<_, _>>();
         let terminal_environment = environment
@@ -266,12 +292,12 @@ impl Core {
         });
         checks.push(DoctorCheck {
             name: "image input".into(),
-            status: if self.model_supports_images() {
+            status: if supports_images {
                 CheckStatus::Pass
             } else {
                 CheckStatus::Warning
             },
-            detail: if self.model_supports_images() {
+            detail: if supports_images {
                 "the active model accepts image attachments".into()
             } else {
                 "the active model is not configured to accept image attachments".into()
@@ -416,24 +442,11 @@ impl Core {
     /// Create a new session and store its metadata before accepting input.
     pub async fn new_session(&self, title: Option<String>) -> Result<CoreSession> {
         let session_id = next_session_id()?;
-        let mut agent_config =
-            AgentConfig::new(&session_id, &self.workspace_root, self.model.clone());
-        agent_config.sandbox_policy = self.sandbox_policy;
-        agent_config.mode = AgentMode::Build;
-        let runner = AgentRunner::new(
-            Arc::clone(&self.provider),
-            Arc::clone(&self.tools),
-            Arc::clone(&self.store),
-            agent_config,
-            Arc::clone(&self.guard),
-        )?
-        .with_mcp(Arc::clone(&self.mcp))
-        .with_skills(Arc::clone(&self.skills))
-        .with_hooks(self.hooks.clone());
+        let route = self.router.default_route().clone();
+        let runner = self.session_runner(&session_id, &route)?;
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
-        let model_id = self.model.id.clone();
-        let current_model = model_id.clone();
+        let model_id = route.model.id.clone();
         let store = Arc::clone(&self.store);
         let record_id = session_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -454,16 +467,14 @@ impl Core {
 
         Ok(CoreSession {
             session_id,
-            model: current_model,
+            route,
             handle: spawn_session(Arc::new(runner)),
         })
     }
 
     /// Model identifiers available from the active configuration.
     pub fn available_models(&self) -> Vec<String> {
-        let mut models = self.config.models.keys().cloned().collect::<Vec<_>>();
-        models.sort();
-        models
+        self.router.model_ids()
     }
 
     /// List saved sessions, newest first.
@@ -506,13 +517,13 @@ impl Core {
             .session
             .model
             .clone()
-            .unwrap_or_else(|| self.model.id.clone());
+            .unwrap_or_else(|| self.router.default_route().model.id.clone());
         let messages = resumed
             .messages
             .into_iter()
             .map(|stored| stored.message)
             .collect();
-        let session = self.open_session(session_id.to_owned(), &model_id).await?;
+        let session = self.open_session(session_id.to_owned(), &model_id)?;
         Ok(ResumedCoreSession {
             session,
             model: model_id,
@@ -526,8 +537,9 @@ impl Core {
         session_id: &str,
         model_id: &str,
     ) -> Result<CoreSession> {
-        let session = self.open_session(session_id.to_owned(), model_id).await?;
-        self.record_session_model(session_id, model_id).await?;
+        let session = self.open_session(session_id.to_owned(), model_id)?;
+        self.record_session_model(session_id, session.model_id())
+            .await?;
         Ok(session)
     }
 
@@ -551,25 +563,26 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    async fn open_session(&self, session_id: String, model_id: &str) -> Result<CoreSession> {
-        let model = if model_id == self.model.id {
-            self.model.clone()
-        } else {
-            Catalog::from_config(&self.config)
-                .get(model_id)
-                .cloned()
-                .ok_or_else(|| LoomError::Config(format!("model '{model_id}' is not registered")))?
-        };
-        let provider = if model.id == self.model.id {
-            Arc::clone(&self.provider)
-        } else {
-            build_provider(&self.config, &model.provider)?
-        };
-        let mut agent_config = AgentConfig::new(&session_id, &self.workspace_root, model);
+    fn open_session(&self, session_id: String, model_id: &str) -> Result<CoreSession> {
+        let route = self.router.route(model_id)?;
+        let runner = self.session_runner(&session_id, &route)?;
+        Ok(CoreSession {
+            session_id,
+            route,
+            handle: spawn_session(Arc::new(runner)),
+        })
+    }
+
+    fn session_runner(&self, session_id: &str, route: &ModelRoute) -> Result<AgentRunner> {
+        let mut agent_config =
+            AgentConfig::new(session_id, &self.workspace_root, route.model.clone());
+        agent_config.fallbacks = self.router.fallbacks(&route.model.id);
+        agent_config.audit_log = self.audit_log.clone();
+        agent_config.budget = self.budget.clone();
         agent_config.sandbox_policy = self.sandbox_policy;
         agent_config.mode = AgentMode::Build;
-        let runner = AgentRunner::new(
-            provider,
+        Ok(AgentRunner::new(
+            Arc::clone(&route.provider),
             Arc::clone(&self.tools),
             Arc::clone(&self.store),
             agent_config,
@@ -577,12 +590,8 @@ impl Core {
         )?
         .with_mcp(Arc::clone(&self.mcp))
         .with_skills(Arc::clone(&self.skills))
-        .with_hooks(self.hooks.clone());
-        Ok(CoreSession {
-            session_id,
-            model: model_id.to_owned(),
-            handle: spawn_session(Arc::new(runner)),
-        })
+        .with_memory(self.memory.clone())
+        .with_hooks(self.hooks.clone()))
     }
 }
 
@@ -774,10 +783,43 @@ impl CoreBuilder {
     /// Daftar tool yang sudah terdaftar, termasuk custom tool dari konfigurasi.
     pub fn tool_registry(&self) -> Result<Arc<ToolRegistry>> {
         let skills = self.skills_index()?;
-        Ok(Arc::new(Self::register_custom_tools(
-            ToolRegistry::with_skills(skills)?,
-            &self.config.custom_tools.tools,
-        )?))
+        let memory = self.configured_memory()?;
+        Ok(Arc::new(
+            self.registry_with_skills(skills, memory.as_ref())?,
+        ))
+    }
+
+    fn registry_with_skills(
+        &self,
+        skills: Arc<SkillIndex>,
+        memory: Option<&MemoryStore>,
+    ) -> Result<ToolRegistry> {
+        let mut registry = ToolRegistry::with_skills(skills)?;
+        if let Some(memory) = memory {
+            registry.register(MemoryTool::new(memory.clone())?)?;
+        }
+        Self::register_custom_tools(registry, &self.config.custom_tools.tools)
+    }
+
+    fn configured_memory(&self) -> Result<Option<MemoryStore>> {
+        self.data_home
+            .as_deref()
+            .map(|home| MemoryStore::new(home, &self.workspace_root))
+            .transpose()
+    }
+
+    pub fn memory_notes(&self) -> Result<Vec<MemoryNote>> {
+        self.memory_store()?.list()
+    }
+
+    pub fn forget_memory(&self, id: i64) -> Result<bool> {
+        self.memory_store()?.forget(id)
+    }
+
+    fn memory_store(&self) -> Result<MemoryStore> {
+        self.configured_memory()?.ok_or_else(|| {
+            LoomError::Config("memory requires a data directory; set LOOM_HOME".into())
+        })
     }
 
     /// Tambahkan custom tool ke registry yang sudah ada; nama harus unik.
@@ -1029,6 +1071,7 @@ impl CoreBuilder {
     }
 
     pub fn build(self) -> Result<Core> {
+        self.config.security.validate()?;
         let doctor_report = self.doctor_report();
         let workspace_root = fs::canonicalize(&self.workspace_root).map_err(|error| {
             LoomError::Config(format!(
@@ -1050,30 +1093,17 @@ impl CoreBuilder {
             None => (None, None),
         };
 
-        let model_id = self
+        let router = ModelRouter::from_config(&self.config, self.provider_override.clone())?;
+        let budget = self
             .config
-            .active_model
-            .as_deref()
-            .ok_or_else(|| LoomError::Config("no model selected; run `loom config`".into()))?;
-        let model = Catalog::from_config(&self.config)
-            .get(model_id)
-            .cloned()
-            .ok_or_else(|| {
-                LoomError::Config(format!(
-                    "active model '{model_id}' is not registered in the configuration"
-                ))
-            })?;
-        let provider_id = self
-            .config
-            .active_provider
-            .as_deref()
-            .unwrap_or(&model.provider);
-        if provider_id != model.provider {
-            return Err(LoomError::Config(format!(
-                "active provider '{provider_id}' does not match model '{}'",
-                model.id
-            )));
-        }
+            .security
+            .max_session_cost_usd
+            .map(CostLimit::new)
+            .transpose()?
+            .map(|limit| SessionBudget {
+                limit,
+                catalog: router.catalog(),
+            });
         let skills = self.skills_index()?;
         let commands = self.command_index()?;
         let mut hook_configs = self.config.hooks.clone();
@@ -1097,26 +1127,34 @@ impl CoreBuilder {
             let runner = HookRunner::new(hook_configs)?;
             Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
         };
-        let mut registry = Self::register_custom_tools(
-            ToolRegistry::with_skills(Arc::clone(&skills))?,
-            &self.config.custom_tools.tools,
-        )?;
+        let memory = self.configured_memory()?;
+        let mut registry = self.registry_with_skills(Arc::clone(&skills), memory.as_ref())?;
         if let Some(checkpoint) = &checkpoint {
             registry.register(CheckpointTool::new(StoreCheckpointApi(Arc::clone(
                 checkpoint,
             ))))?;
         }
         let tools = Arc::new(registry);
-        let provider = match self.provider_override {
-            Some(provider) => provider,
-            None => build_provider(&self.config, provider_id)?,
-        };
-        let mut providers = ProviderRegistry::new();
-        providers.register(provider_id, provider)?;
-        let provider = providers.for_model(&model)?;
-        let guard = Arc::new(SecretRequestGuard {
-            scanner: SecretScanner::new()?,
-        });
+        let scanner = Arc::new(
+            SecretScanner::new()?.with_known_secrets(
+                self.config
+                    .providers
+                    .values()
+                    .filter_map(|provider| provider.api_key())
+                    .chain(
+                        self.config
+                            .mcp
+                            .servers
+                            .values()
+                            .filter_map(|server| server.bearer_token()),
+                    ),
+            ),
+        );
+        let audit_log = data_home
+            .as_deref()
+            .filter(|_| self.config.security.audit_log)
+            .map(|home| AuditLog::new(home.join("audit.jsonl"), Arc::clone(&scanner)));
+        let guard = Arc::new(SecretRequestGuard { scanner });
         let oauth_root = self.data_home.as_deref().map(|home| home.join("mcp-oauth"));
         let store = match self.store_override {
             Some(store) => store,
@@ -1150,18 +1188,19 @@ impl CoreBuilder {
         Ok(Core {
             file_index: Arc::new(FileIndex::new(workspace_root.clone())),
             workspace_root,
-            model,
-            provider,
+            router,
             tools,
             skills,
             commands,
             hooks,
             store: Arc::new(Mutex::new(store)),
+            memory,
             guard,
+            audit_log,
+            budget,
             sandbox_policy: self.sandbox_policy,
             mcp,
             tui_config,
-            config: self.config,
             clipboard: Mutex::new(NativeClipboard::new()),
             doctor_report,
             checkpoint,
@@ -1210,7 +1249,7 @@ pub struct DoctorCheck {
 }
 
 struct SecretRequestGuard {
-    scanner: SecretScanner,
+    scanner: Arc<SecretScanner>,
 }
 
 #[async_trait]
@@ -1218,11 +1257,7 @@ impl OutboundRequestGuard for SecretRequestGuard {
     async fn sanitize(&self, request: ChatRequest) -> Result<ChatRequest> {
         let is_user_input =
             request.messages.len() == 1 && request.messages[0].role == loom_protocol::Role::User;
-        if request
-            .messages
-            .iter()
-            .any(|message| self.scanner.message_contains_secret(message))
-        {
+        if self.scanner.request_contains_secret(&request) {
             let message = if is_user_input {
                 "input was blocked because a credential pattern was detected and was not stored"
             } else {
@@ -1231,78 +1266,6 @@ impl OutboundRequestGuard for SecretRequestGuard {
             return Err(LoomError::Provider(message.into()));
         }
         Ok(request)
-    }
-}
-
-fn build_provider(config: &Config, provider_id: &str) -> Result<Arc<dyn LlmProvider>> {
-    let provider_config = config.providers.get(provider_id).ok_or_else(|| {
-        LoomError::Config(format!(
-            "provider '{provider_id}' was not found in the [providers] table"
-        ))
-    })?;
-    let api_key = provider_config.api_key().map(str::to_owned);
-    match provider_id {
-        "anthropic" => {
-            let api_key = api_key.ok_or_else(|| {
-                LoomError::Config(format!(
-                    "Anthropic API key is unavailable; set {}",
-                    provider_config
-                        .api_key_env
-                        .as_deref()
-                        .unwrap_or("ANTHROPIC_API_KEY")
-                ))
-            })?;
-            let mut provider = AnthropicProvider::new(api_key)?;
-            if let Some(base_url) = provider_config.base_url.as_deref() {
-                provider = provider.with_endpoint(anthropic_endpoint(base_url));
-            }
-            Ok(Arc::new(provider))
-        }
-        "openai" => {
-            let mut provider = OpenAiProvider::new(api_key)?;
-            if let Some(base_url) = provider_config.base_url.as_deref() {
-                provider = provider.with_endpoint(base_url);
-            }
-            Ok(Arc::new(provider))
-        }
-        "ollama" => {
-            let endpoint = provider_config
-                .base_url
-                .as_deref()
-                .unwrap_or("http://localhost:11434/v1");
-            Ok(Arc::new(
-                OpenAiProvider::new(api_key)?.with_endpoint(endpoint),
-            ))
-        }
-        "openai-compatible" => {
-            let base_url = provider_config.base_url.as_deref().ok_or_else(|| {
-                LoomError::Config("provider 'openai-compatible' must have base_url".into())
-            })?;
-            Ok(Arc::new(
-                OpenAiProvider::new(api_key)?.with_endpoint(base_url),
-            ))
-        }
-        _ => {
-            let base_url = provider_config.base_url.as_deref().ok_or_else(|| {
-                LoomError::Config(format!(
-                    "OpenAI-compatible provider '{provider_id}' must have base_url"
-                ))
-            })?;
-            Ok(Arc::new(
-                OpenAiProvider::new(api_key)?.with_endpoint(base_url),
-            ))
-        }
-    }
-}
-
-fn anthropic_endpoint(base_url: &str) -> String {
-    let base_url = base_url.trim_end_matches('/');
-    if base_url.ends_with("/v1/messages") {
-        base_url.to_owned()
-    } else if base_url.ends_with("/v1") {
-        format!("{base_url}/messages")
-    } else {
-        format!("{base_url}/v1/messages")
     }
 }
 
@@ -1445,7 +1408,9 @@ impl HookObserver for CheckpointObserver {
         cancel: &CancellationToken,
     ) -> Result<HookOutcome> {
         if request.event == "before_tool"
-            && request.tool.is_some_and(|tool| !is_read_only_tool(tool))
+            && request
+                .tool
+                .is_some_and(|tool| !skips_workspace_snapshot(tool))
             && !cancel.is_cancelled()
         {
             let checkpoint = Arc::clone(&self.checkpoint);
@@ -1475,7 +1440,7 @@ impl HookObserver for CheckpointObserver {
     }
 }
 
-fn is_read_only_tool(tool: &str) -> bool {
+fn skips_workspace_snapshot(tool: &str) -> bool {
     matches!(
         tool,
         "read"
@@ -1486,6 +1451,7 @@ fn is_read_only_tool(tool: &str) -> bool {
             | "web_fetch"
             | "lsp_diagnostics"
             | "checkpoint"
+            | "memory"
     )
 }
 
@@ -1604,22 +1570,6 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_anthropic_base_urls_without_duplicate_paths() {
-        assert_eq!(
-            anthropic_endpoint("https://api.anthropic.com"),
-            "https://api.anthropic.com/v1/messages"
-        );
-        assert_eq!(
-            anthropic_endpoint("https://proxy.example/v1/"),
-            "https://proxy.example/v1/messages"
-        );
-        assert_eq!(
-            anthropic_endpoint("https://proxy.example/v1/messages/"),
-            "https://proxy.example/v1/messages"
-        );
-    }
-
-    #[test]
     fn config_provider_factory_uses_local_ollama_without_api_key() {
         static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
         let directory = std::env::temp_dir().join(format!(
@@ -1646,9 +1596,9 @@ provider = "ollama"
         let config = ConfigLoader::new(paths)
             .load_with_env(&Environment::new())
             .unwrap();
-        let provider = build_provider(&config, "ollama").unwrap();
+        let router = ModelRouter::from_config(&config, None).unwrap();
 
-        assert_eq!(provider.name(), "openai-compatible");
+        assert_eq!(router.default_route().provider.name(), "openai-compatible");
         fs::remove_dir_all(directory).unwrap();
     }
 

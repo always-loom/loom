@@ -4,7 +4,7 @@ use crate::{diff_view, keymap::KeyAction, theme::Theme};
 use ratatui::{
     layout::Rect,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
 
@@ -103,6 +103,7 @@ pub fn render_approval(
     tool: &str,
     summary: &str,
     diff: Option<&str>,
+    scroll: &mut u16,
     theme: &Theme,
 ) {
     let mut body = Vec::new();
@@ -129,16 +130,27 @@ pub fn render_approval(
         theme.muted,
     )));
 
-    let height = (body.len() as u16 + 2).min(area.height);
+    let paragraph = Paragraph::new(body).wrap(Wrap { trim: false });
+    let width = centered(area, 86, 0).width.saturating_sub(2);
+    let height = u16::try_from(paragraph.line_count(width).saturating_add(2)).unwrap_or(u16::MAX);
     let rect = centered(area, 86, height);
+    let max_scroll = height.saturating_sub(rect.height);
+    *scroll = (*scroll).min(max_scroll);
+    let title = if max_scroll > 0 {
+        format!(" Approval · {tool} · ↑↓ ")
+    } else {
+        format!(" Approval · {tool} ")
+    };
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(body).block(
-            Block::default()
-                .title(format!(" Approval · {tool} "))
-                .borders(Borders::ALL)
-                .border_style(theme.notice),
-        ),
+        paragraph
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_style(theme.notice),
+            )
+            .scroll((*scroll, 0)),
         rect,
     );
 }
@@ -197,6 +209,7 @@ mod tests {
                     "write",
                     "Replace one line",
                     Some("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"),
+                    &mut 0,
                     &theme,
                 );
             })
@@ -215,7 +228,7 @@ mod tests {
                     0,
                     &theme,
                 );
-                render_approval(frame, frame.area(), "write", "", None, &theme);
+                render_approval(frame, frame.area(), "write", "", None, &mut 0, &theme);
             })
             .unwrap();
     }

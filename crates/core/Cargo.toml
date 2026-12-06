@@ -45,3 +45,4 @@ crossterm = { workspace = true }
 
 [dev-dependencies]
 loom-plugin = { workspace = true }
+serde_json = { workspace = true }

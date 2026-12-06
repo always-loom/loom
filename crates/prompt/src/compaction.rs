@@ -1,6 +1,7 @@
 //! Context estimation and history selection for compaction.
 
-use loom_models::{estimate_tokens, should_compact, ModelInfo};
+pub use loom_models::estimate_prompt_tokens;
+use loom_models::{should_compact, ModelInfo};
 use loom_protocol::{ContentBlock, LoomError, Message, Role, ToolDefinition};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,47 +69,6 @@ impl CompactionPlan {
             ),
         ])
     }
-}
-
-/// Estimate prompt tokens using the same heuristic as the `models` crate.
-///
-/// Image payloads are excluded because their token count depends on the model/provider.
-pub fn estimate_prompt_tokens(
-    system_prompt: &str,
-    tools: &[ToolDefinition],
-    messages: &[Message],
-) -> u32 {
-    let mut estimate = u64::from(estimate_tokens(system_prompt));
-    for tool in tools {
-        estimate = estimate
-            .saturating_add(u64::from(estimate_tokens(&tool.name)))
-            .saturating_add(u64::from(estimate_tokens(&tool.description)))
-            .saturating_add(u64::from(estimate_tokens(&tool.input_schema.to_string())));
-    }
-    for message in messages {
-        estimate = estimate.saturating_add(4);
-        for block in &message.content {
-            let block_tokens = match block {
-                ContentBlock::Text { text } => estimate_tokens(text),
-                ContentBlock::Image { mime, .. } => estimate_tokens(mime).saturating_add(1),
-                ContentBlock::Document { mime, filename, .. } => estimate_tokens(mime)
-                    .saturating_add(estimate_tokens(filename))
-                    .saturating_add(1),
-                ContentBlock::ToolUse { id, name, input } => estimate_tokens(id)
-                    .saturating_add(estimate_tokens(name))
-                    .saturating_add(estimate_tokens(&input.to_string())),
-                ContentBlock::ToolResult {
-                    tool_call_id,
-                    content,
-                    is_error,
-                } => estimate_tokens(tool_call_id)
-                    .saturating_add(u32::from(*is_error))
-                    .saturating_add(estimate_tokens(content)),
-            };
-            estimate = estimate.saturating_add(u64::from(block_tokens));
-        }
-    }
-    estimate.min(u64::from(u32::MAX)) as u32
 }
 
 /// Create a compaction plan if the prompt exceeds the model threshold.

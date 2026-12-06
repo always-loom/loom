@@ -3,7 +3,8 @@
 use crate::store::{timestamp_now, Result, SessionError, SessionStore, UsageRecord};
 use loom_models::Catalog;
 use loom_protocol::TokenUsage;
-use rusqlite::{params, Row};
+use loom_security::budget::CostLimit;
+use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionCost {
@@ -13,12 +14,30 @@ pub struct SessionCost {
     pub estimated_usd: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct CostReservation {
+    id: i64,
+    pub estimated_usd: f64,
+}
+
 impl SessionStore {
     pub fn record_usage(
         &mut self,
         session_id: &str,
         model: Option<&str>,
         usage: TokenUsage,
+    ) -> Result<UsageRecord> {
+        self.record_usage_with_reservation(session_id, model, usage, None)
+    }
+
+    /// Biaya yang terkonfirmasi menggantikan cadangan secara atomik. Selisih tetap
+    /// dicadangkan bila stream berhenti sebelum usage akhir tersedia.
+    pub fn record_usage_with_reservation(
+        &mut self,
+        session_id: &str,
+        model: Option<&str>,
+        usage: TokenUsage,
+        reservation: Option<(CostReservation, f64)>,
     ) -> Result<UsageRecord> {
         if model.is_some_and(|model| model.trim().is_empty()) {
             return Err(SessionError::InvalidInput(
@@ -42,6 +61,29 @@ impl SessionStore {
                 created_at,
             ],
         )?;
+        if let Some((reservation, remaining)) = reservation {
+            if !remaining.is_finite() || remaining < 0.0 || remaining > reservation.estimated_usd {
+                return Err(SessionError::InvalidInput(
+                    "invalid remaining budget reservation".into(),
+                ));
+            }
+            let changed = if remaining == 0.0 {
+                transaction.execute(
+                    "DELETE FROM budget_reservations WHERE id = ?1",
+                    [reservation.id],
+                )?
+            } else {
+                transaction.execute(
+                    "UPDATE budget_reservations SET estimated_usd = ?1 WHERE id = ?2",
+                    params![remaining, reservation.id],
+                )?
+            };
+            if changed != 1 {
+                return Err(SessionError::InvalidInput(
+                    "budget reservation is unavailable".into(),
+                ));
+            }
+        }
         let id = transaction.last_insert_rowid();
         transaction.execute(
             "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
@@ -55,6 +97,65 @@ impl SessionStore {
             model: model.map(str::to_owned),
             usage,
             created_at,
+        })
+    }
+
+    pub fn reserve_budget_cost(
+        &mut self,
+        session_id: &str,
+        catalog: &Catalog,
+        limit: CostLimit,
+        estimate: f64,
+    ) -> Result<CostReservation> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let owner = transaction
+            .query_row(
+                "SELECT COALESCE(parent_session_id, id) FROM sessions WHERE id = ?1",
+                [session_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or_else(|| SessionError::SessionNotFound(session_id.to_owned()))?;
+        let reserved: f64 = transaction.query_row(
+            "SELECT COALESCE(SUM(estimated_usd), 0.0) FROM budget_reservations WHERE owner_session_id = ?1",
+            [&owner],
+            |row| row.get(0),
+        )?;
+        let reported = {
+            let mut statement = transaction.prepare(
+                "SELECT id, session_id, model, input_tokens, output_tokens,
+                        cache_read_tokens, cache_write_tokens, created_at
+                 FROM usage WHERE session_id IN (
+                     SELECT id FROM sessions WHERE parent_session_id = ?1 UNION ALL SELECT ?1
+                 )",
+            )?;
+            let rows = statement.query_map([&owner], usage_from_row)?;
+            let mut reported = 0.0;
+            for row in rows {
+                reported += usage_cost(&row?, catalog).ok_or_else(|| SessionError::Budget(
+                    "session budget cannot be checked because recorded usage has no model price".into(),
+                ))?;
+            }
+            reported
+        };
+        let spent = reserved + reported;
+        if !limit.allows(spent, estimate) {
+            return Err(SessionError::Budget(format!(
+                "session cost limit would be exceeded (USD {spent:.6} spent or reserved + {estimate:.6} estimated; limit {:.6})",
+                limit.usd(),
+            )));
+        }
+        transaction.execute(
+            "INSERT INTO budget_reservations (owner_session_id, estimated_usd) VALUES (?1, ?2)",
+            params![owner, estimate],
+        )?;
+        let id = transaction.last_insert_rowid();
+        transaction.commit()?;
+        Ok(CostReservation {
+            id,
+            estimated_usd: estimate,
         })
     }
 
@@ -79,11 +180,7 @@ impl SessionStore {
         let mut estimated_usd = Some(0.0);
         for record in &records {
             usage.merge(&record.usage);
-            let record_cost = record
-                .model
-                .as_deref()
-                .and_then(|model| catalog.get(model))
-                .and_then(|model| model.cost_usd(&record.usage));
+            let record_cost = usage_cost(record, catalog);
             estimated_usd = match (estimated_usd, record_cost) {
                 (Some(total), Some(cost)) if (total + cost).is_finite() => Some(total + cost),
                 _ => None,
@@ -96,6 +193,11 @@ impl SessionStore {
             estimated_usd,
         })
     }
+}
+
+fn usage_cost(record: &UsageRecord, catalog: &Catalog) -> Option<f64> {
+    let model = catalog.get(record.model.as_deref()?)?;
+    model.cost_usd(&record.usage)
 }
 
 fn usage_from_row(row: &Row<'_>) -> rusqlite::Result<UsageRecord> {
@@ -212,5 +314,48 @@ mod tests {
             store.session_cost("missing", &catalog()),
             Err(SessionError::SessionNotFound(_))
         ));
+    }
+
+    #[test]
+    fn budget_reservations_include_children_and_reconcile_with_reported_costs() {
+        let mut store = setup_store();
+        store
+            .create_subagent_session(
+                NewSession {
+                    id: "child".into(),
+                    cwd: "/workspace".into(),
+                    model: Some("model-a".into()),
+                    title: None,
+                },
+                "s1",
+            )
+            .unwrap();
+        let limit = CostLimit::new(1.0).unwrap();
+        let catalog = catalog();
+        let charge = store
+            .reserve_budget_cost("child", &catalog, limit, 0.75)
+            .unwrap();
+        assert!(matches!(
+            store.reserve_budget_cost("s1", &catalog, limit, 0.5),
+            Err(SessionError::Budget(_))
+        ));
+        store
+            .record_usage_with_reservation(
+                "child",
+                Some("model-a"),
+                TokenUsage {
+                    input_tokens: 100_000,
+                    ..TokenUsage::default()
+                },
+                Some((charge, 0.0)),
+            )
+            .unwrap();
+        assert!(matches!(
+            store.reserve_budget_cost("s1", &catalog, limit, 0.85),
+            Err(SessionError::Budget(_))
+        ));
+        assert!(store
+            .reserve_budget_cost("s1", &catalog, limit, 0.75)
+            .is_ok());
     }
 }

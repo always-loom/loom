@@ -1,7 +1,7 @@
 //! Migrasi skema SQLite berbasis `PRAGMA user_version`.
 //!
 //! Rule: never modify a released migration; append new versions to `MIGRATIONS`.
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use std::fmt;
 
 pub struct Migration {
@@ -69,6 +69,20 @@ pub const MIGRATIONS: &[Migration] = &[
         ALTER TABLE messages ADD COLUMN content_blocks TEXT;
         ",
     },
+    Migration {
+        version: 4,
+        name: "session_budget_reservations",
+        sql: "
+        ALTER TABLE sessions ADD COLUMN parent_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL;
+        CREATE INDEX idx_sessions_parent ON sessions(parent_session_id);
+        CREATE TABLE budget_reservations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            estimated_usd REAL NOT NULL CHECK(estimated_usd >= 0)
+        );
+        CREATE INDEX idx_budget_owner ON budget_reservations(owner_session_id);
+        ",
+    },
 ];
 
 #[derive(Debug)]
@@ -113,20 +127,24 @@ pub fn current_version(conn: &Connection) -> rusqlite::Result<u32> {
 /// Return the schema version after migration.
 pub fn migrate(conn: &mut Connection) -> Result<u32, MigrateError> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    let current = current_version(conn)?;
-    if current > latest_version() {
-        return Err(MigrateError::TooNew {
-            db: current,
-            app: latest_version(),
-        });
-    }
-    for m in MIGRATIONS.iter().filter(|m| m.version > current) {
-        let tx = conn.transaction()?;
+    loop {
+        // Baca versi setelah memperoleh lock tulis agar dua proses yang membuka database
+        // lama tidak menjalankan ALTER TABLE yang sama.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = current_version(&tx)?;
+        if current > latest_version() {
+            return Err(MigrateError::TooNew {
+                db: current,
+                app: latest_version(),
+            });
+        }
+        let Some(m) = MIGRATIONS.iter().find(|m| m.version > current) else {
+            return Ok(current);
+        };
         tx.execute_batch(m.sql)?;
         tx.pragma_update(None, "user_version", m.version)?;
         tx.commit()?;
     }
-    Ok(current_version(conn)?)
 }
 
 #[cfg(test)]
@@ -234,7 +252,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(migrate(&mut connection).unwrap(), 3);
+        assert_eq!(migrate(&mut connection).unwrap(), latest_version());
         let content_blocks_column: i64 = connection
             .query_row(
                 "SELECT count(*) FROM pragma_table_info('messages')

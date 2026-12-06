@@ -1,6 +1,6 @@
 //! Approval prompt model shared by the runtime and frontends.
 
-use crate::rules::{PermissionAction, PermissionRequest};
+use crate::rules::PermissionRequest;
 use loom_protocol::op::Approval;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -18,12 +18,7 @@ impl ApprovalPrompt {
     }
 
     pub fn render(&self) -> String {
-        let action = match self.request.action {
-            PermissionAction::Read => "read",
-            PermissionAction::Write => "write",
-            PermissionAction::Execute => "run",
-            PermissionAction::Network => "access the network",
-        };
+        let action = self.request.action.verb();
         format!(
             "Tool '{}' requests permission to {action}: {}\nChoose: yes / yes for this session / no",
             self.request.tool, self.request.resource
@@ -43,6 +38,7 @@ pub fn parse_approval(choice: &str) -> std::result::Result<Approval, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::PermissionAction;
     use std::path::Path;
 
     #[test]

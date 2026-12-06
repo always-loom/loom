@@ -13,8 +13,21 @@ use std::{
 pub enum PermissionAction {
     Read,
     Write,
+    Remember,
     Execute,
     Network,
+}
+
+impl PermissionAction {
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Remember => "remember",
+            Self::Execute => "run",
+            Self::Network => "access the network",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -206,6 +219,16 @@ impl PermissionManager {
                     PermissionOutcome::Allowed
                 }
             }
+            PermissionAction::Remember => {
+                if self.policy == SandboxPolicy::ReadOnly {
+                    PermissionOutcome::Denied("read-only policy denies saving memory".into())
+                } else {
+                    PermissionOutcome::RequiresApproval(
+                        "this note can be sent to the model in future sessions for this workspace"
+                            .into(),
+                    )
+                }
+            }
             PermissionAction::Execute => {
                 if self.policy == SandboxPolicy::ReadOnly {
                     return PermissionOutcome::Denied(
@@ -303,6 +326,42 @@ mod tests {
             manager.check(&PermissionRequest::command("shell", "printf safe")),
             PermissionOutcome::Denied(_)
         ));
+    }
+
+    #[test]
+    fn memory_requires_approval_for_each_distinct_note_in_writable_modes() {
+        let request = PermissionRequest {
+            tool: "memory".into(),
+            action: PermissionAction::Remember,
+            resource: "Use stable Rust.".into(),
+        };
+        for os in [Os::Linux, Os::Macos, Os::Windows] {
+            let read_only = manager(SandboxPolicy::ReadOnly, os);
+            assert!(matches!(
+                read_only.resolve(&request, Approval::Allow),
+                PermissionOutcome::Denied(_)
+            ));
+            for policy in [SandboxPolicy::WorkspaceWrite, SandboxPolicy::Full] {
+                let writable = manager(policy, os);
+                assert!(matches!(
+                    writable.precheck(&request),
+                    PermissionOutcome::RequiresApproval(_)
+                ));
+                assert_eq!(
+                    writable.resolve(&request, Approval::AllowForSession),
+                    PermissionOutcome::Allowed
+                );
+                assert_eq!(writable.precheck(&request), PermissionOutcome::Allowed);
+                let other = PermissionRequest {
+                    resource: "Use nightly Rust.".into(),
+                    ..request.clone()
+                };
+                assert!(matches!(
+                    writable.precheck(&other),
+                    PermissionOutcome::RequiresApproval(_)
+                ));
+            }
+        }
     }
 
     #[test]

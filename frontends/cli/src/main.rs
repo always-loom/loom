@@ -57,6 +57,11 @@ enum Command {
         #[command(subcommand)]
         command: tools_cmd::ToolsCommand,
     },
+    /// List or delete saved memory for this workspace.
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
     /// List or read custom slash commands.
     Commands {
         #[command(subcommand)]
@@ -67,6 +72,14 @@ enum Command {
         #[command(subcommand)]
         command: plugin_cmd::PluginCommand,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum MemoryCommand {
+    /// List saved notes, newest first.
+    List,
+    /// Delete the note with this ID.
+    Forget { id: i64 },
 }
 
 #[tokio::main]
@@ -130,6 +143,29 @@ async fn run() -> Result<ExitCode> {
         Some(Command::Tools { command }) => {
             let builder = CoreBuilder::discover()?;
             tools_cmd::run(&builder, command)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Memory { command }) => {
+            let builder = CoreBuilder::discover()?;
+            match command {
+                MemoryCommand::List => {
+                    let notes = builder.memory_notes()?;
+                    if notes.is_empty() {
+                        println!("No saved memory for this workspace.");
+                    }
+                    for note in notes {
+                        println!("{}\t{}", note.id, note.text);
+                    }
+                }
+                MemoryCommand::Forget { id } => {
+                    if !builder.forget_memory(id)? {
+                        return Err(LoomError::Config(format!(
+                            "memory note #{id} was not found in this workspace"
+                        )));
+                    }
+                    println!("Forgot workspace memory #{id}.");
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Commands { command }) => {

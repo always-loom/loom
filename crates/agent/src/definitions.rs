@@ -2,10 +2,12 @@
 
 use crate::modes::AgentMode;
 use async_trait::async_trait;
-use loom_models::ModelInfo;
+use loom_models::{estimate_prompt_tokens, Catalog, ModelInfo};
 use loom_prompt::OutputStyle;
-use loom_protocol::{ChatRequest, LoomError, Result};
+use loom_protocol::{ChatRequest, ContentBlock, LoomError, Result};
+use loom_provider::fallback::FallbackChain;
 use loom_sandbox::SandboxPolicy;
+use loom_security::{audit_log::AuditLog, budget::CostLimit};
 use loom_session::SessionStore;
 use std::{
     path::{Path, PathBuf},
@@ -19,6 +21,9 @@ pub struct AgentConfig {
     pub session_id: String,
     pub workspace_root: PathBuf,
     pub model: ModelInfo,
+    pub fallbacks: FallbackChain,
+    pub audit_log: Option<AuditLog>,
+    pub budget: Option<SessionBudget>,
     pub mode: AgentMode,
     pub sandbox_policy: SandboxPolicy,
     pub max_tool_rounds: usize,
@@ -37,6 +42,9 @@ impl AgentConfig {
             session_id: session_id.into(),
             workspace_root: workspace_root.as_ref().to_path_buf(),
             model,
+            fallbacks: FallbackChain::default(),
+            audit_log: None,
+            budget: None,
             mode: AgentMode::Build,
             sandbox_policy: SandboxPolicy::WorkspaceWrite,
             max_tool_rounds: 16,
@@ -74,6 +82,54 @@ impl AgentConfig {
             ));
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionBudget {
+    pub limit: CostLimit,
+    pub catalog: Arc<Catalog>,
+}
+
+impl SessionBudget {
+    pub(crate) fn estimate(&self, request: &ChatRequest) -> Result<f64> {
+        let model = self.catalog.get(&request.model).ok_or_else(|| {
+            LoomError::Config(format!(
+                "session cost limit requires prices for model '{}'",
+                request.model
+            ))
+        })?;
+        let (Some(input_price), Some(output_price)) =
+            (model.input_usd_per_mtok, model.output_usd_per_mtok)
+        else {
+            return Err(LoomError::Config(format!(
+                "session cost limit requires input and output prices for model '{}'",
+                request.model
+            )));
+        };
+        let price = input_price
+            .max(model.cache_read_usd_per_mtok.unwrap_or(input_price))
+            .max(model.cache_write_usd_per_mtok.unwrap_or(input_price));
+        let has_media = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Image { .. } | ContentBlock::Document { .. }
+                )
+            });
+        let input_tokens = if has_media {
+            model.context_window
+        } else {
+            estimate_prompt_tokens("", &request.tools, &request.messages)
+        };
+        let output_tokens = request.max_tokens.unwrap_or(model.max_output);
+        Ok(
+            (f64::from(input_tokens) * price + f64::from(output_tokens) * output_price)
+                / 1_000_000.0,
+        )
     }
 }
 

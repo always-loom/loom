@@ -24,6 +24,7 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub struct ModelConfig {
     pub provider: String,
+    pub fallback_models: Vec<String>,
     pub context_window: u32,
     pub max_output: u32,
     pub input_usd_per_mtok: Option<f64>,
@@ -77,6 +78,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             provider: String::new(),
+            fallback_models: Vec::new(),
             context_window: 128_000,
             max_output: 8_192,
             input_usd_per_mtok: None,
@@ -94,6 +96,7 @@ impl Default for ModelConfig {
 pub struct ProviderConfig {
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
+    pub prompt_cache: bool,
     api_key: Option<String>,
 }
 
@@ -110,6 +113,7 @@ impl fmt::Debug for ProviderConfig {
             .debug_struct("ProviderConfig")
             .field("base_url", &self.base_url)
             .field("api_key_env", &self.api_key_env)
+            .field("prompt_cache", &self.prompt_cache)
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
@@ -207,6 +211,7 @@ pub struct Config {
     pub models: BTreeMap<String, ModelConfig>,
     pub tui: TuiConfig,
     pub sandbox: SandboxSettings,
+    pub security: SecuritySettings,
     pub mcp: McpSettings,
     pub custom_tools: CustomToolSettings,
     pub hooks: Vec<HookConfig>,
@@ -224,6 +229,7 @@ impl Default for Config {
             models: BTreeMap::new(),
             tui: TuiConfig::default(),
             sandbox: SandboxSettings::default(),
+            security: SecuritySettings::default(),
             mcp: McpSettings::default(),
             custom_tools: CustomToolSettings::default(),
             hooks: Vec::new(),
@@ -244,6 +250,36 @@ pub enum SandboxSetting {
 #[serde(default, deny_unknown_fields)]
 pub struct SandboxSettings {
     pub policy: SandboxSetting,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecuritySettings {
+    pub audit_log: bool,
+    pub max_session_cost_usd: Option<f64>,
+}
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        Self {
+            audit_log: true,
+            max_session_cost_usd: None,
+        }
+    }
+}
+
+impl SecuritySettings {
+    pub fn validate(&self) -> Result<()> {
+        if self
+            .max_session_cost_usd
+            .is_some_and(|cap| !cap.is_finite() || cap <= 0.0)
+        {
+            return Err(LoomError::Config(
+                "security.max_session_cost_usd must be finite and greater than zero".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -637,6 +673,21 @@ impl ConfigLoader {
 }
 
 impl Config {
+    /// Rute cadangan merujuk ke ID model eksplisit dan digunakan sesuai urutan daftar.
+    pub fn validate_fallback_models(models: &BTreeMap<String, ModelConfig>) -> Result<()> {
+        for (id, model) in models {
+            let mut seen = BTreeSet::new();
+            for fallback in &model.fallback_models {
+                if fallback == id || !seen.insert(fallback) || !models.contains_key(fallback) {
+                    return Err(LoomError::Config(format!(
+                        "model '{id}' has invalid fallback '{fallback}'; use distinct registered model IDs other than '{id}'"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn from_raw(mut raw: RawConfig, environment: &Environment) -> Result<Self> {
         if raw.version != migrate::CURRENT_CONFIG_VERSION {
             return Err(LoomError::Config(format!(
@@ -649,6 +700,7 @@ impl Config {
         for (id, model) in &raw.models {
             model.validate(id)?;
         }
+        Self::validate_fallback_models(&raw.models)?;
         for (name, profile) in &raw.profiles {
             if name.trim().is_empty()
                 || profile
@@ -679,9 +731,11 @@ impl Config {
             })
             .transpose()?;
 
-        let active_model = non_empty_environment(environment, "LOOM_MODEL")
-            .or_else(|| profile.and_then(|profile| profile.model.clone()))
+        let configured_model = profile
+            .and_then(|profile| profile.model.clone())
             .or(raw.default_model);
+        let active_model =
+            non_empty_environment(environment, "LOOM_MODEL").or_else(|| configured_model.clone());
         let active_model_config = active_model
             .as_deref()
             .map(|id| {
@@ -694,7 +748,11 @@ impl Config {
             .transpose()?;
 
         let active_provider = non_empty_environment(environment, "LOOM_PROVIDER")
-            .or_else(|| profile.and_then(|profile| profile.provider.clone()))
+            .or_else(|| {
+                profile
+                    .filter(|_| active_model == configured_model)
+                    .and_then(|profile| profile.provider.clone())
+            })
             .or_else(|| active_model_config.map(|model| model.provider.clone()));
         if let (Some(provider), Some(model)) = (&active_provider, active_model_config) {
             if provider != &model.provider {
@@ -734,6 +792,7 @@ impl Config {
                     ProviderConfig {
                         base_url: provider.base_url,
                         api_key_env: provider.api_key_env,
+                        prompt_cache: provider.prompt_cache,
                         api_key,
                     },
                 ))
@@ -743,6 +802,7 @@ impl Config {
         validate_mcp_settings(&mut raw.mcp, environment)?;
         validate_custom_tools(&raw.custom_tools)?;
         validate_hooks(&raw.hooks)?;
+        raw.security.validate()?;
         Ok(Self {
             version: raw.version,
             active_profile,
@@ -753,6 +813,7 @@ impl Config {
             models: raw.models,
             tui: raw.tui,
             sandbox: raw.sandbox,
+            security: raw.security,
             mcp: raw.mcp,
             custom_tools: CustomToolSettings {
                 tools: raw.custom_tools,
@@ -773,6 +834,7 @@ struct RawConfig {
     profiles: BTreeMap<String, ProfileConfig>,
     tui: TuiConfig,
     sandbox: SandboxSettings,
+    security: SecuritySettings,
     mcp: McpSettings,
     #[serde(rename = "tools")]
     custom_tools: Vec<CustomToolConfig>,
@@ -791,6 +853,7 @@ impl Default for RawConfig {
             profiles: BTreeMap::new(),
             tui: TuiConfig::default(),
             sandbox: SandboxSettings::default(),
+            security: SecuritySettings::default(),
             mcp: McpSettings::default(),
             custom_tools: Vec::new(),
             hooks: Vec::new(),
@@ -803,6 +866,7 @@ impl Default for RawConfig {
 struct RawProviderConfig {
     base_url: Option<String>,
     api_key_env: Option<String>,
+    prompt_cache: bool,
 }
 
 fn validate_custom_tools(tools: &[CustomToolConfig]) -> Result<()> {
@@ -1087,6 +1151,104 @@ output_usd_per_mtok = 3.0
         assert_eq!(config.version, migrate::CURRENT_CONFIG_VERSION);
         assert_eq!(config.active_model, None);
         assert!(config.models.is_empty());
+    }
+
+    #[test]
+    fn model_override_routes_across_providers_and_checks_explicit_provider() {
+        let raw = || {
+            toml::from_str(
+                r#"
+version = 1
+active_profile = "work"
+
+[profiles.work]
+model = "remote"
+provider = "openai"
+
+[models.remote]
+provider = "openai"
+
+[models.local]
+provider = "ollama"
+"#,
+            )
+            .unwrap()
+        };
+        let mut environment = Environment::from([("LOOM_MODEL".into(), "local".into())]);
+        let config = Config::from_raw(raw(), &environment).unwrap();
+        assert_eq!(config.active_model.as_deref(), Some("local"));
+        assert_eq!(config.active_provider.as_deref(), Some("ollama"));
+
+        environment.insert("LOOM_PROVIDER".into(), "openai".into());
+        let error = Config::from_raw(raw(), &environment).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("does not match provider 'ollama'"));
+    }
+
+    #[test]
+    fn fallback_models_use_ordered_exact_ids_without_duplicates() {
+        let source = r#"
+version = 1
+default_model = "primary"
+
+[models.primary]
+provider = "openai"
+fallback_models = ["backup-b", "backup-a"]
+
+[models.backup-a]
+provider = "anthropic"
+
+[models.backup-b]
+provider = "ollama"
+"#;
+        assert_eq!(
+            load(source).models["primary"].fallback_models,
+            ["backup-b", "backup-a"]
+        );
+        for ids in [
+            r#"["missing"]"#,
+            r#"["primary"]"#,
+            r#"["backup-a", "backup-a"]"#,
+        ] {
+            let invalid = source.replace(r#"["backup-b", "backup-a"]"#, ids);
+            assert!(load_error(&invalid).contains("model 'primary' has invalid fallback"));
+        }
+    }
+
+    #[test]
+    fn prompt_cache_is_opt_in_for_each_provider() {
+        let config = load(
+            r#"
+version = 1
+
+[providers.anthropic]
+prompt_cache = true
+
+[providers.openai]
+
+[providers.ollama]
+prompt_cache = false
+"#,
+        );
+        assert!(config.providers["anthropic"].prompt_cache);
+        assert!(!config.providers["openai"].prompt_cache);
+        assert!(!config.providers["ollama"].prompt_cache);
+    }
+
+    #[test]
+    fn loads_security_defaults_and_rejects_invalid_cost_limits() {
+        assert!(load("version = 1").security.audit_log);
+        let config =
+            load("version = 1\n[security]\naudit_log = false\nmax_session_cost_usd = 0.50");
+        assert!(!config.security.audit_log);
+        assert_eq!(config.security.max_session_cost_usd, Some(0.5));
+        for limit in ["-1", "0", "inf", "nan"] {
+            assert!(load_error(&format!(
+                "version = 1\n[security]\nmax_session_cost_usd = {limit}"
+            ))
+            .contains("security.max_session_cost_usd"));
+        }
     }
 
     #[test]

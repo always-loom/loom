@@ -10,7 +10,8 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use loom_mcp::{McpApprovalHandler, McpProvider};
-use loom_permission::{PermissionAction, PermissionManager, PermissionRequest};
+use loom_memory::{recall::recall, store::MemoryStore};
+use loom_permission::{PermissionManager, PermissionRequest};
 use loom_prompt::{
     compaction::{plan_compaction, CompactionPlan},
     ProjectContext, PromptBuilder,
@@ -22,9 +23,10 @@ use loom_protocol::{
     op::{Approval, UserInput},
     ChatRequest, LoomError, Result, StreamEvent, ToolDefinition,
 };
-use loom_provider::{LlmProvider, ProviderStream};
+use loom_provider::{fallback::StartedStream, LlmProvider, ProviderStream};
 use loom_runtime::{TurnContext, TurnRunner};
-use loom_session::{SessionError, SessionStore};
+use loom_security::audit_log::ToolOutcome;
+use loom_session::{CostReservation, SessionError, SessionStore};
 use loom_skills::SkillIndex;
 use loom_tools::{
     registry::ToolRegistry,
@@ -37,7 +39,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -58,6 +60,7 @@ pub struct AgentRunner {
     permissions: PermissionManager,
     mcp: Option<Arc<dyn McpProvider>>,
     hooks: Option<Arc<dyn HookObserver>>,
+    memory: Option<MemoryStore>,
     subagents: Option<Arc<SubagentManager>>,
     tool_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
 }
@@ -98,6 +101,7 @@ impl AgentRunner {
             permissions,
             mcp: None,
             hooks: None,
+            memory: None,
             subagents: Some(subagents),
             tool_approval_handler: None,
         })
@@ -152,8 +156,13 @@ impl AgentRunner {
         self
     }
 
+    pub fn with_memory(mut self, memory: Option<MemoryStore>) -> Self {
+        self.memory = memory;
+        self
+    }
+
     async fn run_plan(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
-        let prompt = self.build_prompt(AgentMode::Plan, &[])?;
+        let prompt = self.build_prompt(context, AgentMode::Plan, &[]).await?;
         self.compact_if_needed(context, history, &prompt.system_message, &[])
             .await?;
         let request = self.chat_request(&prompt.system_message, history, &[]);
@@ -298,7 +307,9 @@ impl AgentRunner {
                 self.provider.name()
             )));
         }
-        let prompt = self.build_prompt(AgentMode::Build, &definitions)?;
+        let prompt = self
+            .build_prompt(context, AgentMode::Build, &definitions)
+            .await?;
         let mut tool_rounds = 0;
 
         loop {
@@ -358,96 +369,7 @@ impl AgentRunner {
                 if context.cancel.is_cancelled() {
                     return Err(LoomError::Cancelled);
                 }
-                context.events.emit(Event::ToolCallBegin {
-                    turn_id: context.turn_id,
-                    call_id: call.id.clone(),
-                    name: call.name.clone(),
-                });
-                let denial = self
-                    .dispatch_hooks(
-                        context,
-                        HookRequest::new("before_tool", &self.config.session_id, context.turn_id)
-                            .tool(&call.name)
-                            .input(&call.input),
-                        true,
-                    )
-                    .await?;
-                if let Some(reason) = denial {
-                    context.events.emit(Event::ToolCallEnd {
-                        turn_id: context.turn_id,
-                        call_id: call.id.clone(),
-                        ok: false,
-                    });
-                    let message = Message::with_content(
-                        Role::Tool,
-                        vec![ContentBlock::ToolResult {
-                            tool_call_id: call.id.clone(),
-                            content: format!("blocked by hook: {reason}"),
-                            is_error: true,
-                        }],
-                    );
-                    self.append_message(message.clone()).await?;
-                    history.push(message);
-                    continue;
-                }
-                let tool_context = self.tool_context(context)?;
-                let result = self
-                    .execute_tool(&call.name, call.input.clone(), &tool_context)
-                    .await;
-                if context.cancel.is_cancelled() {
-                    context.events.emit(Event::ToolCallEnd {
-                        turn_id: context.turn_id,
-                        call_id: call.id.clone(),
-                        ok: false,
-                    });
-                    return Err(LoomError::Cancelled);
-                }
-                let (content, is_error) = match result {
-                    Ok(output) => {
-                        let text = if output.truncated {
-                            format!("{}\n[output dipotong]", output.text)
-                        } else {
-                            output.text
-                        };
-                        (text, false)
-                    }
-                    Err(LoomError::Cancelled) => {
-                        context.events.emit(Event::ToolCallEnd {
-                            turn_id: context.turn_id,
-                            call_id: call.id.clone(),
-                            ok: false,
-                        });
-                        return Err(LoomError::Cancelled);
-                    }
-                    Err(error) => (error.to_string(), true),
-                };
-                match self
-                    .dispatch_hooks(
-                        context,
-                        HookRequest::new("after_tool", &self.config.session_id, context.turn_id)
-                            .tool(&call.name)
-                            .input(&call.input)
-                            .result(&content, is_error),
-                        false,
-                    )
-                    .await
-                {
-                    Ok(_) => {}
-                    Err(LoomError::Cancelled) => {
-                        context.events.emit(Event::ToolCallEnd {
-                            turn_id: context.turn_id,
-                            call_id: call.id.clone(),
-                            ok: false,
-                        });
-                        return Err(LoomError::Cancelled);
-                    }
-                    Err(error) => return Err(error),
-                }
-                context.events.emit(Event::ToolCallEnd {
-                    turn_id: context.turn_id,
-                    call_id: call.id.clone(),
-                    ok: !is_error,
-                });
+                let (content, is_error) = self.run_tool_call(context, call, &definitions).await?;
                 let message = Message::with_content(
                     Role::Tool,
                     vec![ContentBlock::ToolResult {
@@ -461,6 +383,97 @@ impl AgentRunner {
             }
             tool_rounds += 1;
         }
+    }
+
+    async fn run_tool_call(
+        &self,
+        context: &TurnContext,
+        call: &ToolCall,
+        definitions: &[ToolDefinition],
+    ) -> Result<(String, bool)> {
+        let audit = if let Some(log) = &self.config.audit_log {
+            let tool = definitions
+                .iter()
+                .find(|tool| tool.name == call.name)
+                .map_or("unregistered", |tool| tool.name.as_str());
+            Some((
+                log,
+                log.begin(&self.config.session_id, context.turn_id, tool)
+                    .await?,
+            ))
+        } else {
+            None
+        };
+        context.events.emit(Event::ToolCallBegin {
+            turn_id: context.turn_id,
+            call_id: call.id.clone(),
+            name: call.name.clone(),
+        });
+        let result = self.run_tool_with_hooks(context, call).await;
+        let outcome = match &result {
+            Ok((_, outcome)) => *outcome,
+            Err(LoomError::Cancelled) => ToolOutcome::Cancelled,
+            Err(_) => ToolOutcome::Failed,
+        };
+        let ok = matches!(outcome, ToolOutcome::Succeeded);
+        context.events.emit(Event::ToolCallEnd {
+            turn_id: context.turn_id,
+            call_id: call.id.clone(),
+            ok,
+        });
+        if let Some((log, entry)) = audit {
+            log.finish(entry, outcome).await?;
+        }
+        result.map(|(content, _)| (content, !ok))
+    }
+
+    async fn run_tool_with_hooks(
+        &self,
+        context: &TurnContext,
+        call: &ToolCall,
+    ) -> Result<(String, ToolOutcome)> {
+        if context.cancel.is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
+        let denial = self
+            .dispatch_hooks(
+                context,
+                HookRequest::new("before_tool", &self.config.session_id, context.turn_id)
+                    .tool(&call.name)
+                    .input(&call.input),
+                true,
+            )
+            .await?;
+        if let Some(reason) = denial {
+            return Ok((format!("blocked by hook: {reason}"), ToolOutcome::Blocked));
+        }
+
+        let tool_context = self.tool_context(context)?;
+        let result = self
+            .execute_tool(&call.name, call.input.clone(), &tool_context)
+            .await;
+        if context.cancel.is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
+        let (content, outcome) = match result {
+            Ok(output) if output.truncated => (
+                format!("{}\n[output dipotong]", output.text),
+                ToolOutcome::Succeeded,
+            ),
+            Ok(output) => (output.text, ToolOutcome::Succeeded),
+            Err(LoomError::Cancelled) => return Err(LoomError::Cancelled),
+            Err(error) => (error.to_string(), ToolOutcome::Failed),
+        };
+        self.dispatch_hooks(
+            context,
+            HookRequest::new("after_tool", &self.config.session_id, context.turn_id)
+                .tool(&call.name)
+                .input(&call.input)
+                .result(&content, !matches!(outcome, ToolOutcome::Succeeded)),
+            false,
+        )
+        .await?;
+        Ok((content, outcome))
     }
 
     async fn compact_if_needed(
@@ -519,20 +532,60 @@ impl AgentRunner {
         request: ChatRequest,
         display_text: bool,
     ) -> Result<ProviderResponse> {
-        let request = tokio::select! {
-            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
-            result = self.guard.sanitize(request) => result?,
-        };
-        if request.model.trim().is_empty() {
-            return Err(LoomError::Config(
-                "security guard returned an empty model ID".into(),
-            ));
+        let reservation = Mutex::new(None);
+        let StartedStream {
+            model_id,
+            mut stream,
+            fallback,
+        } = self
+            .config
+            .fallbacks
+            .start_with_admission(
+                self.provider.as_ref(),
+                request,
+                &context.cancel,
+                |request| self.guard.sanitize(request),
+                |request| {
+                    let budget = self.config.budget.clone();
+                    let estimate = budget
+                        .as_ref()
+                        .map(|budget| budget.estimate(request))
+                        .transpose();
+                    let reservation = &reservation;
+                    async move {
+                        if let (Some(budget), Some(estimate)) = (budget, estimate?) {
+                            let session_id = self.config.session_id.clone();
+                            let charge = self
+                                .store_call(move |store| {
+                                    store.reserve_budget_cost(
+                                        &session_id,
+                                        &budget.catalog,
+                                        budget.limit,
+                                        estimate,
+                                    )
+                                })
+                                .await?;
+                            *reservation.lock().map_err(|_| {
+                                LoomError::Internal("budget reservation lock is unavailable".into())
+                            })? = Some(charge);
+                        }
+                        Ok(())
+                    }
+                },
+            )
+            .await?;
+        if let Some(fallback) = fallback {
+            context.events.emit(Event::ProviderFallback {
+                turn_id: context.turn_id,
+                from_model: fallback.from_model,
+                to_model: model_id.clone(),
+                provider: fallback.provider,
+            });
         }
-        let mut stream = tokio::select! {
-            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
-            result = self.provider.stream(request, context.cancel.clone()) => result?,
-        };
-        self.collect_response(context, &mut stream, display_text)
+        let reservation = reservation
+            .into_inner()
+            .map_err(|_| LoomError::Internal("budget reservation lock is unavailable".into()))?;
+        self.collect_response(context, &mut stream, &model_id, display_text, reservation)
             .await
     }
 
@@ -540,13 +593,15 @@ impl AgentRunner {
         &self,
         context: &TurnContext,
         stream: &mut ProviderStream,
+        model_id: &str,
         display_text: bool,
+        reservation: Option<CostReservation>,
     ) -> Result<ProviderResponse> {
         let mut response = ProviderResponse::default();
         loop {
             let item = tokio::select! {
                 _ = context.cancel.cancelled() => {
-                    self.finish_failed_response(context, &response, display_text).await?;
+                    self.finish_failed_response(context, &response, model_id, display_text, reservation).await?;
                     return Err(LoomError::Cancelled);
                 }
                 item = stream.next() => item,
@@ -568,8 +623,14 @@ impl AgentRunner {
                     arguments_delta,
                 })) => {
                     if let Err(error) = response.add_tool_delta(index, id, name, arguments_delta) {
-                        self.finish_failed_response(context, &response, display_text)
-                            .await?;
+                        self.finish_failed_response(
+                            context,
+                            &response,
+                            model_id,
+                            display_text,
+                            reservation,
+                        )
+                        .await?;
                         return Err(error);
                     }
                 }
@@ -579,13 +640,25 @@ impl AgentRunner {
                 }
                 Some(Ok(StreamEvent::Finished { .. })) => break,
                 Some(Err(error)) => {
-                    self.finish_failed_response(context, &response, display_text)
-                        .await?;
+                    self.finish_failed_response(
+                        context,
+                        &response,
+                        model_id,
+                        display_text,
+                        reservation,
+                    )
+                    .await?;
                     return Err(error);
                 }
                 None => {
-                    self.finish_failed_response(context, &response, display_text)
-                        .await?;
+                    self.finish_failed_response(
+                        context,
+                        &response,
+                        model_id,
+                        display_text,
+                        reservation,
+                    )
+                    .await?;
                     return Err(LoomError::Provider(
                         "provider stream ended before the Finished event".into(),
                     ));
@@ -593,8 +666,13 @@ impl AgentRunner {
             }
         }
 
-        self.record_usage(context, response.usage, response.has_usage)
-            .await?;
+        self.record_usage(
+            context,
+            model_id,
+            &response,
+            reservation.map(|charge| (charge, 0.0)),
+        )
+        .await?;
         match response.parse_tool_calls() {
             Ok(tool_calls) => {
                 response.tool_calls = tool_calls;
@@ -612,9 +690,21 @@ impl AgentRunner {
         &self,
         context: &TurnContext,
         response: &ProviderResponse,
+        model_id: &str,
         display_text: bool,
+        reservation: Option<CostReservation>,
     ) -> Result<()> {
-        self.record_usage(context, response.usage, response.has_usage)
+        let partial = reservation.map(|charge| {
+            let reported = self
+                .config
+                .budget
+                .as_ref()
+                .and_then(|budget| budget.catalog.get(model_id))
+                .and_then(|model| model.cost_usd(&response.usage))
+                .unwrap_or_default();
+            (charge, (charge.estimated_usd - reported).max(0.0))
+        });
+        self.record_usage(context, model_id, response, partial)
             .await?;
         self.persist_partial_text(&response.text, display_text)
             .await
@@ -631,16 +721,20 @@ impl AgentRunner {
     async fn record_usage(
         &self,
         context: &TurnContext,
-        usage: TokenUsage,
-        has_usage: bool,
+        model_id: &str,
+        response: &ProviderResponse,
+        reservation: Option<(CostReservation, f64)>,
     ) -> Result<()> {
-        if !has_usage {
+        if !response.has_usage {
             return Ok(());
         }
         let session_id = self.config.session_id.clone();
-        let model_id = self.config.model.id.clone();
-        self.store_call(move |store| store.record_usage(&session_id, Some(&model_id), usage))
-            .await?;
+        let model_id = model_id.to_owned();
+        let usage = response.usage;
+        self.store_call(move |store| {
+            store.record_usage_with_reservation(&session_id, Some(&model_id), usage, reservation)
+        })
+        .await?;
         context.events.emit(Event::Usage {
             turn_id: context.turn_id,
             usage,
@@ -681,15 +775,18 @@ impl AgentRunner {
             let mut store = store
                 .lock()
                 .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
-            operation(&mut store)
-                .map_err(|error| LoomError::Internal(format!("session store: {error}")))
+            operation(&mut store).map_err(|error| match error {
+                SessionError::Budget(message) => LoomError::Config(message),
+                error => LoomError::Internal(format!("session store: {error}")),
+            })
         })
         .await
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    fn build_prompt(
+    async fn build_prompt(
         &self,
+        context: &TurnContext,
         mode: AgentMode,
         tools: &[ToolDefinition],
     ) -> Result<loom_prompt::BuiltPrompt> {
@@ -707,6 +804,15 @@ impl AgentRunner {
             .with_output_style(self.config.output_style);
         if mode == AgentMode::Build {
             builder = builder.with_skills(&self.skills);
+        }
+        if let Some(memory) = &self.memory {
+            match recall(memory.clone(), &context.cancel).await {
+                Ok(notes) => builder = builder.with_recalled_memory(notes),
+                Err(LoomError::Cancelled) => return Err(LoomError::Cancelled),
+                Err(error) => context.events.emit(Event::Error {
+                    message: error.to_string(),
+                }),
+            };
         }
         let mut prompt = builder.build()?;
         if mode == AgentMode::Plan {
@@ -875,12 +981,7 @@ impl ToolApprovalHandler for RuntimeToolApproval {
     ) -> Result<Approval> {
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
-        let action = match request.action {
-            PermissionAction::Read => "read",
-            PermissionAction::Write => "write",
-            PermissionAction::Execute => "run",
-            PermissionAction::Network => "access the network",
-        };
+        let action = request.action.verb();
         let summary = format!(
             "{} requests permission to {} '{}'. {}",
             request.tool, action, request.resource, reason

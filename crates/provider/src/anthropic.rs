@@ -1,6 +1,7 @@
 //! Streaming adapter for the Anthropic Messages API.
 
 use crate::{
+    cache::CumulativeUsage,
     http::require_success,
     map_reqwest_error,
     retry::{retry, RetryPolicy},
@@ -24,6 +25,7 @@ pub struct AnthropicProvider {
     api_key: String,
     endpoint: String,
     retry_policy: RetryPolicy,
+    prompt_cache: bool,
 }
 
 impl AnthropicProvider {
@@ -43,6 +45,7 @@ impl AnthropicProvider {
             api_key,
             endpoint: DEFAULT_ENDPOINT.into(),
             retry_policy: RetryPolicy::default(),
+            prompt_cache: false,
         })
     }
 
@@ -53,6 +56,11 @@ impl AnthropicProvider {
 
     pub fn with_retry_policy(mut self, retry_policy: RetryPolicy) -> Self {
         self.retry_policy = retry_policy;
+        self
+    }
+
+    pub fn with_prompt_cache(mut self, enabled: bool) -> Self {
+        self.prompt_cache = enabled;
         self
     }
 }
@@ -77,7 +85,7 @@ impl LlmProvider for AnthropicProvider {
         request: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<ProviderStream> {
-        let body = request_body(&request)?;
+        let body = request_body(&request, self.prompt_cache)?;
         let client = self.client.clone();
         let endpoint = self.endpoint.clone();
         let api_key = self.api_key.clone();
@@ -105,15 +113,16 @@ impl LlmProvider for AnthropicProvider {
         })
         .await?;
 
+        let mut usage = CumulativeUsage::default();
         Ok(provider_stream(
             response.bytes_stream(),
             cancel,
-            parse_event,
+            move |event| parse_event(event, &mut usage),
         ))
     }
 }
 
-fn request_body(request: &ChatRequest) -> Result<Value> {
+fn request_body(request: &ChatRequest, prompt_cache: bool) -> Result<Value> {
     let mut system = Vec::new();
     let mut messages = Vec::new();
 
@@ -164,6 +173,9 @@ fn request_body(request: &ChatRequest) -> Result<Value> {
     );
     body.insert("messages".into(), json!(messages));
     body.insert("stream".into(), json!(true));
+    if prompt_cache {
+        body.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+    }
     if !system.is_empty() {
         body.insert("system".into(), json!(system.join("\n\n")));
     }
@@ -230,7 +242,7 @@ fn content_block(block: &ContentBlock) -> Result<Value> {
     }
 }
 
-pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
+fn parse_event(event: SseEvent, usage_tracker: &mut CumulativeUsage) -> Result<Vec<StreamEvent>> {
     if event.data.is_empty() {
         return Ok(Vec::new());
     }
@@ -253,7 +265,7 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
         "message_start" => {
             let usage = payload
                 .pointer("/message/usage")
-                .map(parse_usage)
+                .map(|usage| usage_tracker.update(parse_usage(usage)))
                 .unwrap_or_default();
             if usage == TokenUsage::default() {
                 Ok(Vec::new())
@@ -298,7 +310,10 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
         }
         "message_delta" => {
             let mut events = Vec::new();
-            let usage = payload.get("usage").map(parse_usage).unwrap_or_default();
+            let usage = payload
+                .get("usage")
+                .map(|usage| usage_tracker.update(parse_usage(usage)))
+                .unwrap_or_default();
             if usage != TokenUsage::default() {
                 events.push(StreamEvent::Usage { usage });
             }
@@ -354,6 +369,10 @@ fn required_string(value: &Value, key: &str) -> Result<String> {
 mod tests {
     use super::*;
 
+    fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
+        super::parse_event(event, &mut CumulativeUsage::default())
+    }
+
     fn event(event: Option<&str>, data: &str) -> SseEvent {
         SseEvent {
             event: event.map(str::to_owned),
@@ -393,7 +412,7 @@ mod tests {
                 input_schema: json!({"type": "object"}),
             }],
         };
-        let body = request_body(&request).unwrap();
+        let body = request_body(&request, false).unwrap();
         assert_eq!(body["system"], "system prompt");
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][0]["content"][1]["source"]["data"], "AQID");
@@ -405,6 +424,55 @@ mod tests {
         assert_eq!(body["messages"][0]["content"][2]["source"]["data"], "BAU=");
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
         assert_eq!(body["stream"], true);
+        assert!(body.get("cache_control").is_none());
+    }
+
+    #[test]
+    fn enables_provider_managed_cache_without_rewriting_prompt_content() {
+        let request = ChatRequest::new(
+            "claude-test",
+            vec![
+                loom_protocol::Message::new(Role::System, "Stable instructions."),
+                loom_protocol::Message::new(Role::User, "Current question."),
+            ],
+        );
+        let mut cached = request_body(&request, true).unwrap();
+        assert_eq!(
+            cached.as_object_mut().unwrap().remove("cache_control"),
+            Some(json!({"type": "ephemeral"}))
+        );
+        assert_eq!(cached, request_body(&request, false).unwrap());
+    }
+
+    #[test]
+    fn cumulative_usage_counts_cached_and_uncached_tokens_once_per_stream() {
+        let mut tracker = CumulativeUsage::default();
+        let frames = [
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":40,"cache_read_input_tokens":900,"cache_creation_input_tokens":200,"output_tokens":1}}}"#,
+            r#"{"type":"message_delta","usage":{"output_tokens":5}}"#,
+            r#"{"type":"message_delta","usage":{"input_tokens":40,"cache_read_input_tokens":900,"cache_creation_input_tokens":200,"output_tokens":5}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}"#,
+        ];
+        let mut total = TokenUsage::default();
+        let mut updates = 0;
+        for frame in frames {
+            for update in super::parse_event(event(None, frame), &mut tracker).unwrap() {
+                if let StreamEvent::Usage { usage } = update {
+                    total.merge(&usage);
+                    updates += 1;
+                }
+            }
+        }
+        assert_eq!(updates, 3);
+        assert_eq!(
+            total,
+            TokenUsage {
+                input_tokens: 40,
+                cache_read_tokens: 900,
+                cache_write_tokens: 200,
+                output_tokens: 9,
+            }
+        );
     }
 
     #[test]
@@ -472,7 +540,7 @@ mod tests {
             ..ChatRequest::new("unused", Vec::new())
         };
         assert!(matches!(
-            request_body(&request),
+            request_body(&request, false),
             Err(LoomError::Provider(_))
         ));
     }

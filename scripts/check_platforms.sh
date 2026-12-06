@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TARGETS=(x86_64-pc-windows-gnu aarch64-apple-darwin x86_64-apple-darwin)
-EXCLUDE=(loom-session loom-provider loom-agent loom-core loom-cli loom-tui loom-exec loom-server loom-gateway loom-mcp loom-plugin loom-installer)
+EXCLUDE=(loom-session loom-memory loom-provider loom-agent loom-core loom-cli loom-tui loom-exec loom-server loom-gateway loom-mcp loom-plugin loom-installer)
 
 if command -v rustup >/dev/null 2>&1; then
   for t in "${TARGETS[@]}"; do rustup target add "$t"; done

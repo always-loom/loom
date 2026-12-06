@@ -91,6 +91,11 @@ impl Catalog {
         self.models.insert(info.id.clone(), info);
     }
 
+    /// Daftar ID yang tercantum secara eksplisit di katalog.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.models.keys().map(String::as_str)
+    }
+
     /// Match exact IDs first, then the longest prefix (e.g. `model-x-20260101` -> `model-x`).
     pub fn get(&self, id: &str) -> Option<&ModelInfo> {
         if let Some(m) = self.models.get(id) {

@@ -6,7 +6,7 @@ pub mod migrations;
 pub mod resume;
 pub mod store;
 
-pub use cost::SessionCost;
+pub use cost::{CostReservation, SessionCost};
 pub use export::SessionExport;
 pub use resume::ResumedSession;
 pub use store::{NewSession, Session, SessionError, SessionStore, StoredMessage, UsageRecord};

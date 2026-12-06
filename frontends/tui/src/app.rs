@@ -45,6 +45,7 @@ pub struct PendingApproval {
     pub tool: String,
     pub summary: String,
     pub diff: Option<String>,
+    scroll: u16,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -190,8 +191,13 @@ impl App {
             return AppAction::None;
         }
 
-        if let Some(approval) = self.pending_approval.as_ref() {
+        if let Some(approval) = self.pending_approval.as_mut() {
             if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
+                match key.code {
+                    KeyCode::Up => approval.scroll = approval.scroll.saturating_sub(1),
+                    KeyCode::Down => approval.scroll = approval.scroll.saturating_add(1),
+                    _ => {}
+                }
                 let decision = match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') => Some(Approval::Allow),
                     KeyCode::Char('s') | KeyCode::Char('S') => Some(Approval::AllowForSession),
@@ -774,11 +780,22 @@ impl App {
                     tool: tool.clone(),
                     summary: summary.clone(),
                     diff,
+                    scroll: 0,
                 });
                 self.status.set_activity(Activity::WaitingForApproval);
                 self.push_notice(format!("Approval requested for {tool}: {summary}"));
             }
             Event::Usage { usage, .. } => self.status.add_usage(&usage),
+            Event::ProviderFallback {
+                from_model,
+                to_model,
+                provider,
+                ..
+            } => {
+                self.push_notice(format!(
+                    "Model {from_model} unavailable, using fallback {to_model} ({provider})."
+                ));
+            }
             Event::Error { message } => {
                 self.status.set_activity(Activity::Failed);
                 self.push_message(MessageRole::Error, format!("Error: {message}"));
@@ -917,13 +934,14 @@ impl App {
         );
         frame.render_widget(self.status.line(&theme, &self.spinner), areas[4]);
 
-        if let Some(approval) = &self.pending_approval {
+        if let Some(approval) = &mut self.pending_approval {
             dialogs::render_approval(
                 frame,
                 frame.area(),
                 &approval.tool,
                 &approval.summary,
                 approval.diff.as_deref(),
+                &mut approval.scroll,
                 &theme,
             );
         }
@@ -1511,5 +1529,38 @@ mod tests {
             app.pending_approval.as_ref().unwrap().diff.as_deref(),
             Some("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n")
         );
+    }
+
+    #[test]
+    fn scrolls_to_the_end_of_a_long_memory_approval() {
+        let mut app = App::new();
+        app.begin_turn("Remember a preference.".into());
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "memory-1".into(),
+            tool: "memory".into(),
+            summary: format!(
+                "Save this note: {} END-OF-NOTE",
+                "project preference ".repeat(22)
+            ),
+            diff: None,
+        });
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(38, 10)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert_eq!(app.pending_approval.as_ref().unwrap().scroll, 0);
+
+        for _ in 0..24 {
+            app.handle_key(key(KeyCode::Down));
+        }
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let displayed: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(displayed.contains("END-OF-NOTE"));
+        assert!(app.pending_approval.as_ref().unwrap().scroll > 0);
     }
 }

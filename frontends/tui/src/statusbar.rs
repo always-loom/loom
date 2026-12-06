@@ -55,6 +55,15 @@ impl StatusBar {
             ),
             theme.muted,
         ));
+        if self.usage.cache_read_tokens > 0 || self.usage.cache_write_tokens > 0 {
+            spans.push(Span::styled(
+                format!(
+                    "  cache read {} / write {}",
+                    self.usage.cache_read_tokens, self.usage.cache_write_tokens
+                ),
+                theme.muted,
+            ));
+        }
         let hints = if self.activity == Activity::WaitingForApproval {
             "  y allow · s allow for session · n deny"
         } else {
@@ -62,5 +71,27 @@ impl StatusBar {
         };
         spans.push(Span::styled(hints, theme.muted));
         Line::from(spans)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_cache_usage_when_reported() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+        assert!(!status.line(&theme, &spinner).to_string().contains("cache"));
+        status.add_usage(&TokenUsage {
+            cache_read_tokens: 1000,
+            cache_write_tokens: 200,
+            ..TokenUsage::default()
+        });
+        assert!(status
+            .line(&theme, &spinner)
+            .to_string()
+            .contains("cache read 1000 / write 200"));
     }
 }

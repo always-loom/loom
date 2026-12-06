@@ -8,6 +8,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+loom-memory = { workspace = true }
 async-trait = { workspace = true }
 futures-util = { workspace = true }
 loom-protocol = { workspace = true }

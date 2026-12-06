@@ -69,6 +69,12 @@ pub enum Event {
         turn_id: u64,
         usage: TokenUsage,
     },
+    ProviderFallback {
+        turn_id: u64,
+        from_model: String,
+        to_model: String,
+        provider: String,
+    },
     Error {
         message: String,
     },

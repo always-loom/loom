@@ -116,6 +116,16 @@ pub async fn run_turn(
                     })
                     .await?;
             }
+            Event::ProviderFallback {
+                from_model,
+                to_model,
+                provider,
+                ..
+            } if format == OutputFormat::Text => {
+                eprintln!(
+                    "loom: model {from_model} unavailable, using fallback {to_model} ({provider})."
+                );
+            }
             Event::Error { message } => {
                 errors.push(message.clone());
                 if format == OutputFormat::Text {

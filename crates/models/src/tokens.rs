@@ -1,4 +1,5 @@
 use crate::catalog::ModelInfo;
+use loom_protocol::{ContentBlock, Message, ToolDefinition};
 
 /// Rough token count estimate (without a real tokenizer):
 /// ~4 ASCII characters per token; each non-ASCII character counts as one token.
@@ -15,6 +16,47 @@ pub fn estimate_tokens(text: &str) -> u32 {
     }
     let total = ascii.div_ceil(4) + other;
     u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+/// Perkirakan jumlah token prompt dan skema tool dengan heuristik katalog.
+///
+/// Ukuran token gambar dan dokumen bergantung pada model dan provider.
+pub fn estimate_prompt_tokens(
+    system_prompt: &str,
+    tools: &[ToolDefinition],
+    messages: &[Message],
+) -> u32 {
+    let mut estimate = u64::from(estimate_tokens(system_prompt));
+    for tool in tools {
+        estimate = estimate
+            .saturating_add(u64::from(estimate_tokens(&tool.name)))
+            .saturating_add(u64::from(estimate_tokens(&tool.description)))
+            .saturating_add(u64::from(estimate_tokens(&tool.input_schema.to_string())));
+    }
+    for message in messages {
+        estimate = estimate.saturating_add(4);
+        for block in &message.content {
+            let block_tokens = match block {
+                ContentBlock::Text { text } => estimate_tokens(text),
+                ContentBlock::Image { mime, .. } => estimate_tokens(mime).saturating_add(1),
+                ContentBlock::Document { mime, filename, .. } => estimate_tokens(mime)
+                    .saturating_add(estimate_tokens(filename))
+                    .saturating_add(1),
+                ContentBlock::ToolUse { id, name, input } => estimate_tokens(id)
+                    .saturating_add(estimate_tokens(name))
+                    .saturating_add(estimate_tokens(&input.to_string())),
+                ContentBlock::ToolResult {
+                    tool_call_id,
+                    content,
+                    is_error,
+                } => estimate_tokens(tool_call_id)
+                    .saturating_add(u32::from(*is_error))
+                    .saturating_add(estimate_tokens(content)),
+            };
+            estimate = estimate.saturating_add(u64::from(block_tokens));
+        }
+    }
+    estimate.min(u64::from(u32::MAX)) as u32
 }
 
 /// `true` if usage has passed `threshold` (0.0..=1.0) of the usable context.

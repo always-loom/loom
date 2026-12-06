@@ -59,7 +59,80 @@ OpenAI dan memerlukan `base_url`.
 Setiap entri `[models.<id>]` memerlukan `provider`. `context_window` dan `max_output` memiliki
 default konservatif, dan keduanya harus lebih besar dari nol dengan `max_output` tidak melebihi
 `context_window`. Harga harus finite dan non-negatif. Profil dapat menentukan `provider` dan
-`model`; model terpilih harus tersedia di tabel `[models]`.
+`model`; model yang dipilih saat startup harus tersedia di tabel `[models]`.
+
+### Pemilihan model dan provider
+
+Loom memilih adapter berdasarkan `provider` pada entri model. `LOOM_MODEL` yang memilih model
+berbeda dari pilihan profil atau `default_model` memakai provider dari model tersebut.
+`LOOM_PROVIDER` tetap berlaku sebagai pilihan eksplisit dan harus cocok dengan entri model.
+
+TUI `/model` memakai provider dari model yang dipilih untuk sesi aktif, dan `/resume` memakai
+model yang tercatat di sesi. Untuk ID versi yang belum terdaftar secara eksplisit, router mencari
+metadata dengan prefiks terpanjang dan tetap mengirim ID versi tersebut ke provider. Adapter
+dibuat saat pertama dipilih dan dipakai bersama oleh model-model dengan ID provider yang sama.
+TUI memeriksa dukungan lampiran dari model dan adapter sesi aktif.
+
+### Provider cadangan
+
+Tambahkan `fallback_models` pada model utama untuk mengizinkan pengiriman ulang request ke
+model cadangan yang terdaftar di `[models]`. Daftar di bawah mencoba `claude-backup` lebih dulu,
+lalu `local-backup`.
+
+```toml
+[models.primary]
+provider = "openai"
+fallback_models = ["claude-backup", "local-backup"]
+```
+
+Setiap ID harus unik dalam daftar dan merujuk ke entri model lain. Konfigurasi bawaan memakai
+daftar kosong. Untuk model yang memiliki daftar cadangan, Loom dapat berpindah setelah retry
+adapter habis atau stream terputus sebelum event pertama. Fallback berlaku untuk kegagalan
+jaringan dan status HTTP yang dapat diulang, termasuk 429 dan 503. Pembatalan, penolakan
+pemeriksaan outbound, dan error permanen seperti 401 langsung menghentikan percobaan.
+
+Loom melewati cadangan dengan adapter yang tidak tersedia, kapabilitas yang belum mencukupi,
+atau estimasi konteks yang terlalu kecil. Riwayat, tool, serta lampiran yang disetujui ikut
+terkirim ke provider cadangan. Batas token keluaran disesuaikan dengan kemampuan model cadangan
+dan ruang konteks yang diperkirakan. Daftar cadangan milik model cadangan tidak diikuti.
+
+Setiap request LLM berikutnya kembali mencoba model utama sesi. CLI dan TUI menampilkan
+perpindahan, dan keluaran JSON menyertakan event `provider_fallback`. Catatan penggunaan
+token memakai ID model yang mengirim stream.
+
+### Prompt caching
+
+Tetapkan `prompt_cache = true` di entri provider untuk mengaktifkan dukungan cache pada
+semua model yang memakai adapter tersebut, termasuk saat fallback. Nilai bawaan Loom adalah
+`false`.
+
+```toml
+[providers.anthropic]
+api_key_env = "ANTHROPIC_API_KEY"
+prompt_cache = true
+
+[providers.openai]
+api_key_env = "OPENAI_API_KEY"
+prompt_cache = true
+```
+
+Untuk Anthropic Messages, Loom meminta caching otomatis dengan `cache_control` bertipe
+`ephemeral`. Provider menentukan prefiks yang dapat disimpan dan dipakai ulang. Jika memakai
+endpoint Anthropic kustom, pastikan endpoint mendukung `cache_control` pada level request.
+[Dokumentasi Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+
+OpenAI menentukan cache secara otomatis untuk model yang mendukungnya. Pada adapter OpenAI,
+`prompt_cache = true` meminta statistik pemakaian di akhir stream, termasuk token baca dan
+tulis cache bila dilaporkan. Endpoint OpenAI-compatible atau Ollama yang memakai opsi ini
+perlu mendukung `stream_options.include_usage`.
+[Dokumentasi cache OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching)
+[Dokumentasi streaming OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)
+
+Cache dikelola oleh provider. Loom mencatat statistiknya di usage sesi, menampilkannya di TUI
+saat dilaporkan, dan menyertakan `cache_read_tokens` serta `cache_write_tokens` di event
+`usage` pada keluaran JSON. Harga cache memakai `cache_read_usd_per_mtok` dan
+`cache_write_usd_per_mtok` per model jika tersedia, dengan harga input biasa sebagai nilai
+pengganti.
 
 Berkas tanpa `version` dimigrasikan dari versi 0 ke versi 1 saat dimuat. Versi yang lebih baru
 ditolak dengan pesan untuk memperbarui Loom. Berkas yang tidak ada dianggap opsional; TOML
@@ -285,6 +358,51 @@ path lokal tidak. `npx` membutuhkan Node/npm dan `tar`; git memerlukan Git di `P
 - `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
 - `loom exec "tugas" --output-format json|stream-json` menjalankan satu turn; tanpa format, keluaran
   berupa teks. `stream-json` mengirim event satu objek per baris.
+- `loom memory list` menampilkan ID dan isi catatan workspace aktif, dari yang terbaru.
+  `loom memory forget <id>` menghapus catatan dari memori. Salinan yang sudah tersimpan dalam
+  riwayat sesi mengikuti aturan penyimpanan sesi.
 
-Scanner outbound memblokir beberapa pola token/private key umum secara fail-closed, tetapi heuristik
-ini tidak menjamin semua secret terdeteksi. Audit log dan batas biaya belum tersedia.
+Untuk menyimpan catatan, minta agent mengingat fakta atau preferensi proyek. Tool `memory`
+menampilkan isi catatan saat meminta persetujuan, termasuk ketika sandbox memakai `full`.
+Di TUI, gunakan panah atas atau bawah bila isi dialog melebihi tinggi layar.
+Nama `memory` dicadangkan untuk tool bawaan ketika memori tersedia.
+Sandbox `read-only` menolak penyimpanan oleh agent. Memori dibuat saat catatan pertama disimpan di
+`<LOOM_HOME>/memory.sqlite3` dan dikelompokkan berdasarkan path kanonik workspace. Satu workspace
+menyimpan sampai 64 catatan, masing-masing satu baris dengan maksimal 512 byte UTF-8. Catatan yang
+sama memakai ID yang sudah ada. Setiap turn sesi utama dapat memakai delapan catatan terbaru
+sebagai konteks untuk model yang sedang aktif. Simpan informasi yang memang boleh dikirim ke model.
+
+## Security
+
+```toml
+[security]
+audit_log = true
+max_session_cost_usd = 1.00
+```
+
+**Deteksi secret.** Loom memeriksa pesan, argumen dan hasil tool, skema tool, serta metadata
+dan teks mentah yang terlihat dalam lampiran sebelum request dikirim ke provider. Pemindai
+mencocokkan pola kredensial umum serta nilai API key provider dan bearer token MCP dari
+konfigurasi sepanjang minimal delapan byte. Input pengguna yang terdeteksi ditolak sebelum
+ditulis ke sesi. Hasil tool yang terdeteksi bisa tetap ada di riwayat lokal. Deteksi lampiran
+menggunakan byte yang tersedia, dengan cakupan terbatas untuk gambar dan dokumen terkompresi.
+
+**Audit log.** Default `audit_log = true` menulis JSON Lines ke `<LOOM_HOME>/audit.jsonl`.
+Setiap tool call agent memiliki ID audit lokal, ID sesi dan turn, nama tool terdaftar, waktu,
+serta hasil seperti `started`, `succeeded`, `blocked`, `failed`, atau `cancelled`.
+Payload yang disimpan terbatas pada metadata tersebut. Jika catatan awal gagal ditulis,
+eksekusi tool diblokir. Jika penulisan hasil gagal setelah tool berjalan, Loom melaporkan error
+pada turn tersebut.
+
+**Batas biaya.** `max_session_cost_usd` opsional dan menerima angka positif yang finite.
+Loom mencadangkan perkiraan biaya sebelum request dikirim, termasuk untuk compaction dan setiap
+perpindahan ke model cadangan. Model harus memiliki harga input serta output di konfigurasi.
+Sesi induk dan subagent berbagi anggaran. Cadangan disimpan di SQLite bersama catatan sesi,
+sehingga pemeriksaan tetap berlaku setelah resume dan pada request paralel.
+
+Usage yang dikonfirmasi menggantikan cadangan. Jika provider gagal, stream terputus, atau
+usage akhir tidak tersedia, cadangan yang belum terkonfirmasi tetap dihitung. Biaya memakai
+perkiraan token prompt, batas token keluaran, dan harga cache bila tersedia. Untuk request
+dengan media, perhitungan mencadangkan seluruh jendela konteks sebagai input. Perkiraan ini
+membatasi pengiriman request baru. Token aktual dan penagihan retry internal provider dapat
+berbeda dari perkiraan.

@@ -6,4 +6,4 @@ mod catalog;
 mod tokens;
 
 pub use catalog::{Catalog, ModelInfo};
-pub use tokens::{estimate_tokens, should_compact};
+pub use tokens::{estimate_prompt_tokens, estimate_tokens, should_compact};

@@ -11,8 +11,11 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink` | 7 |
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
 | Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry | 27 |
+| Router model/provider | `crates/provider/src/router.rs`, `crates/config`, `crates/core`, TUI | resolusi ID model, adapter sesuai provider, penggunaan ulang adapter, rute yang konsisten untuk sesi baru, switch, resume, dan lampiran | 4 baru |
+| Fallback provider | `crates/provider/src/fallback.rs`, `crates/config`, `crates/agent`, `crates/core`, CLI/TUI | daftar model cadangan, fallback sebelum event pertama, guard per tujuan, laporan perpindahan, dan usage per model | 7 baru |
+| Prompt caching | `crates/provider/src/cache.rs`, adapter Anthropic dan OpenAI, `crates/config`, TUI | pengaturan per provider, cache otomatis Anthropic, statistik cache streaming, serta penghitung baca dan tulis di TUI | 5 baru |
 | Retry provider | `crates/provider/src/retry.rs` | backoff, Retry-After, klasifikasi error, batal; termasuk dalam total tes provider | — |
-| Session store | `crates/session` | migrasi v1-v3, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
+| Session store | `crates/session` | migrasi v1-v4, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, cadangan anggaran, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, aturan pemicu mention, menghormati filter hidden dan `.gitignore` | 5 |
@@ -34,18 +37,32 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
 | Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, resolusi custom command (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 19 |
 | Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
+| Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
-| Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
+| Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
 | CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 6 |
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **432 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
-hooks + custom commands 3.4, plugin/marketplace/installer 3.5, checkpoint 4.1, dan subagent paralel 4.2,
-dikonfirmasi dengan `just check`
-(fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) dengan Rust 1.100.1.
+Total: **463 tes** lulus di Linux setelah implementasi security fase 4.5.
+`just check` (fmt, clippy `-D warnings`, dan tes workspace) lulus dengan Rust 1.100.1.
+Security menambah sembilan tes untuk konfigurasi, pemindaian kredensial, audit paralel,
+penolakan tool saat audit gagal, dan pembatasan biaya pada resume, subagent, serta fallback.
+Prompt caching menambah lima tes untuk opt-in per provider, payload Anthropic, deduplikasi
+statistik kumulatif, penghitungan token cache OpenAI, dan tampilan baca/tulis cache di TUI.
+Fallback menambah tujuh tes untuk validasi daftar, urutan dan kelayakan cadangan,
+pemeriksaan outbound, keputusan saat stream terputus sebelum atau setelah event pertama,
+pembatalan, dan penyimpanan penggunaan model yang merespons.
+Router menambah empat tes yang mencakup pilihan provider saat `LOOM_MODEL` diganti, resolusi
+ID versi, penggunaan ulang adapter, validasi provider tambahan saat dipilih, serta konsistensi
+model antara pergantian sesi, resume, dan request provider.
+Fase 4.3 menambah enam tes yang mencakup recall setelah sesi dan Core baru, persetujuan,
+penolakan dan pembatalan, isolasi workspace, penghapusan catatan, batas penyimpanan,
+deduplikasi penulisan bersamaan, penolakan pola kredensial, dan gulir dialog persetujuan TUI.
+`just platforms` lulus untuk ketiga target yang dikonfigurasi. `loom-memory` dan `loom-provider`
+dikecualikan dari cross-check karena dependensi C. Validasi native macOS dan Windows masih menunggu.
 Hooks 3.4 menambah 10 tes `loom-hooks` (dispatch, matcher glob, deny `before_tool`, timeout,
 payload, pelaporan kegagalan) dan custom command menambah 7 tes `loom-commands` (frontmatter,
 precedence global/proyek, ekspansi placeholder, error argumen). Dua tes core dan satu tes
@@ -94,8 +111,8 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 
 ## Masih stub (satu baris `//! TODO`)
 
-`security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
-`provider/{gemini,ollama,cache,fallback,router}`,
+Contoh modul yang belum dikerjakan:
+`provider/{gemini,ollama}`,
 `config/keybinds.rs`,
 `frontends/{exec,gateway,server}`, serta crate ekstensibilitas lain.
 
@@ -143,8 +160,9 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
   mengunduh paket memerlukan `policy = "full"` (atau paket yang sudah terpasang).
 - Resolver PATHEXT dan pembunuhan pohon proses MCP diuji di Linux dengan `Os`/`PATH`/`PATHEXT` eksplisit; perilaku
   native Windows/macOS belum dijalankan dan tidak diklaim teruji.
-- Scanner security baru memblokir pola umum private key/token/credential, bukan deteksi menyeluruh; gambar tidak dipindai,
-  dan tool output yang terdeteksi dapat tetap tersimpan lokal meski request provider diblokir. Audit log dan batas biaya masih 4.5.
+- Scanner security memeriksa pola kredensial, nilai yang diketahui dari konfigurasi, dan teks mentah yang terlihat pada lampiran.
+  Hasil tool masih dapat tersimpan di riwayat lokal ketika request disaring. Batas biaya menggunakan perkiraan
+  dan cadangan untuk usage yang belum dilaporkan.
 - `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.
 - Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
   mengganti riwayat secara atomik; estimasi token tetap heuristik.

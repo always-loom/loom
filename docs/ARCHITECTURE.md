@@ -24,6 +24,17 @@ Aturan:
   LLM melewati `security` (deteksi secret).
 - `permission` memakai `protocol::Approval` dan tidak bergantung pada `runtime`; agent loop meneruskan
   keputusan `ApprovalBroker` ke `PermissionManager`. Launcher sandbox berada di `sandbox`, bukan frontend.
+- `memory` menyediakan tool melalui kontrak `tools` dan menyimpan catatan di SQLite. `agent` memuat
+  recall, `prompt` merender teksnya sebagai data latar, dan `core` menyediakan perintah pengelolaan untuk CLI.
+- Router di `provider` menghubungkan katalog `models` ke adapter dalam registry. `core` memakai rute
+  yang sama untuk membuat dan membuka kembali sesi, serta menyediakan kapabilitas sesi untuk frontend.
+- `provider/fallback` memilih rute cadangan yang dikonfigurasi untuk setiap request. `agent` memberikan
+  guard outbound, mencatat penggunaan berdasarkan model yang merespons, dan memancarkan
+  `Event::ProviderFallback` untuk frontend.
+- `security` menjalankan pemindaian request dan menyediakan audit tool berbasis metadata.
+  `agent` memicu audit dan memeriksa anggaran sebelum setiap pengiriman ke adapter.
+  `session` mencadangkan perkiraan biaya dalam transaksi SQLite dan memasukkan subagent
+  ke anggaran sesi induknya.
 
 Kontrak core <-> frontend (crate `runtime`):
 - `spawn_session(runner) -> SessionHandle`

@@ -13,5 +13,5 @@ loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
 crossterm = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 futures-util = { workspace = true }

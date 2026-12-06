@@ -33,6 +33,8 @@ pub enum SessionError {
     TimestampOutOfRange,
     #[error("unknown message role: {0}")]
     UnknownRole(String),
+    #[error("{0}")]
+    Budget(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +90,31 @@ impl SessionStore {
     }
 
     pub fn create_session(&mut self, new_session: NewSession) -> Result<Session> {
+        self.create_session_with_parent(new_session, None)
+    }
+
+    pub fn create_subagent_session(
+        &mut self,
+        new_session: NewSession,
+        parent: &str,
+    ) -> Result<Session> {
+        let owner = self
+            .connection
+            .query_row(
+                "SELECT COALESCE(parent_session_id, id) FROM sessions WHERE id = ?1",
+                [parent],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or_else(|| SessionError::SessionNotFound(parent.to_owned()))?;
+        self.create_session_with_parent(new_session, Some(&owner))
+    }
+
+    fn create_session_with_parent(
+        &mut self,
+        new_session: NewSession,
+        parent: Option<&str>,
+    ) -> Result<Session> {
         if new_session.id.trim().is_empty() {
             return Err(SessionError::InvalidInput(
                 "session ID must not be empty".into(),
@@ -100,14 +127,15 @@ impl SessionStore {
         }
         let now = timestamp_now()?;
         self.connection.execute(
-            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at, parent_session_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
             params![
                 new_session.id,
                 new_session.title,
                 new_session.cwd,
                 new_session.model,
-                now
+                now,
+                parent,
             ],
         )?;
         self.get_session(&new_session.id)?

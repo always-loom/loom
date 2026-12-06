@@ -192,3 +192,52 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     gagal dengan pesan yang jelas. ID penuh, prefix unik, dan potongan pesan juga diterima; prefix/pesan yang
     ambigu ditolak dan menampilkan kandidat. Alasan: angka mudah dipakai di TUI/CLI dan tidak bergantung pada
     panjang riwayat cabang, sedangkan `--all` mencegah checkpoint tertinggal rapi setelah rewind.
+
+52. **6 Des 2026 — Memori menyimpan catatan yang disetujui pengguna berdasarkan path kanonik workspace.**
+    Database `<LOOM_HOME>/memory.sqlite3` memakai transaksi SQLite untuk mencegah duplikasi dan menjaga
+    batas 64 catatan saat beberapa proses menulis bersamaan. Penyimpanan ditolak pada sandbox
+    `read-only` dan persetujuan berlaku untuk isi catatan yang ditampilkan. Delapan catatan terbaru
+    masuk prompt sesi utama sebagai data latar, melalui pemindai outbound yang sama dengan pesan lain.
+    `loom memory forget` mengeluarkan catatan dari recall, sementara riwayat sesi disimpan terpisah.
+    Worktree subagent memiliki path sendiri dan tidak dapat menulis ke memori workspace induk.
+
+53. **6 Des 2026 — Router memilih adapter dari entri model dan memakai ulang adapter per ID provider.**
+    Core memakai router yang sama untuk startup, pergantian model, dan resume. Adapter default
+    dibuat saat startup untuk melaporkan kesalahan konfigurasi lebih awal. Adapter tambahan dibuat
+    saat dipilih, sehingga konfigurasi provider tambahan yang belum siap tidak menghalangi sesi
+    default. Jika ID versi memakai metadata dari prefiks yang terdaftar, model request dan metadata
+    sesi tetap memakai ID versi. Saat `LOOM_MODEL` memilih model lain, provider model tersebut
+    berlaku kecuali pengguna menetapkan `LOOM_PROVIDER`, yang harus cocok. TUI memakai kapabilitas
+    gabungan model dan adapter dari sesi aktif untuk pratinjau dan persiapan lampiran.
+
+54. **6 Des 2026 — Fallback bersifat opsional dan hanya berlaku sebelum event pertama dari stream.**
+    `fallback_models` memberikan urutan model cadangan secara eksplisit. Perpindahan mengikuti
+    klasifikasi kegagalan sementara milik retry. Setiap tujuan diperiksa ulang oleh outbound
+    guard. Cadangan yang layak menjaga riwayat request dan menyesuaikan batas keluaran berdasarkan
+    estimasi konteks. Event pertama, termasuk usage dan fragmen tool call, mengikat request ke
+    provider yang merespons agar hasil parsial tidak tercampur. Event protokol
+    `ProviderFallback` ditambahkan agar frontend menunjukkan perubahan tujuan tanpa mencampur
+    pemberitahuan ke jawaban model. Penggunaan dicatat dengan ID model yang merespons.
+
+55. **6 Des 2026 — Prompt caching diatur per provider dan memakai cache bawaan API.**
+    `prompt_cache` bersifat opt-in untuk mempertahankan kompatibilitas endpoint lama.
+    Anthropic menerima `cache_control` di level request, sedangkan OpenAI tetap memilih
+    cache otomatis dan mengirim statistik bila diminta lewat `stream_options.include_usage`.
+    Adapter yang dipilih oleh router atau fallback memakai pengaturan providernya sendiri.
+    Statistik kumulatif Anthropic dikonversi menjadi selisih antar-event. Total prompt
+    OpenAI dipisah menjadi input biasa, baca cache, dan tulis cache untuk pencatatan biaya.
+    [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+    [Streaming Anthropic](https://platform.claude.com/docs/en/build-with-claude/streaming)
+    [Prompt caching OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching)
+
+56. **6 Des 2026 — Audit tool mencatat metadata dan batas biaya memakai cadangan SQLite.**
+    Audit menyimpan awal dan hasil tool call agent dengan skema JSONL yang berisi label
+    terdaftar serta ID lokal. Argumen, hasil tool, dan ID panggilan buatan provider tidak
+    diserialisasi. Percobaan tool berhenti bila audit awal gagal ditulis.
+    Anggaran menggunakan migrasi sesi v4 untuk hubungan subagent dan cadangan perkiraan USD.
+    Transaksi tulis SQLite menyerialkan pemeriksaan dan pembuatan cadangan agar request
+    paralel tidak menggunakan sisa anggaran yang sama. Usage akhir menghapus cadangan
+    terkait secara atomik. Cadangan tanpa usage akhir dapat tetap terhitung secara
+    konservatif. Histori sebelum v4 tidak mempunyai hubungan sesi induk yang tersimpan.
+    Pemindai outbound mencakup skema tool, nilai kredensial yang diketahui, dan teks
+    yang dapat terlihat pada byte lampiran. File riwayat sesi tetap terpisah dari audit.

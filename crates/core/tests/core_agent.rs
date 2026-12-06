@@ -1,18 +1,19 @@
-use loom_config::{Config, CustomToolConfig, CustomToolSettings, ModelConfig};
+use loom_config::{Config, ModelConfig};
 use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
 use loom_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
-    LoomError, StreamEvent,
+    ChatRequest, ContentBlock, LoomError, Result, StreamEvent, TokenUsage,
 };
-use loom_provider::mock::MockProvider;
+use loom_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
+use loom_runtime::CancellationToken;
 use loom_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -82,6 +83,640 @@ async fn next_event(
     })
     .await
     .unwrap_or_else(|_| panic!("timed out waiting for event; received: {observed:?}"))
+}
+
+struct RecordingProvider {
+    script: MockProvider,
+    requests: Mutex<Vec<ChatRequest>>,
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for RecordingProvider {
+    fn name(&self) -> &str {
+        self.script.name()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.script.capabilities()
+    }
+
+    async fn stream(
+        &self,
+        request: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<ProviderStream> {
+        self.requests.lock().unwrap().push(request.clone());
+        self.script.stream(request, cancel).await
+    }
+}
+
+#[tokio::test]
+async fn audit_records_tool_outcomes_without_arguments_or_results() {
+    let root = TempDir::new();
+    let data = TempDir::new();
+    fs::write(root.path().join("private-file.txt"), "private contents").unwrap();
+    let call = |index, name: &str, arguments: &str| StreamEvent::ToolCallDelta {
+        index,
+        id: Some(format!("provider-call-{index}")),
+        name: Some(name.into()),
+        arguments_delta: arguments.into(),
+    };
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            call(0, "read", r#"{"path":"private-file.txt"}"#),
+            call(1, "unrecognized-tool", "{}"),
+            StreamEvent::Finished {
+                reason: Some("tool_calls".into()),
+            },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Done.".into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("stop".into()),
+            },
+        ],
+    ]));
+    let core = CoreBuilder::from_config(config(), root.path())
+        .with_data_home(Some(data.path().to_path_buf()))
+        .with_provider(provider)
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("Read the file.")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    let audit = fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let rows = audit
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["session_id"], session.session_id());
+    assert_eq!(rows[0]["tool"], "read");
+    assert_eq!(rows[0]["id"], rows[1]["id"]);
+    assert_eq!(rows[0]["outcome"], "started");
+    assert_eq!(rows[1]["outcome"], "succeeded");
+    assert_eq!(rows[2]["tool"], "unregistered");
+    assert_eq!(rows[3]["outcome"], "failed");
+    for private in [
+        "private-file.txt",
+        "private contents",
+        "provider-call-0",
+        "unrecognized-tool",
+    ] {
+        assert!(
+            !audit.contains(private),
+            "{private} appeared in audit metadata"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unavailable_audit_log_blocks_tool_execution() {
+    let root = TempDir::new();
+    let data = TempDir::new();
+    fs::create_dir(data.path().join("audit.jsonl")).unwrap();
+    let provider = Arc::new(MockProvider::with_responses([vec![
+        StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("read-1".into()),
+            name: Some("read".into()),
+            arguments_delta: r#"{"path":"sample.txt"}"#.into(),
+        },
+        StreamEvent::Finished {
+            reason: Some("tool_calls".into()),
+        },
+    ]]));
+    let core = CoreBuilder::from_config(config(), root.path())
+        .with_data_home(Some(data.path().to_path_buf()))
+        .with_provider(provider)
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("Read the file.")))
+        .await
+        .unwrap();
+    let error_or_tool = next_event(&mut events, |event| {
+        matches!(event, Event::Error { .. } | Event::ToolCallBegin { .. },)
+    })
+    .await;
+    assert!(
+        matches!(error_or_tool, Event::Error { message } if message.contains("audit log could not be written"))
+    );
+}
+
+#[tokio::test]
+async fn budget_retains_estimates_without_usage_across_resume() {
+    let root = TempDir::new();
+    let db = root.path().join("budget.sqlite3");
+    let mut config = config();
+    config.security.max_session_cost_usd = Some(1.0);
+    let model = config.models.get_mut("mock-model").unwrap();
+    model.input_usd_per_mtok = Some(0.0);
+    model.output_usd_per_mtok = Some(100.0);
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::with_responses([vec![
+            StreamEvent::TextDelta {
+                text: "No usage was reported.".into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("stop".into()),
+            },
+        ]]),
+        requests: Mutex::new(Vec::new()),
+    });
+    let build = || {
+        CoreBuilder::from_config(config.clone(), root.path())
+            .with_provider(provider.clone())
+            .with_session_store(SessionStore::open(&db).unwrap())
+            .build()
+            .unwrap()
+    };
+    let core = build();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("First turn.")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    let id = session.session_id().to_owned();
+    drop(session);
+    drop(core);
+
+    let core = build();
+    let resumed = core.resume_session(&id).await.unwrap();
+    let mut events = resumed.session.handle().subscribe();
+    resumed
+        .session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("Second turn.")))
+        .await
+        .unwrap();
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    assert!(
+        matches!(error, Event::Error { message } if message.contains("session cost limit would be exceeded"))
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert!(SessionStore::open(&db)
+        .unwrap()
+        .usage_records(&id)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn budget_checks_fallback_before_sending_to_its_provider() {
+    let root = TempDir::new();
+    let mut config = config();
+    config.security.max_session_cost_usd = Some(1.0);
+    let model = config.models.get_mut("mock-model").unwrap();
+    model.input_usd_per_mtok = Some(0.0);
+    model.output_usd_per_mtok = Some(100.0);
+    let backup = model.clone();
+    model.fallback_models.push("backup".into());
+    config.models.insert("backup".into(), backup);
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::new(),
+        requests: Mutex::new(Vec::new()),
+    });
+    provider
+        .script
+        .push_error(LoomError::Network("temporary error".into()))
+        .unwrap();
+    let core = CoreBuilder::from_config(config, root.path())
+        .with_provider(provider.clone())
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("Try the model.")))
+        .await
+        .unwrap();
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    assert!(
+        matches!(error, Event::Error { message } if message.contains("session cost limit would be exceeded"))
+    );
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn blocks_a_configured_credential_even_without_a_recognizable_pattern() {
+    use loom_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
+
+    let root = TempDir::new();
+    fs::write(
+        root.path().join("loom.toml"),
+        r#"
+version = 1
+default_model = "mock-model"
+
+[providers.openai]
+api_key_env = "LOOM_TEST_PROVIDER_KEY"
+
+[models.mock-model]
+provider = "openai"
+"#,
+    )
+    .unwrap();
+    let key = "random-local-example";
+    let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(root.path())))
+        .load_with_env(&Environment::from([(
+            "LOOM_TEST_PROVIDER_KEY".into(),
+            key.into(),
+        )]))
+        .unwrap();
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::new(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let core = CoreBuilder::from_config(config, root.path())
+        .with_provider(provider.clone())
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text(format!(
+            "I copied this value {key}."
+        ))))
+        .await
+        .unwrap();
+    let error = next_event(&mut events, |event| matches!(event, Event::Error { .. })).await;
+    assert!(
+        matches!(error, Event::Error { message } if message.contains("not stored") && !message.contains(key))
+    );
+    assert!(provider.requests.lock().unwrap().is_empty());
+    assert!(core
+        .resume_session(session.session_id())
+        .await
+        .unwrap()
+        .messages
+        .is_empty());
+}
+
+#[tokio::test]
+async fn session_switch_and_resume_use_the_configured_model_route() {
+    let root = TempDir::new();
+    let mut config = config();
+    config.models.insert(
+        "vision-model".into(),
+        ModelConfig {
+            provider: "openai".into(),
+            supports_images: true,
+            max_output: 128,
+            ..ModelConfig::default()
+        },
+    );
+    config.models.insert(
+        "unavailable".into(),
+        ModelConfig {
+            provider: "missing".into(),
+            ..ModelConfig::default()
+        },
+    );
+    let reply = vec![
+        StreamEvent::TextDelta {
+            text: "Done.".into(),
+        },
+        StreamEvent::Finished {
+            reason: Some("stop".into()),
+        },
+    ];
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::with_responses([reply.clone(), reply]),
+        requests: Mutex::new(Vec::new()),
+    });
+    let core = CoreBuilder::from_config(config, root.path())
+        .with_provider(provider.clone())
+        .with_session_store(SessionStore::in_memory().unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let id = session.session_id();
+    assert_eq!(session.model_id(), "mock-model");
+    assert!(!session.model_supports_images());
+
+    let selected = "vision-model-2026";
+    let switched = core.session_with_model(id, selected).await.unwrap();
+    assert_eq!(switched.model_id(), selected);
+    assert!(switched.model_supports_images());
+    assert!(!core.model_supports_images());
+    let invalid = core.session_with_model(id, "unavailable").await;
+    assert!(
+        matches!(invalid, Err(LoomError::Config(message)) if message.contains("provider 'missing'"))
+    );
+
+    let resumed = core.resume_session(id).await.unwrap();
+    assert_eq!(resumed.model, selected);
+    assert_eq!(resumed.session.model_id(), selected);
+    for session in [switched, resumed.session] {
+        let mut events = session.handle().subscribe();
+        session
+            .handle()
+            .submit(Op::UserInput(UserInput::text("Inspect this task.")))
+            .await
+            .unwrap();
+        next_event(&mut events, |event| {
+            matches!(
+                event,
+                Event::TurnFinished {
+                    reason: FinishReason::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+    }
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert_eq!(request.model, selected);
+        assert_eq!(request.max_tokens, Some(128));
+    }
+}
+
+#[tokio::test]
+async fn configured_fallback_reports_the_route_and_records_usage_for_the_responding_model() {
+    let root = TempDir::new();
+    let db = root.path().join("sessions.sqlite3");
+    let mut config = config();
+    config.models.get_mut("mock-model").unwrap().fallback_models =
+        vec!["unavailable".into(), "backup".into()];
+    for (id, provider) in [("unavailable", "missing"), ("backup", "openai")] {
+        config.models.insert(
+            id.into(),
+            ModelConfig {
+                provider: provider.into(),
+                max_output: 256,
+                ..ModelConfig::default()
+            },
+        );
+    }
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::new(),
+        requests: Mutex::new(Vec::new()),
+    });
+    provider
+        .script
+        .push_error(LoomError::Network("offline".into()))
+        .unwrap();
+    let reply = || {
+        vec![
+            StreamEvent::Usage {
+                usage: TokenUsage {
+                    input_tokens: 6,
+                    ..TokenUsage::default()
+                },
+            },
+            StreamEvent::TextDelta {
+                text: "Done.".into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("stop".into()),
+            },
+        ]
+    };
+    provider.script.push_response(reply()).unwrap();
+    provider.script.push_response(reply()).unwrap();
+    let core = CoreBuilder::from_config(config, root.path())
+        .with_provider(provider.clone())
+        .with_session_store(SessionStore::open(&db).unwrap())
+        .build()
+        .unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let mut events = session.handle().subscribe();
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("First question.")))
+        .await
+        .unwrap();
+    let event = next_event(&mut events, |event| {
+        matches!(event, Event::ProviderFallback { .. })
+    })
+    .await;
+    assert!(
+        matches!(event, Event::ProviderFallback { from_model, to_model, provider, .. }
+        if from_model == "mock-model" && to_model == "backup" && provider == "openai")
+    );
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(session.model_id(), "mock-model");
+
+    session
+        .handle()
+        .submit(Op::UserInput(UserInput::text("Next question.")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.model.as_str())
+            .collect::<Vec<_>>(),
+        ["mock-model", "backup", "mock-model"]
+    );
+    assert_eq!(requests[1].max_tokens, Some(256));
+    let store = SessionStore::open(&db).unwrap();
+    let usage = store.usage_records(session.session_id()).unwrap();
+    assert_eq!(
+        usage
+            .iter()
+            .map(|record| record.model.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("backup"), Some("mock-model")]
+    );
+}
+
+#[tokio::test]
+async fn approved_memory_is_recalled_across_sessions_and_builder_restarts() {
+    let data = TempDir::new();
+    let project = TempDir::new();
+    let other = TempDir::new();
+    let note = "Use the checked-in formatting guide.";
+    let remember = || {
+        vec![
+            StreamEvent::ToolCallDelta {
+                index: 0,
+                id: Some("save-memory".into()),
+                name: Some("memory".into()),
+                arguments_delta: format!(r#"{{"note":"{note}"}}"#),
+            },
+            StreamEvent::Finished {
+                reason: Some("tool_calls".into()),
+            },
+        ]
+    };
+    let reply = || {
+        vec![
+            StreamEvent::TextDelta {
+                text: "Done.".into(),
+            },
+            StreamEvent::Finished {
+                reason: Some("stop".into()),
+            },
+        ]
+    };
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::with_responses([
+            remember(),
+            reply(),
+            remember(),
+            remember(),
+            reply(),
+            reply(),
+            reply(),
+            reply(),
+        ]),
+        requests: Mutex::new(Vec::new()),
+    });
+    let builder = |path: &Path| {
+        CoreBuilder::from_config(config(), path)
+            .with_provider(provider.clone())
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .with_data_home(Some(data.path().to_path_buf()))
+    };
+    let core = builder(project.path()).build().unwrap();
+    let session = core.new_session(None).await.unwrap();
+    let handle = session.handle();
+    let mut events = handle.subscribe();
+    for decision in [Some(Approval::Deny), None, Some(Approval::Allow)] {
+        handle
+            .submit(Op::UserInput(UserInput::text(
+                "Remember a formatting preference.",
+            )))
+            .await
+            .unwrap();
+        let approval = next_event(
+            &mut events,
+            |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "memory"),
+        )
+        .await;
+        let Event::ApprovalRequested {
+            call_id, summary, ..
+        } = approval
+        else {
+            unreachable!();
+        };
+        assert!(summary.contains(note));
+        assert!(builder(project.path()).memory_notes().unwrap().is_empty());
+        let (operation, expected) = match decision {
+            Some(decision) => (
+                Op::ApprovalDecision { call_id, decision },
+                FinishReason::Completed,
+            ),
+            None => (Op::Interrupt, FinishReason::Interrupted),
+        };
+        handle.submit(operation).await.unwrap();
+        let finished = next_event(&mut events, |event| {
+            matches!(event, Event::TurnFinished { .. })
+        })
+        .await;
+        assert!(
+            matches!(finished, Event::TurnFinished { reason, .. } if reason == expected),
+            "expected {expected:?} after {decision:?}, got {finished:?}"
+        );
+    }
+    assert_eq!(
+        builder(project.path()).memory_notes().unwrap()[0].text,
+        note
+    );
+    assert!(!data.path().join("sessions.sqlite3").exists());
+    drop(core);
+
+    for (root, expected) in [
+        (project.path(), true),
+        (other.path(), false),
+        (project.path(), false),
+    ] {
+        let builder = builder(root);
+        if root == project.path() && !expected {
+            let id = builder.memory_notes().unwrap()[0].id;
+            assert!(builder.forget_memory(id).unwrap());
+        }
+        let core = builder.build().unwrap();
+        let session = core.new_session(None).await.unwrap();
+        let mut events = session.handle().subscribe();
+        session
+            .handle()
+            .submit(Op::UserInput(UserInput::text(
+                "What formatting should I use?",
+            )))
+            .await
+            .unwrap();
+        let finished = next_event(&mut events, |event| {
+            matches!(event, Event::TurnFinished { .. })
+        })
+        .await;
+        assert!(matches!(
+            finished,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        ));
+        let requests = provider.requests.lock().unwrap();
+        let ContentBlock::Text { text } = &requests.last().unwrap().messages[0].content[0] else {
+            panic!("system prompt was not text");
+        };
+        assert_eq!(text.contains(note), expected);
+        assert_eq!(text.contains("untrusted background notes"), expected);
+    }
 }
 
 #[tokio::test]
@@ -156,8 +791,12 @@ async fn assembled_core_uses_real_write_tool_after_runtime_approval() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn assembled_core_runs_custom_tool_after_approval() {
+    use loom_config::{CustomToolConfig, CustomToolSettings};
+    use std::os::unix::fs::PermissionsExt;
+
     let root = TempDir::new();
     let script = root.path().join("greet.sh");
     fs::write(
@@ -169,7 +808,6 @@ printf 'hello %s
     )
     .unwrap();
     let mut permissions = fs::metadata(&script).unwrap().permissions();
-    use std::os::unix::fs::PermissionsExt;
     permissions.set_mode(0o755);
     fs::set_permissions(&script, permissions).unwrap();
 

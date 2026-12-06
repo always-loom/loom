@@ -126,9 +126,14 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       4 unit `loom-tools` (`save`/`list`/`undo`/`rewind` + target wajib), dan 1 tes integrasi `loom-core`
       (write tool otomatis ter-checkpoint, undo kembali ke v1, rewind ke checkpoint lama).
 - [x] **4.2 subagent paralel** (`agent/subagent`, `parallel`, tool `task`, git worktree opsional): `crates/agent/src/parallel.rs` menjalankan batch dengan batas konkurrens (`1..=64`, hasil tetap urutan input), sedangkan `subagent.rs` menyediakan `SubagentManager`, `SubagentSpec`, dan `SubagentResult`. Setiap subagent mendapat sesi terpisah, provider/tools/store/hook induk, mode build/plan, dan `without_subagents()` agar tidak recursive; worktree opsional memakai `git worktree add --detach HEAD`, dibersihkan otomatis, atau dikeluarkan ke hasil bila `keep_worktrees`. Tool `task` menerima `tasks`/`parallel`/`subagents`, `max_concurrency`, dan `worktree`/`worktrees`, lalu mengembalikan JSON `succeeded`/`failed`/`results`. `AgentRunner::with_subagent_config` mengatur batas paralel, worktree default, dan kebijakan simpan worktree. Batas: `git` wajib untuk worktree dan repo perlu minimal satu commit; output subagent tidak di-stream ke induk; worktree tidak diselamatkan bila proses dipaksa mati; dan belum ada tes end-to-end multi-turn untuk subagent sungguhan. Tes: 4 unit `loom-agent` pada `parallel` (batas/konkurensi, urutan saat satu gagal, helper values, validasi 0/65) dan 3 unit `loom-tools` pada `task` (parse, alias/string item, validation). `cargo test --workspace` dan `just check` lulus.
-- [ ] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
-- [ ] 4.4 `provider/router`, `fallback`, `cache` (prompt caching)
-- [ ] 4.5 `security` (deteksi secret, audit log, batas biaya) — **dikerjakan lebih awal bila memungkinkan (sebelum 1.7 dipakai nyata)**
+- [x] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
+  - [x] Memori lintas sesi diimplementasikan. Tool `memory` meminta persetujuan untuk menyimpan catatan workspace. Sesi baru memuat catatan terbaru. Pengguna dapat melihat dan menghapus catatan lewat `loom memory`. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
+- [x] 4.4 `provider/router`, `fallback`, `cache` (prompt caching)
+  - [x] Router model/provider diimplementasikan untuk sesi baru, pergantian model, resume, dan kapabilitas lampiran TUI. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
+  - [x] Fallback provider diimplementasikan melalui `fallback_models`, dengan perpindahan sebelum event pertama, pemeriksaan outbound per tujuan, dan pencatatan penggunaan model yang merespons. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
+  - [x] Prompt caching diimplementasikan melalui `prompt_cache` per provider, dengan caching otomatis Anthropic dan pencatatan token cache Anthropic serta OpenAI. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
+- [x] 4.5 `security` (deteksi secret, audit log, batas biaya) — **dikerjakan lebih awal bila memungkinkan (sebelum 1.7 dipakai nyata)**
+  - Deteksi secret diperluas, audit metadata tool dan anggaran per sesi sudah terhubung. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
 - [ ] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
 - [ ] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
 

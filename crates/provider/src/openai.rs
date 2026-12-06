@@ -1,6 +1,7 @@
 //! SSE adapter for the OpenAI API and compatible endpoints.
 
 use crate::{
+    cache::partition_usage,
     http::require_success,
     map_reqwest_error,
     retry::{retry, RetryPolicy},
@@ -311,18 +312,13 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
 
     let mut events = Vec::new();
     if let Some(usage) = payload.get("usage") {
-        let prompt_tokens = read_u32(usage, "prompt_tokens");
-        let cache_read_tokens = usage
-            .pointer("/prompt_tokens_details/cached_tokens")
-            .and_then(Value::as_u64)
-            .map(|number| u32::try_from(number).unwrap_or(u32::MAX))
-            .unwrap_or_default();
-        let usage = TokenUsage {
-            input_tokens: prompt_tokens.saturating_sub(cache_read_tokens),
-            output_tokens: read_u32(usage, "completion_tokens"),
-            cache_read_tokens,
-            cache_write_tokens: 0,
-        };
+        let details = usage.get("prompt_tokens_details").unwrap_or(&Value::Null);
+        let usage = partition_usage(
+            read_u32(usage, "prompt_tokens"),
+            read_u32(usage, "completion_tokens"),
+            read_u32(details, "cached_tokens"),
+            read_u32(details, "cache_write_tokens"),
+        );
         if usage != TokenUsage::default() {
             events.push(StreamEvent::Usage { usage });
         }
@@ -529,6 +525,24 @@ mod tests {
             parse_event(event(r#"{"error":{"message":"bad request"}}"#)),
             Err(LoomError::Provider(message)) if message == "bad request"
         ));
+    }
+
+    #[test]
+    fn usage_separates_cache_writes_from_reads_and_uncached_prompt_tokens() {
+        let usage = parse_event(event(
+            r#"{"choices":[],"usage":{"prompt_tokens":1500,"completion_tokens":25,"prompt_tokens_details":{"cached_tokens":1000,"cache_write_tokens":300}}}"#,
+        )).unwrap();
+        assert_eq!(
+            usage,
+            [StreamEvent::Usage {
+                usage: TokenUsage {
+                    input_tokens: 200,
+                    output_tokens: 25,
+                    cache_read_tokens: 1000,
+                    cache_write_tokens: 300,
+                },
+            }]
+        );
     }
 
     #[test]

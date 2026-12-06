@@ -1,4 +1,4 @@
-//! Cross-session memory written by the agent.
+//! Catatan workspace lintas sesi.
 pub mod recall;
 pub mod store;
 pub mod writer;

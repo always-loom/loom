@@ -188,7 +188,8 @@ async fn dispatch_action(
             match command {
                 loom_core::InputCommand::Task(task) => {
                     let mut attachments = app.take_attachments();
-                    let (mention_attachments, warnings) = core.prepare_mentions(&task);
+                    let (mention_attachments, warnings) =
+                        core.prepare_session_mentions(session, &task);
                     attachments.extend(mention_attachments);
                     for warning in warnings {
                         app.attachment_warning(warning);
@@ -202,7 +203,8 @@ async fn dispatch_action(
                         format!("/{name} {args}")
                     };
                     let mut attachments = app.take_attachments();
-                    let (mention_attachments, warnings) = core.prepare_mentions(&prompt);
+                    let (mention_attachments, warnings) =
+                        core.prepare_session_mentions(session, &prompt);
                     attachments.extend(mention_attachments);
                     for warning in warnings {
                         app.attachment_warning(warning);
@@ -307,9 +309,9 @@ async fn dispatch_action(
             },
             None => app.input_error("There is no assistant response to save yet.".into()),
         },
-        AppAction::PasteFromClipboard => paste_clipboard(false, app, core),
-        AppAction::PasteImage => paste_clipboard(true, app, core),
-        AppAction::Doctor => app.show_doctor_report(core.tui_doctor_report()),
+        AppAction::PasteFromClipboard => paste_clipboard(false, app, core, session),
+        AppAction::PasteImage => paste_clipboard(true, app, core, session),
+        AppAction::Doctor => app.show_doctor_report(core.tui_session_doctor_report(session)),
         AppAction::OpenModelPicker => {
             app.open_model_picker(core.available_models(), session.model_id());
         }
@@ -343,7 +345,12 @@ async fn dispatch_action(
     Ok(())
 }
 
-fn paste_clipboard(image_only: bool, app: &mut App, core: &loom_core::Core) {
+fn paste_clipboard(
+    image_only: bool,
+    app: &mut App,
+    core: &loom_core::Core,
+    session: &loom_core::CoreSession,
+) {
     match core.paste_from_clipboard() {
         Ok(ClipboardPaste::Text(text)) if !image_only => {
             let text = core.resolve_pasted_paths(&text).unwrap_or(text);
@@ -353,7 +360,7 @@ fn paste_clipboard(image_only: bool, app: &mut App, core: &loom_core::Core) {
             app.input_error("The clipboard does not contain an image.".into())
         }
         Ok(ClipboardPaste::Image(data)) => {
-            app.add_image_attachment(data, core.model_supports_images())
+            app.add_image_attachment(data, session.model_supports_images())
         }
         Err(error) => app.input_error(format!(
             "Could not read the clipboard: {error}. Use terminal paste or @path."
