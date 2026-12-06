@@ -120,6 +120,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub models: BTreeMap<String, ModelConfig>,
     pub tui: TuiConfig,
+    pub sandbox: SandboxSettings,
+    pub mcp: McpSettings,
 }
 
 impl Default for Config {
@@ -133,8 +135,107 @@ impl Default for Config {
             providers: BTreeMap::new(),
             models: BTreeMap::new(),
             tui: TuiConfig::default(),
+            sandbox: SandboxSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxSetting {
+    ReadOnly,
+    #[default]
+    WorkspaceWrite,
+    Full,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SandboxSettings {
+    pub policy: SandboxSetting,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpSettings {
+    pub servers: BTreeMap<String, McpServerConfig>,
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpServerConfig {
+    pub enabled: bool,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub cwd: Option<String>,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            cwd: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for McpServerConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpServerConfig")
+            .field("enabled", &self.enabled)
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env_keys", &self.env.keys().collect::<Vec<_>>())
+            .field("env_values", &"[REDACTED]")
+            .field("cwd", &self.cwd)
+            .finish()
+    }
+}
+
+fn validate_mcp_settings(settings: &McpSettings) -> Result<()> {
+    for (name, server) in &settings.servers {
+        if name.trim().is_empty() || name.chars().any(char::is_control) {
+            return Err(LoomError::Config(format!(
+                "MCP server name '{name}' is invalid"
+            )));
+        }
+        if !server.enabled {
+            continue;
+        }
+        if server
+            .command
+            .as_deref()
+            .is_none_or(|command| command.trim().is_empty() || command.contains('\0'))
+        {
+            return Err(LoomError::Config(format!(
+                "[mcp.servers.{name}] requires a non-empty command"
+            )));
+        }
+        if server.cwd.as_deref().is_some_and(|cwd| cwd.contains('\0')) {
+            return Err(LoomError::Config(format!(
+                "[mcp.servers.{name}] has an invalid cwd"
+            )));
+        }
+        for (key, value) in &server.env {
+            if !valid_environment_name(key) {
+                return Err(LoomError::Config(format!(
+                    "[mcp.servers.{name}] has invalid environment name '{key}'"
+                )));
+            }
+            if value.contains('\0') {
+                return Err(LoomError::Config(format!(
+                    "[mcp.servers.{name}] has an invalid value for environment '{key}'"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -336,6 +437,8 @@ impl Config {
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
 
+        validate_mcp_settings(&raw.mcp)?;
+
         Ok(Self {
             version: raw.version,
             active_profile,
@@ -345,6 +448,8 @@ impl Config {
             providers,
             models: raw.models,
             tui: raw.tui,
+            sandbox: raw.sandbox,
+            mcp: raw.mcp,
         })
     }
 }
@@ -359,6 +464,8 @@ struct RawConfig {
     models: BTreeMap<String, ModelConfig>,
     profiles: BTreeMap<String, ProfileConfig>,
     tui: TuiConfig,
+    sandbox: SandboxSettings,
+    mcp: McpSettings,
 }
 
 impl Default for RawConfig {
@@ -371,6 +478,8 @@ impl Default for RawConfig {
             models: BTreeMap::new(),
             profiles: BTreeMap::new(),
             tui: TuiConfig::default(),
+            sandbox: SandboxSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -618,5 +727,81 @@ copy_on_select = true
             .load_with_env(&Environment::new())
             .unwrap_err();
         assert!(error.to_string().contains("osc52"));
+    }
+
+    fn load(source: &str) -> Config {
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("loom.toml"), source).unwrap();
+        ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&Environment::new())
+            .unwrap()
+    }
+
+    fn load_error(source: &str) -> String {
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("loom.toml"), source).unwrap();
+        ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&Environment::new())
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn parses_mcp_and_sandbox_settings() {
+        let config = load(
+            r#"
+version = 1
+[sandbox]
+policy = "read-only"
+[mcp.servers.filesystem]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { TOKEN = "secret" }
+cwd = "sub"
+[mcp.servers.off]
+enabled = false
+"#,
+        );
+        assert_eq!(config.sandbox.policy, SandboxSetting::ReadOnly);
+        let filesystem = &config.mcp.servers["filesystem"];
+        assert!(filesystem.enabled);
+        assert_eq!(filesystem.command.as_deref(), Some("npx"));
+        assert_eq!(filesystem.args.len(), 3);
+        assert_eq!(filesystem.env["TOKEN"], "secret");
+        assert_eq!(filesystem.cwd.as_deref(), Some("sub"));
+        assert!(!config.mcp.servers["off"].enabled);
+    }
+
+    #[test]
+    fn rejects_an_enabled_mcp_server_without_command() {
+        let error = load_error("version = 1\n[mcp.servers.bad]\nargs = []\n");
+        assert!(error.contains("[mcp.servers.bad]"), "{error}");
+    }
+
+    #[test]
+    fn rejects_invalid_mcp_env_names_and_unknown_policy() {
+        let error = load_error(
+            "version = 1\n[mcp.servers.bad]\ncommand = \"x\"\nenv = { \"1BAD\" = \"v\" }\n",
+        );
+        assert!(error.contains("1BAD"), "{error}");
+        let error = load_error("version = 1\n[sandbox]\npolicy = \"sandboxed\"\n");
+        assert!(error.contains("sandbox"), "{error}");
+    }
+
+    #[test]
+    fn mcp_server_debug_redacts_env_values() {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("TOKEN".to_string(), "super-secret".to_string());
+        let server = McpServerConfig {
+            env,
+            ..McpServerConfig::default()
+        };
+        let text = format!("{server:?}");
+        assert!(!text.contains("super-secret"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
     }
 }
