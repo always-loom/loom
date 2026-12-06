@@ -16,7 +16,9 @@ loom-sandbox = { workspace = true }
 loom-tools = { workspace = true }
 loom-permission = { workspace = true }
 async-trait = { workspace = true }
-rmcp = { workspace = true }
+rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
+reqwest = { workspace = true }
+http = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = [
   "io-util",

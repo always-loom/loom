@@ -54,6 +54,25 @@ impl McpClient {
             ().serve(transport)
                 .await
                 .map_err(|error| initialization_error(&server, error))?;
+        Self::finish(server, service).await
+    }
+
+    /// Hubungkan klien ke server MCP remote lewat transport Streamable HTTP.
+    pub async fn connect_http(
+        name: impl Into<String>,
+        transport: rmcp::transport::streamable_http_client::StreamableHttpClientTransport<
+            reqwest::Client,
+        >,
+    ) -> Result<Self> {
+        let server = name.into();
+        let service =
+            ().serve(transport)
+                .await
+                .map_err(|error| initialization_error(&server, error))?;
+        Self::finish(server, service).await
+    }
+
+    async fn finish(server: String, service: RunningService<RoleClient, ()>) -> Result<Self> {
         let tools = service
             .peer()
             .list_all_tools()
@@ -221,6 +240,11 @@ fn arguments_object(qualified: &str, arguments: Value) -> Result<Map<String, Val
 }
 
 fn initialization_error(server: &str, error: ClientInitializeError) -> LoomError {
+    if crate::http::is_authentication_required(&error) {
+        return LoomError::Network(format!(
+            "MCP server '{server}' requires authentication; interactive OAuth is planned for 3.1c"
+        ));
+    }
     LoomError::Network(format!(
         "MCP server '{server}' failed to initialize: {error}"
     ))

@@ -1933,6 +1933,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "command-group",
+ "http",
  "loom-auth",
  "loom-config",
  "loom-permission",
@@ -1940,6 +1941,7 @@ dependencies = [
  "loom-protocol",
  "loom-sandbox",
  "loom-tools",
+ "reqwest",
  "rmcp",
  "serde_json",
  "tokio",
@@ -2879,17 +2881,22 @@ version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
+ "base64 0.23.1",
+ "bytes",
  "futures",
+ "http",
  "indexmap",
  "jiff",
  "libc",
  "pastey",
  "percent-encoding",
  "pin-project-lite",
+ "reqwest",
  "schemars",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sse-stream",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -3291,6 +3298,19 @@ checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]
