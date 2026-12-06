@@ -1805,10 +1805,12 @@ name = "loom-config"
 version = "0.1.0"
 dependencies = [
  "dotenvy",
+ "http",
  "loom-platform",
  "loom-protocol",
  "serde",
  "toml",
+ "url",
 ]
 
 [[package]]

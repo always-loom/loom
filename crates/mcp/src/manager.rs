@@ -647,13 +647,9 @@ mod tests {
     fn manager_with(names: &[&str], connector: Arc<FakeConnector>, temp: &TempDir) -> McpManager {
         let mut servers = BTreeMap::new();
         for name in names {
-            servers.insert(
-                (*name).to_string(),
-                McpServerConfig {
-                    command: Some("test".into()),
-                    ..McpServerConfig::default()
-                },
-            );
+            let mut config = McpServerConfig::default();
+            config.command = Some("test".into());
+            servers.insert((*name).to_string(), config);
         }
         McpManager::with_connector(
             McpSettings { servers },
@@ -723,14 +719,10 @@ mod tests {
         let temp = TempDir::new();
         let connector = Arc::new(FakeConnector::ok());
         let mut servers = BTreeMap::new();
-        servers.insert(
-            "off".to_string(),
-            McpServerConfig {
-                enabled: false,
-                command: Some("test".into()),
-                ..McpServerConfig::default()
-            },
-        );
+        let mut config = McpServerConfig::default();
+        config.enabled = false;
+        config.command = Some("test".into());
+        servers.insert("off".to_string(), config);
         let manager = McpManager::with_connector(
             McpSettings { servers },
             temp.path().to_path_buf(),

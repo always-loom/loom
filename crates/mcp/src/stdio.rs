@@ -380,10 +380,8 @@ mod tests {
     #[test]
     fn describe_reports_a_missing_command() {
         let temp = temp_dir();
-        let config = McpServerConfig {
-            command: Some("loom-no-such-binary".into()),
-            ..McpServerConfig::default()
-        };
+        let mut config = McpServerConfig::default();
+        config.command = Some("loom-no-such-binary".into());
         let error = describe_server(&config, &temp.0, Os::Linux).unwrap_err();
         assert!(error.to_string().contains("loom-no-such-binary"), "{error}");
     }
@@ -391,11 +389,9 @@ mod tests {
     #[test]
     fn describe_rejects_a_missing_cwd() {
         let temp = temp_dir();
-        let config = McpServerConfig {
-            command: Some("sh".into()),
-            cwd: Some("missing".into()),
-            ..McpServerConfig::default()
-        };
+        let mut config = McpServerConfig::default();
+        config.command = Some("sh".into());
+        config.cwd = Some("missing".into());
         let error = describe_server(&config, &temp.0, Os::Linux).unwrap_err();
         assert!(error.to_string().contains("missing"), "{error}");
     }
@@ -405,14 +401,12 @@ mod tests {
     async fn killing_the_child_stops_grandchildren() {
         let temp = temp_dir();
         let pid_file = temp.0.join("grandchild.pid");
-        let config = McpServerConfig {
-            command: Some("sh".into()),
-            args: vec![
-                "-c".into(),
-                format!("sleep 30 & echo $! > {}; wait", pid_file.display()),
-            ],
-            ..McpServerConfig::default()
-        };
+        let mut config = McpServerConfig::default();
+        config.command = Some("sh".into());
+        config.args = vec![
+            "-c".into(),
+            format!("sleep 30 & echo $! > {}; wait", pid_file.display()),
+        ];
         let mut child = launch_process(&config, &temp.0, SandboxPolicy::Full, Os::Linux)
             .await
             .unwrap();
@@ -427,11 +421,9 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_exits_immediately_reports_stderr() {
         let temp = temp_dir();
-        let config = McpServerConfig {
-            command: Some("sh".into()),
-            args: vec!["-c".into(), "echo loom-startup-failed >&2; exit 1".into()],
-            ..McpServerConfig::default()
-        };
+        let mut config = McpServerConfig::default();
+        config.command = Some("sh".into());
+        config.args = vec!["-c".into(), "echo loom-startup-failed >&2; exit 1".into()];
         let connector = StdioConnector::new(Os::Linux);
         let error = connector
             .connect(
@@ -449,10 +441,8 @@ mod tests {
     #[tokio::test]
     async fn a_cancelled_token_stops_before_spawning() {
         let temp = temp_dir();
-        let config = McpServerConfig {
-            command: Some("sh".into()),
-            ..McpServerConfig::default()
-        };
+        let mut config = McpServerConfig::default();
+        config.command = Some("sh".into());
         let cancel = CancellationToken::new();
         cancel.cancel();
         let connector = StdioConnector::new(Os::Linux);

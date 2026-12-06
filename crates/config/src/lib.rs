@@ -13,7 +13,12 @@ use crate::{
 };
 use loom_protocol::{LoomError, Result};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fmt, fs, io::ErrorKind, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs,
+    io::ErrorKind,
+    path::Path,
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -170,6 +175,11 @@ pub struct McpServerConfig {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub cwd: Option<String>,
+    pub url: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    pub bearer_token_env: Option<String>,
+    #[serde(skip)]
+    bearer_token: Option<String>,
 }
 
 impl Default for McpServerConfig {
@@ -180,26 +190,112 @@ impl Default for McpServerConfig {
             args: Vec::new(),
             env: BTreeMap::new(),
             cwd: None,
+            url: None,
+            headers: BTreeMap::new(),
+            bearer_token_env: None,
+            bearer_token: None,
         }
+    }
+}
+
+impl McpServerConfig {
+    pub fn bearer_token(&self) -> Option<&str> {
+        self.bearer_token.as_deref()
+    }
+
+    /// Builder untuk loader config dan tes; token kosong dianggap tidak ada.
+    pub fn with_bearer_token(mut self, token: Option<String>) -> Self {
+        self.bearer_token = token.filter(|token| !token.is_empty());
+        self
+    }
+
+    /// URL untuk ditampilkan; query diredaksi karena dapat memuat token.
+    pub fn display_url(&self) -> Option<String> {
+        let mut url = url::Url::parse(self.url.as_deref()?).ok()?;
+        if url.query().is_some() {
+            url.set_query(Some("redacted"));
+        }
+        Some(url.to_string())
+    }
+
+    /// Menyaring URL mentah dan query-nya dari pesan error pihak ketiga.
+    pub fn redact_secrets(&self, message: &str) -> String {
+        let Some(raw) = self.url.as_deref() else {
+            return message.to_string();
+        };
+        let Ok(parsed) = url::Url::parse(raw) else {
+            return message.to_string();
+        };
+        let mut redacted = message.to_string();
+        if let Some(query) = parsed.query().filter(|query| !query.is_empty()) {
+            redacted = redacted.replace(&format!("?{query}"), "?redacted");
+            redacted = redacted.replace(query, "redacted");
+        }
+        if let Some(display) = self.display_url() {
+            redacted = redacted.replace(raw, &display);
+        }
+        redacted
+    }
+
+    /// True bila token atau header dikirim lewat `http://` ke host non-loopback.
+    pub fn sends_secrets_over_plain_http(&self) -> bool {
+        if self.bearer_token.is_none() && self.headers.is_empty() {
+            return false;
+        }
+        let Some(url) = self
+            .url
+            .as_deref()
+            .and_then(|url| url::Url::parse(url).ok())
+        else {
+            return false;
+        };
+        url.scheme() == "http" && !is_loopback_host(&url)
+    }
+}
+
+fn is_loopback_host(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        Some(url::Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
+        None => false,
     }
 }
 
 impl std::fmt::Debug for McpServerConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("McpServerConfig")
+        let mut debug = formatter.debug_struct("McpServerConfig");
+        debug
             .field("enabled", &self.enabled)
             .field("command", &self.command)
             .field("args", &self.args)
             .field("env_keys", &self.env.keys().collect::<Vec<_>>())
             .field("env_values", &"[REDACTED]")
             .field("cwd", &self.cwd)
+            .field("url", &self.display_url())
+            .field("header_keys", &self.headers.keys().collect::<Vec<_>>());
+        if !self.headers.is_empty() {
+            debug.field("header_values", &"[REDACTED]");
+        }
+        debug
+            .field("bearer_token_env", &self.bearer_token_env)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
 
-fn validate_mcp_settings(settings: &McpSettings) -> Result<()> {
-    for (name, server) in &settings.servers {
+const RESERVED_MCP_HEADERS: [&str; 4] = [
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
+
+fn validate_mcp_settings(settings: &mut McpSettings, environment: &Environment) -> Result<()> {
+    for (name, server) in &mut settings.servers {
         if name.trim().is_empty() || name.chars().any(char::is_control) {
             return Err(LoomError::Config(format!(
                 "MCP server name '{name}' is invalid"
@@ -208,33 +304,153 @@ fn validate_mcp_settings(settings: &McpSettings) -> Result<()> {
         if !server.enabled {
             continue;
         }
-        if server
+        let command = server
             .command
             .as_deref()
-            .is_none_or(|command| command.trim().is_empty() || command.contains('\0'))
-        {
-            return Err(LoomError::Config(format!(
-                "[mcp.servers.{name}] requires a non-empty command"
-            )));
-        }
-        if server.cwd.as_deref().is_some_and(|cwd| cwd.contains('\0')) {
-            return Err(LoomError::Config(format!(
-                "[mcp.servers.{name}] has an invalid cwd"
-            )));
-        }
-        for (key, value) in &server.env {
-            if !valid_environment_name(key) {
+            .filter(|command| !command.trim().is_empty())
+            .map(str::to_string);
+        let url = server
+            .url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .map(str::to_string);
+        match (command.as_deref(), url.as_deref()) {
+            (Some(command), None) => {
+                if command.contains('\0') {
+                    return Err(LoomError::Config(format!(
+                        "[mcp.servers.{name}] has an invalid command"
+                    )));
+                }
+                if !server.headers.is_empty() {
+                    return Err(LoomError::Config(format!(
+                        "[mcp.servers.{name}] headers require a url transport"
+                    )));
+                }
+                if server.bearer_token_env.is_some() {
+                    return Err(LoomError::Config(format!(
+                        "[mcp.servers.{name}] bearer_token_env requires a url transport"
+                    )));
+                }
+                if server.cwd.as_deref().is_some_and(|cwd| cwd.contains('\0')) {
+                    return Err(LoomError::Config(format!(
+                        "[mcp.servers.{name}] has an invalid cwd"
+                    )));
+                }
+                for (key, value) in &server.env {
+                    if !valid_environment_name(key) {
+                        return Err(LoomError::Config(format!(
+                            "[mcp.servers.{name}] has invalid environment name '{key}'"
+                        )));
+                    }
+                    if value.contains('\0') {
+                        return Err(LoomError::Config(format!(
+                            "[mcp.servers.{name}] has an invalid value for environment '{key}'"
+                        )));
+                    }
+                }
+            }
+            (None, Some(url)) => validate_http_mcp_server(name, url, server, environment)?,
+            (Some(_), Some(_)) => {
                 return Err(LoomError::Config(format!(
-                    "[mcp.servers.{name}] has invalid environment name '{key}'"
+                    "[mcp.servers.{name}] must set exactly one of command or url"
                 )));
             }
-            if value.contains('\0') {
+            (None, None) => {
                 return Err(LoomError::Config(format!(
-                    "[mcp.servers.{name}] has an invalid value for environment '{key}'"
+                    "[mcp.servers.{name}] requires a non-empty command or url"
                 )));
             }
         }
     }
+    Ok(())
+}
+
+fn validate_http_mcp_server(
+    name: &str,
+    raw_url: &str,
+    server: &mut McpServerConfig,
+    environment: &Environment,
+) -> Result<()> {
+    if !server.args.is_empty() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] args require a command transport"
+        )));
+    }
+    if !server.env.is_empty() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] env requires a command transport"
+        )));
+    }
+    if server.cwd.is_some() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] cwd requires a command transport"
+        )));
+    }
+
+    let url = url::Url::parse(raw_url)
+        .map_err(|_| LoomError::Config(format!("[mcp.servers.{name}] has an invalid url")))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] url must use http or https"
+        )));
+    }
+    if url.host().is_none() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] url requires a host"
+        )));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] url must not contain credentials"
+        )));
+    }
+    if url.fragment().is_some() {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] url must not contain a fragment"
+        )));
+    }
+
+    let mut seen = BTreeSet::new();
+    for (header, value) in &server.headers {
+        let header_name = http::HeaderName::from_bytes(header.as_bytes()).map_err(|_| {
+            LoomError::Config(format!(
+                "[mcp.servers.{name}] has an invalid header name '{header}'"
+            ))
+        })?;
+        http::HeaderValue::from_str(value).map_err(|_| {
+            LoomError::Config(format!(
+                "[mcp.servers.{name}] has an invalid value for header '{header}'"
+            ))
+        })?;
+        if RESERVED_MCP_HEADERS.contains(&header_name.as_str()) {
+            return Err(LoomError::Config(format!(
+                "[mcp.servers.{name}] header '{header}' is managed by the transport"
+            )));
+        }
+        if !seen.insert(header_name.as_str().to_string()) {
+            return Err(LoomError::Config(format!(
+                "[mcp.servers.{name}] has duplicate header '{header}'"
+            )));
+        }
+    }
+
+    let Some(variable) = server.bearer_token_env.as_deref() else {
+        return Ok(());
+    };
+    if !valid_environment_name(variable) {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] has invalid bearer token environment name '{variable}'"
+        )));
+    }
+    if seen.contains("authorization") {
+        return Err(LoomError::Config(format!(
+            "[mcp.servers.{name}] cannot combine an Authorization header with bearer_token_env"
+        )));
+    }
+    server.bearer_token = environment
+        .get(variable)
+        .filter(|token| !token.is_empty())
+        .cloned();
     Ok(())
 }
 
@@ -334,7 +550,7 @@ impl ConfigLoader {
 }
 
 impl Config {
-    fn from_raw(raw: RawConfig, environment: &Environment) -> Result<Self> {
+    fn from_raw(mut raw: RawConfig, environment: &Environment) -> Result<Self> {
         if raw.version != migrate::CURRENT_CONFIG_VERSION {
             return Err(LoomError::Config(format!(
                 "configuration version {} is unsupported; current version is {}",
@@ -437,7 +653,7 @@ impl Config {
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
 
-        validate_mcp_settings(&raw.mcp)?;
+        validate_mcp_settings(&mut raw.mcp, environment)?;
 
         Ok(Self {
             version: raw.version,
@@ -748,6 +964,184 @@ copy_on_select = true
             .load_with_env(&Environment::new())
             .unwrap_err()
             .to_string()
+    }
+
+    fn load_with(source: &str, environment: &[(&str, &str)]) -> Config {
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("loom.toml"), source).unwrap();
+        let environment: Environment = environment
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect();
+        ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&environment)
+            .unwrap()
+    }
+
+    #[test]
+    fn parses_http_mcp_server_and_resolves_its_token() {
+        let config = load_with(
+            r#"
+version = 1
+[mcp.servers.remote]
+url = "https://mcp.example.com/mcp?tenant=acme"
+headers = { "X-Tenant" = "acme" }
+bearer_token_env = "LOOM_TEST_MCP_TOKEN"
+"#,
+            &[("LOOM_TEST_MCP_TOKEN", "secret-token")],
+        );
+        let server = &config.mcp.servers["remote"];
+        assert_eq!(
+            server.url.as_deref(),
+            Some("https://mcp.example.com/mcp?tenant=acme")
+        );
+        assert_eq!(server.headers["X-Tenant"], "acme");
+        assert_eq!(
+            server.bearer_token_env.as_deref(),
+            Some("LOOM_TEST_MCP_TOKEN")
+        );
+        assert_eq!(server.bearer_token(), Some("secret-token"));
+        assert_eq!(
+            server.display_url().as_deref(),
+            Some("https://mcp.example.com/mcp?redacted")
+        );
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_incomplete_mcp_transports() {
+        for source in [
+            "version = 1\n[mcp.servers.bad]\n",
+            "version = 1\n[mcp.servers.bad]\ncommand = \"x\"\nurl = \"https://example.com/mcp\"\n",
+        ] {
+            let error = load_error(source);
+            assert!(error.contains("[mcp.servers.bad]"), "{error}");
+        }
+    }
+
+    #[test]
+    fn rejects_fields_from_the_other_transport() {
+        for extra in ["args = [\"x\"]", "env = { A = \"b\" }", "cwd = \".\""] {
+            let source = format!(
+                "version = 1\n[mcp.servers.bad]\nurl = \"https://example.com/mcp\"\n{extra}\n"
+            );
+            let error = load_error(&source);
+            assert!(error.contains("[mcp.servers.bad]"), "{extra}: {error}");
+        }
+        for extra in [
+            "headers = { \"X-A\" = \"v\" }",
+            "bearer_token_env = \"TOKEN\"",
+        ] {
+            let source = format!("version = 1\n[mcp.servers.bad]\ncommand = \"x\"\n{extra}\n");
+            let error = load_error(&source);
+            assert!(error.contains("[mcp.servers.bad]"), "{extra}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_http_urls() {
+        for url in [
+            "ftp://example.com/mcp",
+            "https://user:pass@example.com/mcp",
+            "https://example.com/mcp#frag",
+            "not a url",
+        ] {
+            let source = format!("version = 1\n[mcp.servers.bad]\nurl = \"{url}\"\n");
+            let error = load_error(&source);
+            assert!(error.contains("[mcp.servers.bad]"), "{url}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_duplicate_and_reserved_headers() {
+        for header in [
+            "headers = { \"bad name\" = \"v\" }",
+            "headers = { \"X-A\" = \"value\\r\\nX-B: v\" }",
+            "headers = { \"Accept\" = \"text/plain\" }",
+            "headers = { \"X-A\" = \"1\", \"x-a\" = \"2\" }",
+            "headers = { \"Authorization\" = \"Bearer x\" }\nbearer_token_env = \"TOKEN\"",
+        ] {
+            let source = format!(
+                "version = 1\n[mcp.servers.bad]\nurl = \"https://example.com/mcp\"\n{header}\n"
+            );
+            let error = load_error(&source);
+            assert!(error.contains("[mcp.servers.bad]"), "{header}: {error}");
+        }
+
+        let error = load_error(
+            "version = 1\n[mcp.servers.bad]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"1BAD\"\n",
+        );
+        assert!(error.contains("1BAD"), "{error}");
+    }
+
+    #[test]
+    fn redacts_the_raw_url_and_query_from_messages() {
+        let config = load_with(
+            "version = 1\n[mcp.servers.remote]\nurl = \"https://mcp.example.com/mcp?token=query-secret\"\n",
+            &[],
+        );
+        let message = "request failed for https://mcp.example.com/mcp?token=query-secret (token=query-secret)";
+        let redacted = config.mcp.servers["remote"].redact_secrets(message);
+        assert!(!redacted.contains("query-secret"), "{redacted}");
+        assert!(redacted.contains("?redacted"), "{redacted}");
+    }
+
+    #[test]
+    fn resolves_bearer_tokens_from_dotenv_and_treats_empty_as_absent() {
+        let temp = TempDir::new();
+        let project = temp.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(
+            project.join("loom.toml"),
+            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"LOOM_TEST_MCP_TOKEN\"\n",
+        )
+        .unwrap();
+        fs::write(project.join(".env"), "LOOM_TEST_MCP_TOKEN=from-dotenv\n").unwrap();
+        let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
+            .load_with_env(&Environment::new())
+            .unwrap();
+        assert_eq!(
+            config.mcp.servers["remote"].bearer_token(),
+            Some("from-dotenv")
+        );
+
+        let config = load_with(
+            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"LOOM_TEST_MCP_TOKEN\"\n",
+            &[("LOOM_TEST_MCP_TOKEN", "")],
+        );
+        assert_eq!(config.mcp.servers["remote"].bearer_token(), None);
+    }
+
+    #[test]
+    fn marks_plain_http_with_credentials_for_doctor() {
+        let config = load_with(
+            "version = 1\n[mcp.servers.remote]\nurl = \"http://192.0.2.10/mcp\"\nheaders = { \"X-Tenant\" = \"acme\" }\n",
+            &[],
+        );
+        assert!(config.mcp.servers["remote"].sends_secrets_over_plain_http());
+
+        let config = load_with(
+            "version = 1\n[mcp.servers.local]\nurl = \"http://127.0.0.1:8080/mcp\"\nheaders = { \"X-Tenant\" = \"acme\" }\n",
+            &[],
+        );
+        assert!(!config.mcp.servers["local"].sends_secrets_over_plain_http());
+    }
+
+    #[test]
+    fn mcp_server_debug_redacts_headers_and_token() {
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("X-Secret".to_string(), "header-secret".to_string());
+        let server = McpServerConfig {
+            headers,
+            bearer_token_env: Some("TOKEN".to_string()),
+            ..McpServerConfig::default()
+        }
+        .with_bearer_token(Some("bearer-secret".to_string()));
+        let text = format!("{server:?}");
+        assert!(!text.contains("header-secret"), "{text}");
+        assert!(!text.contains("bearer-secret"), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
     }
 
     #[test]

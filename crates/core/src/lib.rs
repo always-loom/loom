@@ -1238,20 +1238,16 @@ provider = "ollama"
 
         let mut config = Config::default();
         config.sandbox.policy = SandboxSetting::ReadOnly;
-        config.mcp.servers.insert(
-            "fs".into(),
-            McpServerConfig {
-                command: Some("server".into()),
-                ..McpServerConfig::default()
-            },
-        );
-        config.mcp.servers.insert(
-            "off".into(),
-            McpServerConfig {
-                enabled: false,
-                ..McpServerConfig::default()
-            },
-        );
+        config.mcp.servers.insert("fs".into(), {
+            let mut server = McpServerConfig::default();
+            server.command = Some("server".into());
+            server
+        });
+        config.mcp.servers.insert("off".into(), {
+            let mut server = McpServerConfig::default();
+            server.enabled = false;
+            server
+        });
         let summary = CoreBuilder::from_config(config, "/tmp").config_summary();
         assert_eq!(summary.sandbox_policy, "read-only");
         assert!(summary.mcp_servers.contains(&"fs".to_string()));
@@ -1273,13 +1269,11 @@ provider = "ollama"
         let temp = std::env::temp_dir();
         let mut config = Config::default();
         config.sandbox.policy = SandboxSetting::Full;
-        config.mcp.servers.insert(
-            "bad".into(),
-            McpServerConfig {
-                command: Some("loom-no-such-binary".into()),
-                ..McpServerConfig::default()
-            },
-        );
+        config.mcp.servers.insert("bad".into(), {
+            let mut server = McpServerConfig::default();
+            server.command = Some("loom-no-such-binary".into());
+            server
+        });
         let checks = mcp_doctor_checks(&config, &temp);
         assert!(checks.iter().any(|check| {
             check.name.contains("bad")
