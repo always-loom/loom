@@ -89,8 +89,13 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
       dan resume yang memuat riwayat serta model tercatat.
 
 ## Fase 3 — Ekstensibilitas
-- [ ] **3.1 mcp**: client stdio + HTTP (`list_tools`, `call_tool`, prompts/resources), `manager`, OAuth untuk server remote. Windows: resolusi executable lewat PATHEXT (`npx.cmd`), escaping argumen `.cmd`/`.bat`,
-      bunuh pohon proses saat batal.
+- [ ] **3.1 mcp** (dipecah menjadi tiga sub-iterasi):
+  - [x] 3.1a client stdio + `manager` + integrasi tool: `list_tools`, `call_tool`, prompts/resources, nama
+        `mcp__<server>__<tool>`, lazy start + approval, sandbox mengikuti `[sandbox] policy`, bunuh pohon proses
+        saat batal. Windows: resolusi executable lewat PATHEXT (`npx.cmd`). *Selesai secara lokal di Linux; uji
+        native Windows/macOS menyusul bersama 2.3g.*
+  - [ ] 3.1b Streamable HTTP untuk server MCP remote (`list_tools`, `call_tool`, prompts/resources).
+  - [ ] 3.1c OAuth interaktif untuk server remote.
 - [ ] **3.2 skills**: loader `SKILL.md` (frontmatter), indeks, muat isi saat relevan.
 - [ ] **3.3 custom_tools**: tool dari config (template perintah + skema input).
 - [ ] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.

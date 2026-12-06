@@ -91,3 +91,22 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     `Event::ApprovalRequested`, lalu dirender TUI dengan gaya baris tanpa mengubah kontrak `PermissionRequest`. Picker model/sesi
     dan resume adalah fitur sesi TUI: resume memuat ulang runner dengan model tercatat dan memuat riwayat dari SQLite;
     picker model tidak menulis konfigurasi global.
+36. **6 Des 2026 — MCP memakai crate `rmcp` (3.12.1), bukan implementasi JSON-RPC sendiri.** Protokol dan transport
+    stdio mengikuti implementasi resmi; feature produksi hanya `client` + `transport-async-rw`, sedangkan `server`
+    dipakai untuk server in-memory pada tes. Ini menghindari memelihara parser/state machine protokol sendiri.
+37. **6 Des 2026 — Server MCP dijalankan lazy dan tanpa retry otomatis.** Start hanya terjadi pada mode Build saat turn
+    membutuhkan tool; setiap server meminta approval sekali (command, args, cwd, backend sandbox, nama kunci `env`).
+    Penolakan/kegagalan disimpan sebagai status akhir selama proses hidup, dan server yang berhenti membuat tool-nya
+    ditarik tanpa restart. Mode Plan tidak pernah menjalankan server. Alternatif start-eager ditolak karena menjalankan
+    proses pihak ketiga tanpa kebutuhan nyata.
+38. **6 Des 2026 — Nama tool MCP adalah `mcp__<server>__<tool>` dengan sanitasi dan batas 64 karakter.** Bila melebihi
+    batas, nama dipotong dan diberi hash FNV-1a deterministik; kolisi antar-server diberi suffix `__2`, `__3`, dst.
+    Nama pendek dan stabil penting untuk kompatibilitas provider, sedangkan hash deterministik menjaga hasil sama antar
+    proses. Nama tool registry lokal menang bila bertabrakan dengan nama MCP.
+39. **6 Des 2026 — Server MCP dijalankan di bawah sandbox yang sama dengan tool shell dan seluruh pohon prosesnya
+    dihentikan saat batal/timeout.** Command diselesaikan lewat `platform::exec` (PATHEXT di Windows) dan proses
+    dijalankan sebagai process group (Unix) atau Job Object (Windows) via `command-group`; stderr dibatasi 8 KiB untuk
+    pesan kegagalan. `workspace-write` menolak jaringan, sehingga server berbasis `npx -y` memerlukan `policy = "full"`.
+40. **6 Des 2026 — 3.1 dipecah menjadi 3.1a/b/c.** 3.1a mencakup stdio, manager, approval, dan integrasi tool;
+    3.1b menambahkan Streamable HTTP untuk server remote; 3.1c menambahkan OAuth interaktif. Pemecahan ini menjaga
+    tiap iterasi dapat diuji dan tidak mencampur transport jaringan dengan siklus hidup proses lokal.

@@ -13,17 +13,18 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry | 27 |
 | Retry provider | `crates/provider/src/retry.rs` | backoff, Retry-After, klasifikasi error, batal; termasuk dalam total tes provider | — |
 | Session store | `crates/session` | migrasi v1-v3, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
-| Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses | 17 |
+| Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, aturan pemicu mention, menghormati filter hidden dan `.gitignore` | 5 |
-| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI | 12 |
+| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` | 16 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
-| Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 28 |
+| Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention | 9 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
-| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten; request provider wajib melewati outbound guard | 12 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools, session runtime, SQLite, diagnostics clipboard/TUI, guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi | 8 |
+| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; request provider wajib melewati outbound guard | 16 |
+| MCP | `crates/mcp` | klien rmcp stdio (tools/prompts/resources), konektor subprocess di bawah sandbox + approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas | 22 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools, session runtime, SQLite, diagnostics clipboard/TUI/MCP, guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi | 11 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
 | CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, format JSON dan stream JSON | 4 |
@@ -32,8 +33,10 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **248 tes** setelah implementasi lokal 2.4–2.5, dikonfirmasi dengan `just check` di Linux
+Total: **287 tes** setelah implementasi lokal 2.4–2.5 dan MCP 3.1a, dikonfirmasi dengan `just check` di Linux
 (fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) menggunakan Rust 1.100.1.
+MCP 3.1a menambah 22 tes `loom-mcp`, 5 tes resolver platform, 4 tes config, 1 tes policy tool,
+4 tes integrasi agent, dan 3 tes core; total bertambah 39 dari 248.
 `just platforms` juga lulus untuk Windows GNU dan dua target macOS dari Linux.
 Implementasi permission dan sandbox 1.4 lulus tes lokal;
 roadmap 1.3 dan 1.4 tetap menunggu CI native tiga OS.
@@ -49,7 +52,8 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 `agent/{parallel,subagent}` (roadmap 4.2), `security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
 `provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
-`frontends/{exec,gateway,server}`, serta crate ekstensibilitas (`mcp`, `skills`, `plugin`, `installer`, ...).
+`frontends/{exec,gateway,server}`, `mcp/{http,transport}` (roadmap 3.1b/3.1c), serta crate ekstensibilitas
+(`skills`, `plugin`, `installer`, ...).
 
 ## Celah yang sudah diketahui
 
@@ -81,6 +85,14 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
   aktif (tidak menulis config global), dan `/resume` memuat sesi tersimpan beserta riwayatnya. Uji manual lintas OS dan
   interaksi terminal nyata belum dilakukan.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
+- MCP 3.1a baru mendukung transport stdio; server remote lewat Streamable HTTP dan OAuth interaktif belum tersedia
+  (roadmap 3.1b/3.1c). `.mcp.json`/impor konfigurasi eksternal juga belum ada.
+- Server MCP dijalankan lazy hanya pada mode Build, dengan approval sekali dan tanpa retry otomatis; `loom doctor`
+  hanya memeriksa bahwa command dapat diresolusikan dan direktori `cwd` ada, bukan handshake protokol.
+- Pada `sandbox.policy = "workspace-write"` Landlock menolak jaringan, sehingga server berbasis `npx -y` yang perlu
+  mengunduh paket memerlukan `policy = "full"` (atau paket yang sudah terpasang).
+- Resolver PATHEXT dan pembunuhan pohon proses MCP diuji di Linux dengan `Os`/`PATH`/`PATHEXT` eksplisit; perilaku
+  native Windows/macOS belum dijalankan dan tidak diklaim teruji.
 - Scanner security baru memblokir pola umum private key/token/credential, bukan deteksi menyeluruh; gambar tidak dipindai,
   dan tool output yang terdeteksi dapat tetap tersimpan lokal meski request provider diblokir. Audit log dan batas biaya masih 4.5.
 - `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.

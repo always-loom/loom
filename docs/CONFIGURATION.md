@@ -66,6 +66,45 @@ ditolak dengan pesan untuk memperbarui Loom. Berkas yang tidak ada dianggap opsi
 yang rusak, versi tidak valid, profil/model yang tidak ditemukan, dan nilai yang tidak valid
 dilaporkan sebagai error konfigurasi.
 
+## Sandbox dan server MCP
+
+```toml
+[sandbox]
+policy = "workspace-write" # "read-only" | "workspace-write" | "full"
+
+[mcp.servers.filesystem]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { LOG_LEVEL = "warn" }
+cwd = "."
+
+[mcp.servers.local]
+command = "./tools/my-mcp-server"
+enabled = false
+```
+
+`sandbox.policy` berlaku untuk tool `shell` dan server MCP. Default `workspace-write`; `read-only`
+menolak penulisan dan jaringan, sedangkan `full` menonaktifkan sandbox OS secara sengaja (tampil
+sebagai peringatan di `loom doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
+`workspace-write` **menolak jaringan**, sehingga `npx -y ...` yang mengunduh paket hanya berhasil
+dengan `policy = "full"` atau setelah paket tersedia lokal. macOS memakai Seatbelt dan Windows
+hanya path policy + approval; lihat `docs/PLATFORMS.md`.
+
+Setiap `[mcp.servers.<nama>]` menerima `enabled` (default `true`), `command` (wajib bila aktif),
+`args`, `env`, dan `cwd`. Nama server tidak boleh kosong atau mengandung karakter kontrol; nama
+`env` harus valid dan nilainya tidak pernah dicetak (Debug meredaksinya). `command` relatif tanpa
+pemisah dicari lewat `PATH` (Windows: `PATHEXT`, mis. `npx.cmd`), sedangkan command relatif dengan
+pemisah diselesaikan terhadap akar workspace. `cwd` relatif juga diselesaikan terhadap akar
+workspace dan harus ada; default-nya akar workspace. `env` ditambahkan ke environment yang
+diwarisi proses.
+
+Server MCP **tidak** dijalankan saat Loom start. Pada mode Build, server aktif dijalankan saat
+turn pertama membutuhkannya dan setiap server meminta approval sekali dengan ringkasan command,
+args, cwd, backend sandbox, dan nama kunci `env` (bukan nilainya). Penolakan atau kegagalan start
+tidak dicoba ulang selama proses Loom hidup; bila server berhenti, tool-nya ditarik dan statusnya
+menjadi gagal tanpa auto-restart. Mode Plan tidak pernah menjalankan server. Hasil tool MCP
+diperlakukan sebagai data eksternal yang tidak tepercaya dan dipotong ke `max_output_bytes`.
+
 ## Perintah CLI
 
 - `loom config` menampilkan pilihan aktif, model/provider terdaftar, dan lokasi berkas konfigurasi.
