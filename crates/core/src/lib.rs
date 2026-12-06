@@ -11,6 +11,7 @@ use loom_attachments::{
     path_resolver::resolve_mentions,
     PreparedAttachment,
 };
+use loom_checkpoint::{workspace_id, CheckpointStore};
 use loom_clipboard::{
     backend::{
         copy_with_fallback, paste_with_fallback, ClipboardContent, CopyOutcome, NativeClipboard,
@@ -35,7 +36,10 @@ use loom_sandbox::SandboxPolicy;
 use loom_security::secrets::SecretScanner;
 use loom_session::{NewSession, SessionError, SessionStore};
 use loom_skills::{SkillIndex, SkillRoot};
-use loom_tools::registry::ToolRegistry;
+use loom_tools::{
+    checkpoint_tool::{CheckpointApi, CheckpointInfo, CheckpointTool},
+    registry::ToolRegistry,
+};
 use loom_workspace::file_index::FileIndex;
 use std::{
     collections::HashMap,
@@ -75,6 +79,8 @@ pub struct Core {
     config: Config,
     clipboard: Mutex<NativeClipboard>,
     doctor_report: Vec<DoctorCheck>,
+    checkpoint: Option<Arc<CheckpointStore>>,
+    checkpoint_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -352,6 +358,41 @@ impl Core {
     /// Names of custom slash commands, for error messages and help.
     pub fn command_names(&self) -> Vec<String> {
         self.commands.names().map(str::to_owned).collect()
+    }
+
+    /// The checkpoint store when this Core was built with a data home.
+    pub fn checkpoint(&self) -> Result<&CheckpointStore> {
+        self.checkpoint
+            .as_ref()
+            .map(|store| store.as_ref())
+            .ok_or_else(|| {
+                LoomError::Internal(self.checkpoint_error.clone().unwrap_or_else(|| {
+                    "checkpoint is not available; set LOOM_HOME or HOME and install git".into()
+                }))
+            })
+    }
+
+    /// Whether checkpointing is available in this Core.
+    pub fn checkpoint_available(&self) -> bool {
+        self.checkpoint.is_some()
+    }
+
+    /// Newest checkpoints first.
+    pub fn checkpoints(&self, limit: usize) -> Result<Vec<CheckpointInfo>> {
+        self.checkpoint()?
+            .list(limit)
+            .map(|checkpoints| checkpoints.into_iter().map(checkpoint_info).collect())
+    }
+
+    /// Restore the workspace to the newest checkpoint.
+    pub fn checkpoint_undo(&self) -> Result<CheckpointInfo> {
+        self.checkpoint()?.undo().map(checkpoint_info)
+    }
+
+    /// Restore the workspace to a checkpoint selected by id, prefix, message,
+    /// or 1-based newest-first index.
+    pub fn checkpoint_rewind(&self, target: &str) -> Result<CheckpointInfo> {
+        self.checkpoint()?.rewind(target).map(checkpoint_info)
     }
 
     pub fn should_open_file_picker(&self, previous: Option<char>) -> bool {
@@ -837,6 +878,7 @@ impl CoreBuilder {
         }];
 
         let summary = self.config_summary();
+        checks.push(self.checkpoint_doctor_check());
         let model_value = summary.active_model.clone();
         let model_status = match model_value.as_deref() {
             Some(id) if self.config.models.contains_key(id) => CheckStatus::Pass,
@@ -948,6 +990,36 @@ impl CoreBuilder {
         checks
     }
 
+    fn checkpoint_doctor_check(&self) -> DoctorCheck {
+        let Some(home) = self.data_home.as_deref() else {
+            return DoctorCheck {
+                name: "checkpoint".into(),
+                status: CheckStatus::Warning,
+                detail: "checkpoints are disabled; set LOOM_HOME or HOME".into(),
+            };
+        };
+        if !git_available() {
+            return DoctorCheck {
+                name: "checkpoint".into(),
+                status: CheckStatus::Fail,
+                detail: "git executable not found; install git to use checkpoints".into(),
+            };
+        }
+        let root = home
+            .join("checkpoints")
+            .join(workspace_id(&self.workspace_root));
+        let detail = if root.join("repo/HEAD").exists() {
+            format!("shadow repository at {}", root.display())
+        } else {
+            format!("will be created at {}", root.display())
+        };
+        DoctorCheck {
+            name: "checkpoint".into(),
+            status: CheckStatus::Pass,
+            detail,
+        }
+    }
+
     fn provider_configured(&self, id: &str) -> bool {
         self.config.providers.get(id).is_some_and(|provider| {
             matches!(id, "anthropic" | "openai" | "ollama")
@@ -969,6 +1041,14 @@ impl CoreBuilder {
                 "workspace path is not a directory".into(),
             ));
         }
+        let data_home = self.data_home.clone();
+        let (checkpoint, checkpoint_error) = match data_home.as_deref() {
+            Some(home) => match CheckpointStore::open(&workspace_root, home) {
+                Ok(store) => (Some(Arc::new(store)), None),
+                Err(error) => (None, Some(error.to_string())),
+            },
+            None => (None, None),
+        };
 
         let model_id = self
             .config
@@ -1000,16 +1080,33 @@ impl CoreBuilder {
         for plugin in &self.plugins {
             hook_configs.extend(loom_plugin::hook_bridge::bridge(plugin));
         }
-        let hooks = if hook_configs.is_empty() {
+        let hooks = if let Some(checkpoint) = &checkpoint {
+            let inner = if hook_configs.is_empty() {
+                None
+            } else {
+                let runner = HookRunner::new(hook_configs)?;
+                Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
+            };
+            Some(Arc::new(CheckpointObserver {
+                checkpoint: Arc::clone(checkpoint),
+                inner,
+            }) as Arc<dyn HookObserver>)
+        } else if hook_configs.is_empty() {
             None
         } else {
             let runner = HookRunner::new(hook_configs)?;
             Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
         };
-        let tools = Arc::new(Self::register_custom_tools(
+        let mut registry = Self::register_custom_tools(
             ToolRegistry::with_skills(Arc::clone(&skills))?,
             &self.config.custom_tools.tools,
-        )?);
+        )?;
+        if let Some(checkpoint) = &checkpoint {
+            registry.register(CheckpointTool::new(StoreCheckpointApi(Arc::clone(
+                checkpoint,
+            ))))?;
+        }
+        let tools = Arc::new(registry);
         let provider = match self.provider_override {
             Some(provider) => provider,
             None => build_provider(&self.config, provider_id)?,
@@ -1067,6 +1164,8 @@ impl CoreBuilder {
             config: self.config,
             clipboard: Mutex::new(NativeClipboard::new()),
             doctor_report,
+            checkpoint,
+            checkpoint_error,
         })
     }
 }
@@ -1331,6 +1430,104 @@ impl HookObserver for CoreHookObserver {
             failures: report.failures,
         })
     }
+}
+
+struct CheckpointObserver {
+    checkpoint: Arc<CheckpointStore>,
+    inner: Option<Arc<dyn HookObserver>>,
+}
+
+#[async_trait]
+impl HookObserver for CheckpointObserver {
+    async fn dispatch(
+        &self,
+        request: &HookRequest<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<HookOutcome> {
+        if request.event == "before_tool"
+            && request.tool.is_some_and(|tool| !is_read_only_tool(tool))
+            && !cancel.is_cancelled()
+        {
+            let checkpoint = Arc::clone(&self.checkpoint);
+            let tool = request.tool.unwrap_or("checkpoint").to_owned();
+            let token = cancel.clone();
+            let snapshot = tokio::task::spawn_blocking(move || {
+                if token.is_cancelled() {
+                    return Err(LoomError::Cancelled);
+                }
+                checkpoint.snapshot(&format!("before {tool}"))
+            })
+            .await;
+            match snapshot {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(error) => {
+                    return Err(LoomError::Internal(format!(
+                        "checkpoint: snapshot task failed: {error}"
+                    )))
+                }
+            }
+        }
+        match &self.inner {
+            Some(inner) => inner.dispatch(request, cancel).await,
+            None => Ok(HookOutcome::default()),
+        }
+    }
+}
+
+fn is_read_only_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "read"
+            | "grep"
+            | "glob"
+            | "skill"
+            | "web_search"
+            | "web_fetch"
+            | "lsp_diagnostics"
+            | "checkpoint"
+    )
+}
+
+struct StoreCheckpointApi(Arc<CheckpointStore>);
+
+impl CheckpointApi for StoreCheckpointApi {
+    fn save(&self, message: &str) -> Result<Option<CheckpointInfo>> {
+        self.0
+            .snapshot(message)
+            .map(|checkpoint| checkpoint.map(checkpoint_info))
+    }
+
+    fn list(&self, limit: usize) -> Result<Vec<CheckpointInfo>> {
+        self.0
+            .list(limit)
+            .map(|checkpoints| checkpoints.into_iter().map(checkpoint_info).collect())
+    }
+
+    fn undo(&self) -> Result<CheckpointInfo> {
+        self.0.undo().map(checkpoint_info)
+    }
+
+    fn rewind(&self, target: &str) -> Result<CheckpointInfo> {
+        self.0.rewind(target).map(checkpoint_info)
+    }
+}
+
+fn checkpoint_info(checkpoint: loom_checkpoint::Checkpoint) -> CheckpointInfo {
+    CheckpointInfo {
+        id: checkpoint.id,
+        short_id: checkpoint.short_id,
+        message: checkpoint.message,
+        created_at: checkpoint.created_at,
+    }
+}
+
+fn git_available() -> bool {
+    std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
