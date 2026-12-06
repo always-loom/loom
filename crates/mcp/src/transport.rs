@@ -6,7 +6,7 @@ use loom_config::McpServerConfig;
 use loom_platform::os::Os;
 use loom_protocol::{LoomError, Result};
 use loom_sandbox::SandboxPolicy;
-use std::path::Path;
+use std::{path::Path, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 
 const UNSUPPORTED: &str = "this operating system is not supported for MCP servers";
@@ -18,10 +18,10 @@ pub struct DefaultConnector {
 }
 
 impl DefaultConnector {
-    pub fn new(os: Option<Os>) -> Self {
+    pub fn new(os: Option<Os>, oauth_root: Option<PathBuf>) -> Self {
         Self {
             stdio: os.map(StdioConnector::new),
-            http: HttpConnector::new(),
+            http: HttpConnector::new(oauth_root),
         }
     }
 }
@@ -86,7 +86,7 @@ mod tests {
     fn describes_http_without_an_os() {
         let mut config = McpServerConfig::default();
         config.url = Some("https://mcp.example.com/mcp".into());
-        let summary = DefaultConnector::new(None)
+        let summary = DefaultConnector::new(None, None)
             .describe("remote", &config, Path::new("."))
             .unwrap();
         assert!(summary.contains("transport http"), "{summary}");
@@ -96,7 +96,7 @@ mod tests {
     fn describes_stdio_with_an_os() {
         let mut config = McpServerConfig::default();
         config.command = Some("sh".into());
-        let summary = DefaultConnector::new(Some(Os::Linux))
+        let summary = DefaultConnector::new(Some(Os::Linux), None)
             .describe("local", &config, Path::new("."))
             .unwrap();
         assert!(summary.contains("command"), "{summary}");
@@ -106,7 +106,7 @@ mod tests {
     fn reports_an_unsupported_os_for_stdio() {
         let mut config = McpServerConfig::default();
         config.command = Some("sh".into());
-        let error = DefaultConnector::new(None)
+        let error = DefaultConnector::new(None, None)
             .describe("local", &config, Path::new("."))
             .unwrap_err();
         assert!(error.to_string().contains("not supported"), "{error}");

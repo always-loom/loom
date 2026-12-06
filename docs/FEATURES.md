@@ -34,7 +34,9 @@
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
-- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`
+- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`, `oauth`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`; OAuth interaktif via `loom mcp login/logout` dan kredensial di `<LOOM_HOME>/mcp-oauth`
+- Skills `SKILL.md` (frontmatter, indeks global/proyek, muat on-demand): crates/skills, tool `skill`, bagian `# Skills` di prompt, `loom skills list/load`
+- Custom tool dari `[[tools]]` (command argv + subset JSON Schema): crates/custom_tools, `CoreBuilder::tool_registry`, `loom tools list`
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
 - Provider streaming LLM (Anthropic Messages, OpenAI-compatible), retry, registry, mock: crates/provider + crates/protocol

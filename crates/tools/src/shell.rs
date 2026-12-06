@@ -1,11 +1,10 @@
 //! Cross-platform shell execution with explicit permission, output limits, timeouts, and process-tree cancellation.
 
 use crate::{
-    bounded_output, ensure_not_cancelled, parse_arguments, tool_error, Tool, ToolContext,
+    ensure_not_cancelled, parse_arguments, run_process, tool_error, Tool, ToolContext,
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use command_group::AsyncCommandGroup;
 use loom_permission::PermissionRequest;
 use loom_platform::{
     os::Os,
@@ -15,8 +14,8 @@ use loom_protocol::{LoomError, Result};
 use loom_sandbox::SandboxLaunch;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{io, path::PathBuf, process::Stdio, time::Duration};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use std::path::PathBuf;
+use std::time::Duration;
 
 const NAME: &str = "shell";
 
@@ -141,139 +140,16 @@ async fn run_shell_process(
     timeout: Duration,
     output_limit: usize,
 ) -> Result<ToolOutput> {
-    let mut command = tokio::process::Command::new(program);
-    command
-        .args(args)
-        .current_dir(workspace)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let mut child = command
-        .group_spawn()
-        .map_err(|error| crate::io_error(NAME, "failed to start shell", error))?;
-    let stdout = child
-        .inner()
-        .stdout
-        .take()
-        .ok_or_else(|| tool_error(NAME, "shell stdout is unavailable"))?;
-    let stderr = child
-        .inner()
-        .stderr
-        .take()
-        .ok_or_else(|| tool_error(NAME, "shell stderr is unavailable"))?;
-    let stdout_task = tokio::spawn(read_capped(stdout, output_limit));
-    let stderr_task = tokio::spawn(read_capped(stderr, output_limit));
-
-    enum Completion {
-        Exited(std::process::ExitStatus),
-        TimedOut,
-        Cancelled,
-    }
-    let completion = tokio::select! {
-        _ = cancellation.cancelled() => Completion::Cancelled,
-        _ = tokio::time::sleep(timeout) => Completion::TimedOut,
-        status = child.wait() => {
-            Completion::Exited(status.map_err(|error| crate::io_error(NAME, "failed while waiting for shell", error))?)
-        }
-    };
-    let (status, timed_out) = match completion {
-        Completion::Exited(status) => (Some(status), false),
-        Completion::TimedOut => {
-            terminate_group(&mut child).await?;
-            (child.wait().await.ok(), true)
-        }
-        Completion::Cancelled => {
-            terminate_group(&mut child).await?;
-            let _ = join_output(stdout_task).await?;
-            let _ = join_output(stderr_task).await?;
-            return Err(LoomError::Cancelled);
-        }
-    };
-
-    let stdout = join_output(stdout_task).await?;
-    let stderr = join_output(stderr_task).await?;
-    let mut text = String::new();
-    if !stdout.bytes.is_empty() {
-        text.push_str(&String::from_utf8_lossy(&stdout.bytes));
-    }
-    if !stderr.bytes.is_empty() {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&String::from_utf8_lossy(&stderr.bytes));
-    }
-    if timed_out {
-        text.push_str("\n[command stopped because it timed out]");
-    }
-    let exit = status
-        .map(|status| {
-            status
-                .code()
-                .map_or_else(|| "signal".into(), |code| code.to_string())
-        })
-        .unwrap_or_else(|| "unknown".into());
-    let mut combined = format!("[exit code: {exit}]\n");
-    combined.push_str(&text);
-    let mut output = bounded_output(combined, output_limit);
-    output.truncated |= stdout.truncated || stderr.truncated;
-    Ok(output)
-}
-
-async fn terminate_group(child: &mut command_group::AsyncGroupChild) -> Result<()> {
-    if child
-        .try_wait()
-        .map_err(|error| crate::io_error(NAME, "failed to inspect shell process", error))?
-        .is_some()
-    {
-        return Ok(());
-    }
-    match child.kill().await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
-        Err(error) => Err(crate::io_error(
-            NAME,
-            "failed to stop shell process tree",
-            error,
-        )),
-    }
-}
-
-struct CapturedOutput {
-    bytes: Vec<u8>,
-    truncated: bool,
-}
-
-async fn read_capped<R>(mut reader: R, max_bytes: usize) -> io::Result<CapturedOutput>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut output = Vec::new();
-    let mut buffer = [0; 8192];
-    let mut truncated = false;
-    loop {
-        let count = reader.read(&mut buffer).await?;
-        if count == 0 {
-            break;
-        }
-        let remaining = max_bytes.saturating_sub(output.len());
-        let take = remaining.min(count);
-        output.extend_from_slice(&buffer[..take]);
-        truncated |= take < count;
-    }
-    Ok(CapturedOutput {
-        bytes: output,
-        truncated,
-    })
-}
-
-async fn join_output(
-    task: tokio::task::JoinHandle<io::Result<CapturedOutput>>,
-) -> Result<CapturedOutput> {
-    task.await
-        .map_err(|error| tool_error(NAME, format!("failed to collect shell output: {error}")))?
-        .map_err(|error| crate::io_error(NAME, "failed to read shell output", error))
+    run_process(
+        NAME,
+        &program,
+        &args,
+        &workspace,
+        &cancellation,
+        timeout,
+        output_limit,
+    )
+    .await
 }
 
 #[cfg(test)]

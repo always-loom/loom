@@ -7,25 +7,30 @@ use loom_protocol::{LoomError, Result};
 use loom_sandbox::SandboxPolicy;
 use rmcp::{
     service::ClientInitializeError,
-    transport::streamable_http_client::{
-        StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+    transport::{
+        auth::{AuthClient, AuthorizationManager},
+        streamable_http_client::{
+            StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+        },
     },
 };
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 
 /// Konektor server MCP remote lewat Streamable HTTP di dalam proses Loom.
-pub struct HttpConnector;
+pub struct HttpConnector {
+    oauth_root: Option<PathBuf>,
+}
 
 impl HttpConnector {
-    pub fn new() -> Self {
-        Self
+    pub fn new(oauth_root: Option<PathBuf>) -> Self {
+        Self { oauth_root }
     }
 }
 
 impl Default for HttpConnector {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
@@ -48,17 +53,86 @@ impl McpConnector for HttpConnector {
         }
         let transport_config = transport_config(config)
             .map_err(|error| LoomError::Config(format!("[mcp.servers.{name}] {error}")))?;
+        if let Some(transport) = authorized_transport(
+            self.oauth_root.as_deref(),
+            name,
+            config,
+            transport_config.clone(),
+        )
+        .await
+        {
+            let result = tokio::select! {
+                _ = cancel.cancelled() => Err(LoomError::Cancelled),
+                result = McpClient::connect_http(name, transport) => result,
+            };
+            return redact_connection(name, config, result);
+        }
         let transport =
             StreamableHttpClientTransport::<reqwest::Client>::from_config(transport_config);
         let result = tokio::select! {
             _ = cancel.cancelled() => Err(LoomError::Cancelled),
             result = McpClient::connect_http(name, transport) => result,
         };
-        result.map_err(|error| match error {
-            LoomError::Network(message) => LoomError::Network(config.redact_secrets(&message)),
-            other => other,
-        })
+        redact_connection(name, config, result)
     }
+}
+
+fn redact_connection(
+    _name: &str,
+    config: &McpServerConfig,
+    result: Result<McpClient>,
+) -> Result<McpClient> {
+    result.map_err(|error| match error {
+        LoomError::Network(message) => LoomError::Network(config.redact_secrets(&message)),
+        other => other,
+    })
+}
+
+fn uses_oauth(config: &McpServerConfig) -> bool {
+    config.url.is_some()
+        && config.bearer_token_env.is_none()
+        && config.bearer_token().is_none()
+        && !config
+            .headers
+            .keys()
+            .any(|header| header.eq_ignore_ascii_case("authorization"))
+}
+
+/// Coba pakai kredensial OAuth tersimpan. Bila tidak ada, discovery gagal, atau
+/// issuer tidak cocok, kembalikan `None` agar pemanggil memakai transport polos.
+async fn authorized_transport(
+    oauth_root: Option<&Path>,
+    name: &str,
+    config: &McpServerConfig,
+    transport_config: StreamableHttpClientTransportConfig,
+) -> Option<StreamableHttpClientTransport<AuthClient<reqwest::Client>>> {
+    let url = config.url.as_deref()?;
+    if url.trim().is_empty() {
+        return None;
+    }
+    let root = oauth_root?;
+    if !uses_oauth(config) {
+        return None;
+    }
+    let store = crate::oauth::OAuthStore::new(root, name, url);
+    if !store.has_credentials().await {
+        return None;
+    }
+
+    let mut manager = match AuthorizationManager::new(url).await {
+        Ok(manager) => manager,
+        Err(_) => return None,
+    };
+    manager.set_credential_store(store);
+    if !manager.initialize_from_store().await.unwrap_or(false) {
+        return None;
+    }
+
+    let auth_client = AuthClient::new(reqwest::Client::default(), manager);
+    Some(StreamableHttpClientTransport::with_client(
+        auth_client,
+        transport_config,
+    ))
 }
 
 /// Ringkasan endpoint untuk approval dan `loom doctor`, tanpa nilai rahasia.
@@ -205,13 +279,35 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn oauth_is_used_only_without_static_credentials() {
+        let mut config = McpServerConfig::default();
+        config.url = Some("https://mcp.example.com/mcp".into());
+        assert!(uses_oauth(&config));
+
+        let mut bearer_env = config.clone();
+        bearer_env.bearer_token_env = Some("TOKEN".into());
+        assert!(!uses_oauth(&bearer_env));
+
+        let mut bearer = config.clone();
+        bearer = bearer.with_bearer_token(Some("token".into()));
+        assert!(!uses_oauth(&bearer));
+
+        let mut header = McpServerConfig::default();
+        header.url = Some("https://mcp.example.com/mcp".into());
+        header
+            .headers
+            .insert("Authorization".into(), "Bearer x".into());
+        assert!(!uses_oauth(&header));
+    }
+
     #[tokio::test]
     async fn a_cancelled_token_stops_before_connecting() {
         let mut config = McpServerConfig::default();
         config.url = Some("https://mcp.example.com/mcp".into());
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let error = HttpConnector::new()
+        let error = HttpConnector::new(None)
             .connect(
                 "remote",
                 &config,

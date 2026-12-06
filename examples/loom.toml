@@ -2,6 +2,9 @@
 name = "deploy"
 description = "Deploy ke staging"
 command = "./scripts/deploy.sh {env}"
+input_schema = '''
+{"type":"object","properties":{"env":{"type":"string"}},"required":["env"]}
+'''
 
 [tui]
 copy_on_select = false

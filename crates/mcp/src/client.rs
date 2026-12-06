@@ -58,12 +58,13 @@ impl McpClient {
     }
 
     /// Hubungkan klien ke server MCP remote lewat transport Streamable HTTP.
-    pub async fn connect_http(
+    pub async fn connect_http<C>(
         name: impl Into<String>,
-        transport: rmcp::transport::streamable_http_client::StreamableHttpClientTransport<
-            reqwest::Client,
-        >,
-    ) -> Result<Self> {
+        transport: rmcp::transport::streamable_http_client::StreamableHttpClientTransport<C>,
+    ) -> Result<Self>
+    where
+        C: rmcp::transport::streamable_http_client::StreamableHttpClient,
+    {
         let server = name.into();
         let service =
             ().serve(transport)
@@ -242,7 +243,7 @@ fn arguments_object(qualified: &str, arguments: Value) -> Result<Map<String, Val
 fn initialization_error(server: &str, error: ClientInitializeError) -> LoomError {
     if crate::http::is_authentication_required(&error) {
         return LoomError::Network(format!(
-            "MCP server '{server}' requires authentication; interactive OAuth is planned for 3.1c"
+            "MCP server '{server}' requires authentication; run `loom mcp login {server}`"
         ));
     }
     LoomError::Network(format!(
@@ -265,6 +266,7 @@ fn closed_error(server: &str, qualified: &str) -> LoomError {
 
 #[cfg(test)]
 mod tests {
+    use super::initialization_error;
     use crate::test_support;
     use loom_protocol::LoomError;
     use serde_json::json;
@@ -327,5 +329,24 @@ mod tests {
         );
         let resource = client.read_resource("test://resource").await.unwrap();
         assert!(!resource.contents.is_empty());
+    }
+
+    #[test]
+    fn authentication_errors_point_to_the_login_command() {
+        let inner = rmcp::transport::streamable_http_client::StreamableHttpError::<
+            reqwest::Error,
+        >::AuthRequired(
+            rmcp::transport::streamable_http_client::AuthRequiredError::new("Bearer".into()),
+        );
+        let error = rmcp::service::ClientInitializeError::TransportError {
+            error: rmcp::transport::DynamicTransportError::from_parts(
+                "streamable-http",
+                std::any::TypeId::of::<u8>(),
+                Box::new(inner),
+            ),
+            context: "initialize".into(),
+        };
+        let message = initialization_error("github", error).to_string();
+        assert!(message.contains("loom mcp login github"), "{message}");
     }
 }

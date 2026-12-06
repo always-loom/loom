@@ -29,6 +29,7 @@ use loom_runtime::{spawn_session, SessionHandle};
 use loom_sandbox::SandboxPolicy;
 use loom_security::secrets::SecretScanner;
 use loom_session::{NewSession, SessionError, SessionStore};
+use loom_skills::{SkillIndex, SkillRoot};
 use loom_tools::registry::ToolRegistry;
 use loom_workspace::file_index::FileIndex;
 use std::{
@@ -57,6 +58,7 @@ pub struct Core {
     model: ModelInfo,
     provider: Arc<dyn LlmProvider>,
     tools: Arc<ToolRegistry>,
+    skills: Arc<SkillIndex>,
     store: SharedSessionStore,
     guard: Arc<dyn OutboundRequestGuard>,
     sandbox_policy: SandboxPolicy,
@@ -350,7 +352,8 @@ impl Core {
             agent_config,
             Arc::clone(&self.guard),
         )?
-        .with_mcp(Arc::clone(&self.mcp));
+        .with_mcp(Arc::clone(&self.mcp))
+        .with_skills(Arc::clone(&self.skills));
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = self.model.id.clone();
@@ -496,7 +499,8 @@ impl Core {
             agent_config,
             Arc::clone(&self.guard),
         )?
-        .with_mcp(Arc::clone(&self.mcp));
+        .with_mcp(Arc::clone(&self.mcp))
+        .with_skills(Arc::clone(&self.skills));
         Ok(CoreSession {
             session_id,
             model: model_id.to_owned(),
@@ -622,6 +626,68 @@ impl CoreBuilder {
         self
     }
 
+    /// Override the user data directory, mainly for tests and isolated installs.
+    pub fn with_data_home(mut self, data_home: Option<PathBuf>) -> Self {
+        self.data_home = data_home;
+        self
+    }
+
+    /// Load global and project skills. Project skills override global ones with the same name.
+    pub fn skills_index(&self) -> Result<Arc<SkillIndex>> {
+        let mut roots = Vec::new();
+        if let Some(home) = self.data_home.as_deref() {
+            roots.push(SkillRoot::global(home.join("skills")));
+        }
+        roots.push(SkillRoot::project(
+            self.workspace_root.join(".loom").join("skills"),
+        ));
+        let index = SkillIndex::load(&roots)
+            .map_err(|error| LoomError::Config(format!("could not load skills: {error}")))?;
+        Ok(Arc::new(index))
+    }
+
+    /// Direktori data pengguna (`LOOM_HOME`), bila dapat ditentukan.
+    pub fn data_home(&self) -> Option<&Path> {
+        self.data_home.as_deref()
+    }
+
+    /// Configurasi server MCP berdasarkan nama, untuk perintah seperti login.
+    pub fn mcp_server(&self, name: &str) -> Option<&loom_config::McpServerConfig> {
+        self.config.mcp.servers.get(name)
+    }
+
+    /// Daftar tool yang sudah terdaftar, termasuk custom tool dari konfigurasi.
+    pub fn tool_registry(&self) -> Result<Arc<ToolRegistry>> {
+        let skills = self.skills_index()?;
+        Ok(Arc::new(Self::register_custom_tools(
+            ToolRegistry::with_skills(skills)?,
+            &self.config.custom_tools.tools,
+        )?))
+    }
+
+    /// Tambahkan custom tool ke registry yang sudah ada; nama harus unik.
+    pub fn register_custom_tools(
+        registry: ToolRegistry,
+        tools: &[loom_config::CustomToolConfig],
+    ) -> Result<ToolRegistry> {
+        let mut registry = registry;
+        for config in tools {
+            let tool = loom_custom_tools::CustomTool::new(
+                &config.name,
+                &config.description,
+                &config.command,
+                &config.input_schema,
+            )
+            .map_err(|error| {
+                LoomError::Config(format!("custom tool '{}': {error}", config.name))
+            })?;
+            registry.register(tool).map_err(|error| {
+                LoomError::Config(format!("custom tool '{}': {error}", config.name))
+            })?;
+        }
+        Ok(registry)
+    }
+
     pub fn config_summary(&self) -> ConfigSummary {
         ConfigSummary {
             version: self.config.version,
@@ -646,6 +712,13 @@ impl CoreBuilder {
                         format!("{name} (disabled)")
                     }
                 })
+                .collect(),
+            custom_tools: self
+                .config
+                .custom_tools
+                .tools
+                .iter()
+                .map(|tool| tool.name.clone())
                 .collect(),
         }
     }
@@ -847,6 +920,11 @@ impl CoreBuilder {
                 model.id
             )));
         }
+        let skills = self.skills_index()?;
+        let tools = Arc::new(Self::register_custom_tools(
+            ToolRegistry::with_skills(Arc::clone(&skills))?,
+            &self.config.custom_tools.tools,
+        )?);
         let provider = match self.provider_override {
             Some(provider) => provider,
             None => build_provider(&self.config, provider_id)?,
@@ -854,10 +932,10 @@ impl CoreBuilder {
         let mut providers = ProviderRegistry::new();
         providers.register(provider_id, provider)?;
         let provider = providers.for_model(&model)?;
-        let tools = Arc::new(ToolRegistry::with_defaults()?);
         let guard = Arc::new(SecretRequestGuard {
             scanner: SecretScanner::new()?,
         });
+        let oauth_root = self.data_home.as_deref().map(|home| home.join("mcp-oauth"));
         let store = match self.store_override {
             Some(store) => store,
             None => {
@@ -879,6 +957,7 @@ impl CoreBuilder {
             self.config.mcp.clone(),
             workspace_root.clone(),
             self.sandbox_policy,
+            oauth_root,
         ));
         Ok(Core {
             file_index: Arc::new(FileIndex::new(workspace_root.clone())),
@@ -886,6 +965,7 @@ impl CoreBuilder {
             model,
             provider,
             tools,
+            skills,
             store: Arc::new(Mutex::new(store)),
             guard,
             sandbox_policy: self.sandbox_policy,
@@ -911,6 +991,7 @@ pub struct ConfigSummary {
     pub dotenv: Option<String>,
     pub sandbox_policy: String,
     pub mcp_servers: Vec<String>,
+    pub custom_tools: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1122,6 +1203,74 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "loom-core-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_skill(root: &Path, name: &str, description: &str) {
+        let directory = root.join(name);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\nBody.\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn builder_registers_custom_tools() {
+        let root = TestDir::new();
+        let mut config = Config::default();
+        config
+            .custom_tools
+            .tools
+            .push(loom_config::CustomToolConfig {
+                name: "deploy".into(),
+                description: "Deploy an environment".into(),
+                command: "./deploy.sh {env}".into(),
+                input_schema:
+                    r#"{"type":"object","properties":{"env":{"type":"string"}},"required":["env"]}"#
+                        .into(),
+            });
+        let builder = CoreBuilder::from_config(config, root.path());
+        let registry = builder.tool_registry().unwrap();
+        let definitions: Vec<_> = registry
+            .definitions()
+            .into_iter()
+            .filter(|definition| definition.name == "deploy")
+            .collect();
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(definitions[0].description, "Deploy an environment");
+        assert_eq!(
+            definitions[0]
+                .input_schema
+                .get("type")
+                .and_then(|value| value.as_str()),
+            Some("object")
+        );
+    }
+
     #[test]
     fn normalizes_anthropic_base_urls_without_duplicate_paths() {
         assert_eq!(
@@ -1258,6 +1407,48 @@ provider = "ollama"
         config.sandbox.policy = SandboxSetting::ReadOnly;
         let builder = CoreBuilder::from_config(config, "/tmp");
         assert_eq!(builder.sandbox_policy, SandboxPolicy::ReadOnly);
+    }
+
+    #[test]
+    fn builder_exposes_mcp_login_inputs() {
+        let mut config = Config::default();
+        config.mcp.servers.insert("remote".into(), {
+            let mut server = loom_config::McpServerConfig::default();
+            server.url = Some("https://mcp.example.com/mcp".into());
+            server
+        });
+        let builder = CoreBuilder::from_config(config, ".");
+        assert!(builder.mcp_server("remote").is_some());
+        assert!(builder.mcp_server("missing").is_none());
+        assert!(builder.data_home().is_none());
+    }
+
+    #[test]
+    fn skills_index_combines_global_and_project_roots_with_project_precedence() {
+        let temp = TestDir::new();
+        let global = temp.path().join("home/skills");
+        let project = temp.path().join("project/.loom/skills");
+        fs::create_dir_all(&global).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        write_skill(&global, "dup", "Global description.");
+        write_skill(&project, "dup", "Project description.");
+        write_skill(&project, "local", "Local description.");
+
+        let builder = CoreBuilder::from_config(Config::default(), temp.path().join("project"))
+            .with_data_home(Some(temp.path().join("home")));
+        let index = builder.skills_index().unwrap();
+
+        assert_eq!(index.available_count(), 2);
+        assert_eq!(
+            index.get("dup").unwrap().description,
+            "Project description."
+        );
+        assert_eq!(index.load_content("dup").unwrap(), "Body.");
+        assert_eq!(
+            index.get("local").unwrap().description,
+            "Local description."
+        );
+        assert_eq!(index.load_content("local").unwrap(), "Body.");
     }
 
     #[test]

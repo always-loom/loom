@@ -115,6 +115,22 @@ impl fmt::Debug for ProviderConfig {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomToolSettings {
+    #[serde(default)]
+    pub tools: Vec<CustomToolConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomToolConfig {
+    pub name: String,
+    pub description: String,
+    pub command: String,
+    pub input_schema: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub version: u32,
@@ -127,6 +143,7 @@ pub struct Config {
     pub tui: TuiConfig,
     pub sandbox: SandboxSettings,
     pub mcp: McpSettings,
+    pub custom_tools: CustomToolSettings,
 }
 
 impl Default for Config {
@@ -142,6 +159,7 @@ impl Default for Config {
             tui: TuiConfig::default(),
             sandbox: SandboxSettings::default(),
             mcp: McpSettings::default(),
+            custom_tools: CustomToolSettings::default(),
         }
     }
 }
@@ -237,11 +255,8 @@ impl McpServerConfig {
         redacted
     }
 
-    /// True bila token atau header dikirim lewat `http://` ke host non-loopback.
-    pub fn sends_secrets_over_plain_http(&self) -> bool {
-        if self.bearer_token.is_none() && self.headers.is_empty() {
-            return false;
-        }
+    /// True bila URL server memakai `http://` ke host non-loopback.
+    pub fn url_is_remote_plain_http(&self) -> bool {
         let Some(url) = self
             .url
             .as_deref()
@@ -250,6 +265,11 @@ impl McpServerConfig {
             return false;
         };
         url.scheme() == "http" && !is_loopback_host(&url)
+    }
+
+    /// True bila token atau header dikirim lewat `http://` ke host non-loopback.
+    pub fn sends_secrets_over_plain_http(&self) -> bool {
+        (self.bearer_token.is_some() || !self.headers.is_empty()) && self.url_is_remote_plain_http()
     }
 }
 
@@ -654,7 +674,7 @@ impl Config {
             .collect::<Result<BTreeMap<_, _>>>()?;
 
         validate_mcp_settings(&mut raw.mcp, environment)?;
-
+        validate_custom_tools(&raw.custom_tools)?;
         Ok(Self {
             version: raw.version,
             active_profile,
@@ -666,6 +686,9 @@ impl Config {
             tui: raw.tui,
             sandbox: raw.sandbox,
             mcp: raw.mcp,
+            custom_tools: CustomToolSettings {
+                tools: raw.custom_tools,
+            },
         })
     }
 }
@@ -682,6 +705,8 @@ struct RawConfig {
     tui: TuiConfig,
     sandbox: SandboxSettings,
     mcp: McpSettings,
+    #[serde(rename = "tools")]
+    custom_tools: Vec<CustomToolConfig>,
 }
 
 impl Default for RawConfig {
@@ -696,6 +721,7 @@ impl Default for RawConfig {
             tui: TuiConfig::default(),
             sandbox: SandboxSettings::default(),
             mcp: McpSettings::default(),
+            custom_tools: Vec::new(),
         }
     }
 }
@@ -705,6 +731,71 @@ impl Default for RawConfig {
 struct RawProviderConfig {
     base_url: Option<String>,
     api_key_env: Option<String>,
+}
+
+fn validate_custom_tools(tools: &[CustomToolConfig]) -> Result<()> {
+    let mut names = BTreeSet::new();
+    for tool in tools {
+        let name = tool.name.trim();
+        let valid_name = !name.is_empty()
+            && name.chars().count() <= 64
+            && name
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_ascii_alphanumeric())
+            && name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_');
+        if !valid_name {
+            return Err(LoomError::Config(format!(
+                "custom tool name '{name}' must be 1-64 ASCII letters, digits, or underscores, starting with a letter or digit"
+            )));
+        }
+        if !names.insert(name.to_owned()) {
+            return Err(LoomError::Config(format!(
+                "duplicate custom tool name '{name}'"
+            )));
+        }
+        if tool.description.trim().is_empty() {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' must have a description"
+            )));
+        }
+        if tool.description.chars().count() > 2_000 {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' description must not exceed 2000 characters"
+            )));
+        }
+        if tool.command.trim().is_empty() {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' command must not be empty"
+            )));
+        }
+        if tool.command.chars().count() > 8_192 {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' command must not exceed 8192 characters"
+            )));
+        }
+        if tool.input_schema.trim().is_empty() {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' input_schema must not be empty"
+            )));
+        }
+        let schema = match serde_json::from_str::<serde_json::Value>(&tool.input_schema) {
+            Ok(schema) => schema,
+            Err(error) => {
+                return Err(LoomError::Config(format!(
+                    "custom tool '{name}' input_schema is not valid JSON: {error}"
+                )))
+            }
+        };
+        if !schema.is_object() {
+            return Err(LoomError::Config(format!(
+                "custom tool '{name}' input_schema must be a JSON object"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn non_empty_environment(environment: &Environment, key: &str) -> Option<String> {
@@ -981,6 +1072,90 @@ copy_on_select = true
     }
 
     #[test]
+    fn parses_custom_tools() {
+        let config = load(
+            r#"
+version = 1
+[[tools]]
+name = "deploy"
+description = "Deploy an environment"
+command = "./scripts/deploy.sh {env}"
+input_schema = '''
+{"type":"object","properties":{"env":{"type":"string"}},"required":["env"]}
+'''
+"#,
+        );
+        let tool = &config.custom_tools.tools[0];
+        assert_eq!(tool.name, "deploy");
+        assert_eq!(tool.command, "./scripts/deploy.sh {env}");
+        let schema: serde_json::Value = serde_json::from_str(&tool.input_schema).unwrap();
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["required"][0], "env");
+    }
+
+    #[test]
+    fn rejects_duplicate_custom_tools() {
+        let error = load_error(
+            r#"
+version = 1
+[[tools]]
+name = "deploy"
+description = "Deploy"
+command = "./deploy.sh"
+input_schema = '{"type":"object"}'
+[[tools]]
+name = "deploy"
+description = "Deploy again"
+command = "./deploy.sh"
+input_schema = '{"type":"object"}'
+"#,
+        );
+        assert!(
+            error.contains("duplicate custom tool name 'deploy'"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_custom_tool_fields() {
+        let error = load_error(
+            r#"
+version = 1
+[[tools]]
+name = "bad name"
+description = "Deploy"
+command = "./deploy.sh"
+input_schema = '{"type":"object"}'
+"#,
+        );
+        assert!(error.contains("custom tool name 'bad name'"), "{error}");
+
+        let error = load_error(
+            r#"
+version = 1
+[[tools]]
+name = "deploy"
+description = "Deploy"
+command = "./deploy.sh"
+input_schema = 'not-json'
+"#,
+        );
+        assert!(error.contains("not valid JSON"), "{error}");
+
+        let error = load_error(
+            r#"
+version = 1
+[[tools]]
+name = "deploy"
+description = "Deploy"
+command = "./deploy.sh"
+input_schema = '[1,2]'
+"#,
+        );
+        assert!(error.contains("must be a JSON object"), "{error}");
+    }
+
+    #[test]
     fn parses_http_mcp_server_and_resolves_its_token() {
         let config = load_with(
             r#"
@@ -1126,6 +1301,21 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
             &[],
         );
         assert!(!config.mcp.servers["local"].sends_secrets_over_plain_http());
+    }
+
+    #[test]
+    fn detects_plain_http_to_a_remote_host_without_secrets() {
+        let config = load_with(
+            "version = 1\n[mcp.servers.remote]\nurl = \"http://192.0.2.10/mcp\"\n",
+            &[],
+        );
+        assert!(config.mcp.servers["remote"].url_is_remote_plain_http());
+
+        let config = load_with(
+            "version = 1\n[mcp.servers.local]\nurl = \"http://127.0.0.1:8080/mcp\"\n",
+            &[],
+        );
+        assert!(!config.mcp.servers["local"].url_is_remote_plain_http());
     }
 
     #[test]

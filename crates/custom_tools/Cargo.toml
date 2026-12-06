@@ -8,5 +8,13 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+loom-permission = { workspace = true }
 loom-protocol = { workspace = true }
+loom-sandbox = { workspace = true }
 loom-tools = { workspace = true }
+async-trait = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
+shlex = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
