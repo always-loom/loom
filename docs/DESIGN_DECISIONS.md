@@ -110,3 +110,10 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 40. **6 Des 2026 — 3.1 dipecah menjadi 3.1a/b/c.** 3.1a mencakup stdio, manager, approval, dan integrasi tool;
     3.1b menambahkan Streamable HTTP untuk server remote; 3.1c menambahkan OAuth interaktif. Pemecahan ini menjaga
     tiap iterasi dapat diuji dan tidak mencampur transport jaringan dengan siklus hidup proses lokal.
+41. **6 Des 2026 — Transport MCP Streamable HTTP memakai rmcp + reqwest dan token hanya berasal dari environment.**
+    `[mcp.servers.<nama>]` menerima `url`, `headers`, dan `bearer_token_env`; `command` dan `url` saling eksklusif.
+    Token di-resolve saat load dari `.env` + environment proses (pola `ProviderConfig::api_key`), tidak bisa diisi
+    TOML, dan Debug/approval/doctor hanya menampilkan nama variabel serta kunci header. Query URL diredaksi;
+    `http://` non-loopback dengan secret menjadi Warning doctor, bukan error load. OAuth interaktif ditunda ke 3.1c,
+    sementara 401/403 dilaporkan sebagai pesan autentikasi yang jelas. Client HTTP berjalan di dalam proses Loom,
+    sehingga sandbox subprocess tidak berlaku; approval menampilkannya sebagai "not applicable".

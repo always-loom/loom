@@ -529,23 +529,21 @@ fn mcp_doctor_checks(config: &Config, workspace: &Path) -> Vec<DoctorCheck> {
         if !server.enabled {
             continue;
         }
-        let check = match os {
-            Some(os) => match loom_mcp::stdio::describe_server(server, workspace, os) {
-                Ok(summary) => DoctorCheck {
-                    name: format!("mcp {name}"),
-                    status: CheckStatus::Pass,
-                    detail: summary,
-                },
-                Err(error) => DoctorCheck {
-                    name: format!("mcp {name}"),
-                    status: CheckStatus::Warning,
-                    detail: error.to_string(),
-                },
-            },
-            None => DoctorCheck {
+        let check = match loom_mcp::describe_server(server, workspace, os) {
+            Ok(summary) if server.sends_secrets_over_plain_http() => DoctorCheck {
                 name: format!("mcp {name}"),
                 status: CheckStatus::Warning,
-                detail: "this operating system is not supported for MCP servers".into(),
+                detail: format!("{summary}; credentials are sent over plain http"),
+            },
+            Ok(summary) => DoctorCheck {
+                name: format!("mcp {name}"),
+                status: CheckStatus::Pass,
+                detail: summary,
+            },
+            Err(error) => DoctorCheck {
+                name: format!("mcp {name}"),
+                status: CheckStatus::Warning,
+                detail: error.to_string(),
             },
         };
         checks.push(check);
@@ -1284,6 +1282,43 @@ provider = "ollama"
             check.name.contains("sandbox")
                 && check.status == CheckStatus::Warning
                 && check.detail.contains("full")
+        }));
+    }
+
+    #[test]
+    fn doctor_reports_http_transport_and_missing_tokens() {
+        use loom_config::McpServerConfig;
+
+        let temp = std::env::temp_dir();
+        let mut config = Config::default();
+
+        let mut remote = McpServerConfig::default();
+        remote.url = Some("https://mcp.example.com/mcp".into());
+        config.mcp.servers.insert("remote".into(), remote);
+
+        let mut locked = McpServerConfig::default();
+        locked.url = Some("https://mcp.example.com/mcp".into());
+        locked.bearer_token_env = Some("LOOM_TEST_MCP_TOKEN".into());
+        config.mcp.servers.insert("locked".into(), locked);
+
+        let mut plain = McpServerConfig::default();
+        plain.url = Some("http://192.0.2.10/mcp".into());
+        plain = plain.with_bearer_token(Some("secret".into()));
+        config.mcp.servers.insert("plain".into(), plain);
+
+        let checks = mcp_doctor_checks(&config, &temp);
+        assert!(checks
+            .iter()
+            .any(|check| { check.name == "mcp remote" && check.status == CheckStatus::Pass }));
+        assert!(checks.iter().any(|check| {
+            check.name == "mcp locked"
+                && check.status == CheckStatus::Warning
+                && check.detail.contains("LOOM_TEST_MCP_TOKEN")
+        }));
+        assert!(checks.iter().any(|check| {
+            check.name == "mcp plain"
+                && check.status == CheckStatus::Warning
+                && check.detail.contains("plain http")
         }));
     }
 }

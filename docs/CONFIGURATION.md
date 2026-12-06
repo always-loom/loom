@@ -78,19 +78,37 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
 env = { LOG_LEVEL = "warn" }
 cwd = "."
 
+[mcp.servers.remote]
+url = "https://mcp.example.com/mcp"
+headers = { "X-Tenant" = "acme" }
+bearer_token_env = "EXAMPLE_MCP_TOKEN"
+
 [mcp.servers.local]
 command = "./tools/my-mcp-server"
 enabled = false
 ```
 
-`sandbox.policy` berlaku untuk tool `shell` dan server MCP. Default `workspace-write`; `read-only`
+`sandbox.policy` berlaku untuk tool `shell` dan server MCP stdio (subprocess). Server MCP HTTP
+berjalan sebagai client di dalam proses Loom, sehingga policy sandbox tidak membungkusnya dan
+`read-only` tidak memblokir jaringannya; ringkasan approval menyatakan batas ini secara eksplisit.
+Default `workspace-write`; `read-only`
 menolak penulisan dan jaringan, sedangkan `full` menonaktifkan sandbox OS secara sengaja (tampil
 sebagai peringatan di `loom doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
 `workspace-write` **menolak jaringan**, sehingga `npx -y ...` yang mengunduh paket hanya berhasil
 dengan `policy = "full"` atau setelah paket tersedia lokal. macOS memakai Seatbelt dan Windows
 hanya path policy + approval; lihat `docs/PLATFORMS.md`.
 
-Setiap `[mcp.servers.<nama>]` menerima `enabled` (default `true`), `command` (wajib bila aktif),
+`[mcp.servers.<nama>]` menerima tepat satu transport: `command` (+ `args`, `env`, `cwd`) untuk
+subprocess stdio, atau `url` untuk server remote Streamable HTTP (+ `headers` statis dan
+`bearer_token_env`). Nilai yang berasal dari transport lain ditolak saat load, bukan diabaikan.
+`bearer_token_env` berisi **nama** variabel; token dibaca dari `.env`/environment proses saat
+konfigurasi dimuat dan tidak bisa ditulis langsung di TOML. Query string pada `url` tidak pernah
+ditampilkan utuh, dan nilai header/token tidak pernah dicetak. Header `Accept`, `Mcp-Session-Id`,
+`Mcp-Protocol-Version`, `Last-Event-Id`, nama yang hanya berbeda kapitalisasi, serta kombinasi
+header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang
+membawa token/header memunculkan Warning di `loom doctor` (bukan error load).
+
+Field lain pada `[mcp.servers.<nama>]`: `enabled` (default `true`), `command` (wajib untuk stdio),
 `args`, `env`, dan `cwd`. Nama server tidak boleh kosong atau mengandung karakter kontrol; nama
 `env` harus valid dan nilainya tidak pernah dicetak (Debug meredaksinya). `command` relatif tanpa
 pemisah dicari lewat `PATH` (Windows: `PATHEXT`, mis. `npx.cmd`), sedangkan command relatif dengan

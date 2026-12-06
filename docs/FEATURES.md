@@ -34,7 +34,7 @@
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
-- MCP stdio (client, manager, approval, tool): crates/mcp (`client`, `stdio`, `manager`, `tool`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`
+- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
 - Provider streaming LLM (Anthropic Messages, OpenAI-compatible), retry, registry, mock: crates/provider + crates/protocol

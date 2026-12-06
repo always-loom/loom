@@ -7,9 +7,12 @@ Terverifikasi 6 Des 2026 dengan Rust 1.100.1: tokio 1.54.1, tokio-util 0.7.20, s
 serde_json 1.0.154, thiserror 2.0.21, async-trait 0.1.92, rusqlite 0.43 (bundled),
 rmcp 3.12.1, command-group 5.0.1.
 
-`rmcp` dipakai untuk MCP: feature `client` + `transport-async-rw` di produksi, dan feature `server`
-hanya sebagai dev-dependency untuk server in-memory pada tes. `command-group` (feature `with-tokio`)
-mempertahankan process group Unix / Job Object Windows agar pembatalan membunuh seluruh pohon proses.
+`rmcp` dipakai untuk MCP: feature `client` + `transport-async-rw` + `transport-streamable-http-client-reqwest`
+di produksi, dan feature `server` hanya sebagai dev-dependency untuk server in-memory pada tes.
+`command-group` (feature `with-tokio`) mempertahankan process group Unix / Job Object Windows agar
+pembatalan membunuh seluruh pohon proses. Transport HTTP memakai `reqwest` 0.13 (rustls) yang sudah ada
+di workspace; `url` 2.5.9 memvalidasi endpoint dan `http` 1.6.0 memvalidasi nama/nilai header di
+`loom-config`.
 
 Kandidat untuk tugas mendatang (cek versi terbaru dulu dengan `cargo search`):
 reqwest, clap, ratatui, crossterm, arboard, base64, image, infer, pdf-extract/lopdf, calamine, zip,
