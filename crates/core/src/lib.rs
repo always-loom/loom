@@ -54,11 +54,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use loom_auth::{keyring as credentials, oauth as device_oauth};
 pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
+pub use loom_git as git;
+pub use loom_lsp as lsp;
 pub use loom_memory::store::MemoryNote;
+pub use loom_workspace::root::nearest_project as workspace_root_for;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +138,10 @@ impl CoreSession {
 }
 
 impl Core {
+    pub fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+
     pub fn bracketed_paste_supported(&self) -> bool {
         !matches!(Os::current(), Some(Os::Windows) | None)
     }
@@ -441,9 +449,21 @@ impl Core {
 
     /// Create a new session and store its metadata before accepting input.
     pub async fn new_session(&self, title: Option<String>) -> Result<CoreSession> {
+        self.new_session_with_mode(title, AgentMode::Build).await
+    }
+
+    pub async fn new_plan_session(&self) -> Result<CoreSession> {
+        self.new_session_with_mode(None, AgentMode::Plan).await
+    }
+
+    async fn new_session_with_mode(
+        &self,
+        title: Option<String>,
+        mode: AgentMode,
+    ) -> Result<CoreSession> {
         let session_id = next_session_id()?;
         let route = self.router.default_route().clone();
-        let runner = self.session_runner(&session_id, &route)?;
+        let runner = self.session_runner(&session_id, &route, mode)?;
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = route.model.id.clone();
@@ -465,6 +485,7 @@ impl Core {
         .await
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
 
+        tracing::debug!(session_id = %session_id, "Sesi runtime baru");
         Ok(CoreSession {
             session_id,
             route,
@@ -565,7 +586,7 @@ impl Core {
 
     fn open_session(&self, session_id: String, model_id: &str) -> Result<CoreSession> {
         let route = self.router.route(model_id)?;
-        let runner = self.session_runner(&session_id, &route)?;
+        let runner = self.session_runner(&session_id, &route, AgentMode::Build)?;
         Ok(CoreSession {
             session_id,
             route,
@@ -573,14 +594,19 @@ impl Core {
         })
     }
 
-    fn session_runner(&self, session_id: &str, route: &ModelRoute) -> Result<AgentRunner> {
+    fn session_runner(
+        &self,
+        session_id: &str,
+        route: &ModelRoute,
+        mode: AgentMode,
+    ) -> Result<AgentRunner> {
         let mut agent_config =
             AgentConfig::new(session_id, &self.workspace_root, route.model.clone());
         agent_config.fallbacks = self.router.fallbacks(&route.model.id);
         agent_config.audit_log = self.audit_log.clone();
         agent_config.budget = self.budget.clone();
         agent_config.sandbox_policy = self.sandbox_policy;
-        agent_config.mode = AgentMode::Build;
+        agent_config.mode = mode;
         Ok(AgentRunner::new(
             Arc::clone(&route.provider),
             Arc::clone(&self.tools),
@@ -593,6 +619,24 @@ impl Core {
         .with_memory(self.memory.clone())
         .with_hooks(self.hooks.clone()))
     }
+}
+
+#[async_trait]
+impl loom_acp::server::SessionFactory for Core {
+    fn workspace(&self) -> &Path {
+        self.workspace_root()
+    }
+
+    async fn create(&self) -> Result<(String, SessionHandle)> {
+        let session = self.new_session(None).await?;
+        Ok((session.session_id, session.handle))
+    }
+}
+
+pub async fn serve_acp(core: Arc<Core>) -> Result<()> {
+    loom_acp::server::serve(core)
+        .await
+        .map_err(|error| LoomError::Internal(format!("koneksi ACP gagal: {error}")))
 }
 
 fn sandbox_policy(setting: SandboxSetting) -> SandboxPolicy {
@@ -795,6 +839,9 @@ impl CoreBuilder {
         memory: Option<&MemoryStore>,
     ) -> Result<ToolRegistry> {
         let mut registry = ToolRegistry::with_skills(skills)?;
+        if std::env::var("LOOM_LSP_TOOLS").as_deref() == Ok("1") {
+            registry.register(loom_lsp::diagnostics::LspDiagnosticsTool)?;
+        }
         if let Some(memory) = memory {
             registry.register(MemoryTool::new(memory.clone())?)?;
         }
@@ -880,7 +927,7 @@ impl CoreBuilder {
         }
     }
 
-    /// Return credential status without ever reading or printing the values.
+    /// Periksa ketersediaan kredensial tanpa mengekspos nilainya.
     pub fn auth_status(&self) -> Vec<AuthStatus> {
         let mut statuses = self
             .config
@@ -890,7 +937,10 @@ impl CoreBuilder {
                 provider: id.clone(),
                 active: self.config.active_provider.as_deref() == Some(id),
                 api_key_env: provider.api_key_env.clone(),
-                configured: provider.api_key().is_some(),
+                keyring: provider.api_key_keyring,
+                configured: provider.api_key().is_some()
+                    || (provider.api_key_keyring
+                        && loom_auth::keyring::load(id).ok().flatten().is_some()),
                 optional: id == "ollama",
             })
             .collect::<Vec<_>>();
@@ -900,6 +950,7 @@ impl CoreBuilder {
                     provider: active.clone(),
                     active: true,
                     api_key_env: None,
+                    keyring: false,
                     configured: false,
                     optional: active == "ollama",
                 });
@@ -978,16 +1029,16 @@ impl CoreBuilder {
 
         let active_auth = self.auth_status().into_iter().find(|status| status.active);
         let (status, detail) = match active_auth {
-            Some(auth) if auth.configured => (
-                CheckStatus::Pass,
-                format!(
-                    "credentials are available through {}",
-                    auth.api_key_env.unwrap_or_default()
-                ),
-            ),
+            Some(auth) if auth.configured => {
+                (CheckStatus::Pass, "kredensial provider tersedia".into())
+            }
             Some(auth) if auth.optional => (
                 CheckStatus::Pass,
                 "local provider does not require an API key".into(),
+            ),
+            Some(auth) if auth.keyring => (
+                CheckStatus::Warning,
+                "kredensial provider belum tersedia; periksa keyring dengan loom auth".into(),
             ),
             Some(auth) => (
                 CheckStatus::Warning,
@@ -1070,7 +1121,10 @@ impl CoreBuilder {
         })
     }
 
-    pub fn build(self) -> Result<Core> {
+    pub fn build(mut self) -> Result<Core> {
+        if self.provider_override.is_none() {
+            loom_auth::api_keys::resolve_keyring(&mut self.config)?;
+        }
         self.config.security.validate()?;
         let doctor_report = self.doctor_report();
         let workspace_root = fs::canonicalize(&self.workspace_root).map_err(|error| {
@@ -1135,6 +1189,14 @@ impl CoreBuilder {
             ))))?;
         }
         let tools = Arc::new(registry);
+        let integration_secrets: Vec<String> = [
+            "LOOM_SERVER_TOKEN",
+            "LOOM_TELEGRAM_BOT_TOKEN",
+            "LOOM_DISCORD_BOT_TOKEN",
+        ]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
         let scanner = Arc::new(
             SecretScanner::new()?.with_known_secrets(
                 self.config
@@ -1147,9 +1209,12 @@ impl CoreBuilder {
                             .servers
                             .values()
                             .filter_map(|server| server.bearer_token()),
-                    ),
+                    )
+                    .chain(integration_secrets.iter().map(String::as_str)),
             ),
         );
+        loom_logging::setup::init(Arc::clone(&scanner));
+        tracing::debug!("Core Loom siap merakit layanan workspace");
         let audit_log = data_home
             .as_deref()
             .filter(|_| self.config.security.audit_log)
@@ -1230,6 +1295,7 @@ pub struct AuthStatus {
     pub provider: String,
     pub active: bool,
     pub api_key_env: Option<String>,
+    pub keyring: bool,
     pub configured: bool,
     pub optional: bool,
 }

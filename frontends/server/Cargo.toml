@@ -11,3 +11,9 @@ workspace = true
 loom-core = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
+axum = { version = "0.8", features = ["ws"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = "2"
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }

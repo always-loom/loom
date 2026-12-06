@@ -1,6 +1,6 @@
 # Status proyek
 
-Terakhir diperbarui: 6 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 7 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Sudah diimplementasi (dengan tes)
@@ -18,7 +18,7 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Session store | `crates/session` | migrasi v1-v4, SQLite CRUD, pesan terstruktur, history/FTS5, usage/cost, cadangan anggaran, resume, ekspor JSON, penggantian riwayat atomik untuk compaction | 18 |
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
-| Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, aturan pemicu mention, menghormati filter hidden dan `.gitignore` | 5 |
+| Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.loomignore` | 6 |
 | Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth | 29 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
@@ -42,11 +42,15 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
 | CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 6 |
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
+| LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
+| Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
+| Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 3 |
+| Gateway | `frontends/gateway` | Telegram Bot API dan Discord REST, allowlist, mode Plan | 4 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **463 tes** lulus di Linux setelah implementasi security fase 4.5.
+Total: **477 tes** lulus di Linux setelah implementasi fase 4.6 dan 4.7.
 `just check` (fmt, clippy `-D warnings`, dan tes workspace) lulus dengan Rust 1.100.1.
 Security menambah sembilan tes untuk konfigurasi, pemindaian kredensial, audit paralel,
 penolakan tool saat audit gagal, dan pembatasan biaya pada resume, subagent, serta fallback.
@@ -114,18 +118,22 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 Contoh modul yang belum dikerjakan:
 `provider/{gemini,ollama}`,
 `config/keybinds.rs`,
-`frontends/{exec,gateway,server}`, serta crate ekstensibilitas lain.
+modul pendukung di `frontends/exec`, serta crate ekstensibilitas lain.
 
 ## Celah yang sudah diketahui
 
+- OAuth device flow untuk provider memakai token bearer dan menyimpan masa berlaku. Jalankan login
+  ulang setelah token kedaluwarsa. Uji layanan OAuth, keyring desktop, Telegram, dan Discord dengan
+  akun sungguhan masih perlu dilakukan.
+- ACP mendukung prompt teks di workspace proses. Setup server MCP tetap memakai konfigurasi Loom.
+  Gateway menerima perintah teks dalam mode Plan. [Panduan integrasi](CONFIG.md#integrasi-fase-46-dan-47)
+
 - Core kini merakit adapter Anthropic/OpenAI-compatible dari konfigurasi; model/provider yang tidak tersedia menghasilkan error sebelum sesi dimulai.
-- `loom auth` hanya memeriksa API key via `api_key_env`; keyring/OAuth masih roadmap 4.6.
 - Retry mencakup request sampai respons HTTP berhasil diterima; error yang terjadi setelah SSE mulai dikirim diteruskan ke stream dan tidak memulai ulang respons parsial.
 - `LoomError` belum punya varian `Io`/`Parse`; tambahkan bila diperlukan.
 - `estimate_tokens` hanya heuristik; ganti/pelengkap dengan hitungan token dari provider bila tersedia.
 - Retry belum memakai jitter (sengaja, deterministik); pertimbangkan bila ada banyak klien paralel.
 - `parse_retry_after` hanya format detik (bukan tanggal HTTP).
-- `frontends/gateway` belum punya modul.
 - Format manifest plugin/marketplace kini diimplementasikan sesuai `docs/EXTENSIONS.md` (3.5); tetap perlu
   diselaraskan dengan spesifikasi Claude terbaru dan uji native platform.
 -   Tes dijalankan di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa

@@ -5,7 +5,6 @@ pub mod checkpoint_tool;
 pub mod edit;
 pub mod glob;
 pub mod grep;
-pub mod lsp_diagnostics;
 pub mod process;
 pub mod read;
 pub mod read_media;
@@ -373,7 +372,8 @@ fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn resolve_existing_path(
+/// Resolusi path baca relatif yang telah melewati kebijakan workspace.
+pub async fn resolve_existing_path(
     context: &ToolContext,
     raw: &str,
     tool: &str,

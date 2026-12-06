@@ -7,6 +7,14 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+device-oauth = ["dep:reqwest", "dep:tokio"]
+
 [dependencies]
 loom-protocol = { workspace = true }
 loom-config = { workspace = true }
+keyring = "4.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true, features = ["form"], optional = true }
+tokio = { workspace = true, features = ["rt", "time"], optional = true }

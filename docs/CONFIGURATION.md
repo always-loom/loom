@@ -353,8 +353,8 @@ path lokal tidak. `npx` membutuhkan Node/npm dan `tar`; git memerlukan Git di `P
 ## Perintah CLI
 
 - `loom config` menampilkan pilihan aktif, model/provider terdaftar, lokasi berkas konfigurasi, dan daftar tool custom.
-- `loom auth` hanya melaporkan apakah variabel API key yang dirujuk tersedia; ia tidak mencetak atau
-  menyimpan nilai key. Keyring/OAuth belum tersedia.
+- `loom auth` melaporkan ketersediaan kredensial tanpa menampilkan nilainya. Subperintah
+  `store`, `login`, dan `remove` mengelola entri keyring OS.
 - `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
 - `loom exec "tugas" --output-format json|stream-json` menjalankan satu turn; tanpa format, keluaran
   berupa teks. `stream-json` mengirim event satu objek per baris.

@@ -96,6 +96,7 @@ impl Default for ModelConfig {
 pub struct ProviderConfig {
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
+    pub api_key_keyring: bool,
     pub prompt_cache: bool,
     api_key: Option<String>,
 }
@@ -105,6 +106,12 @@ impl ProviderConfig {
     pub fn api_key(&self) -> Option<&str> {
         self.api_key.as_deref()
     }
+
+    pub fn set_resolved_keyring_key(&mut self, key: Option<String>) {
+        if self.api_key.is_none() {
+            self.api_key = key;
+        }
+    }
 }
 
 impl fmt::Debug for ProviderConfig {
@@ -113,6 +120,7 @@ impl fmt::Debug for ProviderConfig {
             .debug_struct("ProviderConfig")
             .field("base_url", &self.base_url)
             .field("api_key_env", &self.api_key_env)
+            .field("api_key_keyring", &self.api_key_keyring)
             .field("prompt_cache", &self.prompt_cache)
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
             .finish()
@@ -792,6 +800,7 @@ impl Config {
                     ProviderConfig {
                         base_url: provider.base_url,
                         api_key_env: provider.api_key_env,
+                        api_key_keyring: provider.api_key_keyring,
                         prompt_cache: provider.prompt_cache,
                         api_key,
                     },
@@ -866,6 +875,7 @@ impl Default for RawConfig {
 struct RawProviderConfig {
     base_url: Option<String>,
     api_key_env: Option<String>,
+    api_key_keyring: bool,
     prompt_cache: bool,
 }
 

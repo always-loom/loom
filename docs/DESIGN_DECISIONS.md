@@ -241,3 +241,16 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     konservatif. Histori sebelum v4 tidak mempunyai hubungan sesi induk yang tersimpan.
     Pemindai outbound mencakup skema tool, nilai kredensial yang diketahui, dan teks
     yang dapat terlihat pada byte lampiran. File riwayat sesi tetap terpisah dari audit.
+
+57. **7 Des 2026 — Watcher menginvalidasi indeks dan kredensial OS melengkapi environment.**
+    Pencarian memakai aturan ignore standar dan `.loomignore`. Perubahan watcher ditandai
+    secara atomik. Bila backend watcher bermasalah, indeks dipindai pada pencarian berikutnya.
+    API key dari environment diprioritaskan atas keyring. Token OAuth Device Authorization
+    Grant menyimpan waktu kedaluwarsa pada entri keyring. Tracing ke stderr menyunting seluruh
+    event yang cocok dengan pemindai secret.
+
+58. **7 Des 2026 — Transport memakai sesi Core dengan batas sesuai klien.**
+    Server menerima prompt teks lewat WebSocket loopback dengan bearer token dan satu giliran
+    aktif per koneksi. ACP memakai SDK v1 dan menerima workspace yang sama dengan proses.
+    Gateway membatasi pengirim serta channel dan memakai Plan per pesan agar percakapan
+    jarak jauh tidak menjalankan tool. Git dan LSP CLI menerima argumen secara langsung.

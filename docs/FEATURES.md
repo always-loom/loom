@@ -16,18 +16,19 @@
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
 - Output JSON/stream-json: frontends/cli/output.rs, frontends/exec/output.rs
-- LSP: crates/lsp, tool lsp_diagnostics
+- LSP: `loom lsp diagnostics|symbols`, `crates/lsp`, tool opsional `lsp_diagnostics`
 - Memori lintas sesi: crates/memory
 - Web search: crates/tools/web_search.rs
 - Todo internal: crates/tools/todo.rs
-- ACP/IDE: crates/acp
-- Mode server: frontends/server
+- ACP/IDE: `loom acp`, `crates/acp`
+- Mode server Axum/WebSocket: `frontends/server`
+- Gateway Telegram/Discord: `frontends/gateway`, mode Plan
 - Git workflow: crates/git
 - Secret scan, audit log, batas biaya: crates/security
 - Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
 - Lampiran (gambar/PDF/office/path): crates/attachments, protocol/attachment.rs, tui/{paste,mentions,image_chip}.rs; pemetaan `Document`/`Text` di crate core
 - Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
-- Indeks file & .gitignore: crates/workspace/src/file_index.rs
+- Indeks file, watcher, `.gitignore` dan `.loomignore`: `crates/workspace`
 - Log & redaksi: crates/logging
 - Doctor/setup/update: frontends/cli/{doctor_cmd,setup_cmd,update_cmd}.rs
 - Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs

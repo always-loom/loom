@@ -135,7 +135,9 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
 - [x] 4.5 `security` (deteksi secret, audit log, batas biaya) — **dikerjakan lebih awal bila memungkinkan (sebelum 1.7 dipakai nyata)**
   - Deteksi secret diperluas, audit metadata tool dan anggaran per sesi sudah terhubung. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
 - [ ] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
+  - CLI LSP dan Git, tool LSP opsional, keyring OS, OAuth device flow, logging dengan redaksi, dan invalidasi indeks workspace sudah tersedia. Uji native macOS/Windows menunggu CI.
 - [ ] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
+  - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
 
 ## Fase 5 — Rilis & kualitas
 - [ ] Uji manual lintas OS lengkap (`docs/PLATFORMS.md` §4) dan CI hijau 3 OS sebagai syarat rilis

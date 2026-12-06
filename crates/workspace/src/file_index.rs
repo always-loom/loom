@@ -1,6 +1,6 @@
 //! Indeks file workspace untuk pencarian fuzzy yang menghormati aturan ignore.
 
-use ignore::WalkBuilder;
+use crate::{ignore::walk, watcher::Invalidation};
 use loom_protocol::{LoomError, Result};
 use std::{
     path::{PathBuf, MAIN_SEPARATOR},
@@ -9,13 +9,16 @@ use std::{
 
 pub struct FileIndex {
     root: PathBuf,
+    watcher: Option<Invalidation>,
     paths: Mutex<Option<Arc<Vec<String>>>>,
 }
 
 impl FileIndex {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
+            watcher: Invalidation::watch(&root).ok(),
+            root,
             paths: Mutex::new(None),
         }
     }
@@ -25,9 +28,9 @@ impl FileIndex {
             return Ok(Vec::new());
         }
         let paths = if query.is_empty() {
-            self.refresh()?
+            self.cached_paths(true)?
         } else {
-            self.cached_paths()?
+            self.cached_paths(false)?
         };
         let mut matches = paths
             .iter()
@@ -45,11 +48,15 @@ impl FileIndex {
             .collect())
     }
 
-    fn cached_paths(&self) -> Result<Arc<Vec<String>>> {
+    fn cached_paths(&self, force: bool) -> Result<Arc<Vec<String>>> {
         let mut cached = self
             .paths
             .lock()
             .map_err(|_| LoomError::Internal("workspace file index lock is poisoned".into()))?;
+        let dirty = self.watcher.as_ref().is_none_or(Invalidation::changed);
+        if force || dirty {
+            *cached = None;
+        }
         if let Some(paths) = cached.as_ref() {
             return Ok(Arc::clone(paths));
         }
@@ -58,23 +65,9 @@ impl FileIndex {
         Ok(paths)
     }
 
-    fn refresh(&self) -> Result<Arc<Vec<String>>> {
-        let paths = Arc::new(self.collect_paths()?);
-        let mut cached = self
-            .paths
-            .lock()
-            .map_err(|_| LoomError::Internal("workspace file index lock is poisoned".into()))?;
-        *cached = Some(Arc::clone(&paths));
-        Ok(paths)
-    }
-
     fn collect_paths(&self) -> Result<Vec<String>> {
         let mut paths = Vec::new();
-        for result in WalkBuilder::new(&self.root)
-            .standard_filters(true)
-            .follow_links(false)
-            .build()
-        {
+        for result in walk(&self.root) {
             let entry = result.map_err(|error| {
                 LoomError::Config(format!("could not index workspace files: {error}"))
             })?;
@@ -212,6 +205,24 @@ mod tests {
         assert!(refreshed
             .iter()
             .any(|path| Path::new(path).ends_with(Path::new("src").join("new.rs"))));
+    }
+
+    #[test]
+    fn watcher_refreshes_a_cached_query_and_respects_loomignore() {
+        let root = TempDir::new();
+        fs::write(root.path().join(".loomignore"), "private.txt\n").unwrap();
+        let index = FileIndex::new(root.path());
+        assert!(index.search("visible", 10).unwrap().is_empty());
+        fs::write(root.path().join("private.txt"), "").unwrap();
+        fs::write(root.path().join("visible.txt"), "").unwrap();
+        for _ in 0..100 {
+            if index.search("visible", 10).unwrap() == ["visible.txt"] {
+                assert!(index.search("private", 10).unwrap().is_empty());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("indeks tidak melihat file baru");
     }
 
     #[test]

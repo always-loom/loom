@@ -9,3 +9,5 @@ workspace = true
 
 [dependencies]
 loom-protocol = { workspace = true }
+loom-security = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

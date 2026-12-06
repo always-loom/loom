@@ -37,7 +37,29 @@ enum Command {
         output_format: OutputFormat,
     },
     /// Show credential status without printing values.
-    Auth,
+    Auth {
+        #[command(subcommand)]
+        command: Option<auth_cmd::AuthCommand>,
+    },
+    /// Jalankan protokol ACP untuk integrasi IDE melalui stdin/stdout.
+    Acp,
+    /// Periksa status, branch, commit staged, atau buka pull request.
+    Git {
+        #[command(subcommand)]
+        command: GitCommand,
+    },
+    /// Ambil diagnostik atau simbol dokumen dari server LSP lokal.
+    Lsp {
+        #[arg(value_enum)]
+        query: LspQuery,
+        path: std::path::PathBuf,
+        #[arg(long)]
+        server: Option<std::ffi::OsString>,
+        #[arg(long, requires = "server")]
+        language: Option<String>,
+        #[arg(long = "server-arg", allow_hyphen_values = true, requires = "server")]
+        server_args: Vec<std::ffi::OsString>,
+    },
     /// Show the effective configuration and its file locations.
     Config,
     /// Check configuration and runtime capabilities.
@@ -72,6 +94,32 @@ enum Command {
         #[command(subcommand)]
         command: plugin_cmd::PluginCommand,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum GitCommand {
+    Status,
+    Branch {
+        name: Option<String>,
+    },
+    Commit {
+        #[arg(short, long)]
+        message: String,
+    },
+    Pr {
+        #[arg(long)]
+        head: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "")]
+        body: String,
+    },
+}
+
+#[derive(Clone, Debug, clap::ValueEnum)]
+enum LspQuery {
+    Diagnostics,
+    Symbols,
 }
 
 #[derive(Debug, Subcommand)]
@@ -112,9 +160,74 @@ async fn run() -> Result<ExitCode> {
                 Ok(ExitCode::FAILURE)
             }
         }
-        Some(Command::Auth) => {
-            let builder = CoreBuilder::discover()?;
-            auth_cmd::run(&builder);
+        Some(Command::Auth { command }) => {
+            if let Some(command) = command {
+                auth_cmd::change(command).await?;
+            } else {
+                auth_cmd::run(&CoreBuilder::discover()?);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Acp) => {
+            loom_core::serve_acp(std::sync::Arc::new(CoreBuilder::discover()?.build()?)).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Git { command }) => {
+            use loom_core::git;
+            let root = current_dir()?;
+            let result = match command {
+                GitCommand::Status => git::status(&root).await?,
+                GitCommand::Branch { name: Some(name) } => {
+                    git::branch::create(&root, &name).await?
+                }
+                GitCommand::Branch { name: None } => git::branch::list(&root).await?,
+                GitCommand::Commit { message } => git::commit::staged(&root, &message).await?,
+                GitCommand::Pr { head, title, body } => {
+                    git::pull_request::create(&root, &head, &title, &body).await?
+                }
+            };
+            print!("{result}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Lsp {
+            query,
+            path,
+            server,
+            language,
+            server_args,
+        }) => {
+            use loom_core::lsp::{client, servers};
+            let workdir = current_dir()?;
+            let path = workdir.join(path);
+            let root = loom_core::workspace_root_for(&workdir)?;
+            let detected = servers::for_file(&path);
+            let server = match server {
+                Some(program) => servers::Server {
+                    program,
+                    args: server_args,
+                    language: language
+                        .or_else(|| detected.map(|server| server.language))
+                        .ok_or_else(|| {
+                            LoomError::Config("tentukan --language untuk ekstensi ini".into())
+                        })?,
+                },
+                None => detected.ok_or_else(|| {
+                    LoomError::Config("tentukan --server dan --language untuk ekstensi ini".into())
+                })?,
+            };
+            let query = match query {
+                LspQuery::Diagnostics => client::Query::Diagnostics,
+                LspQuery::Symbols => client::Query::Symbols,
+            };
+            let result = tokio::select! {
+                result = client::query(&root, &path, &server, query) => result?,
+                _ = tokio::signal::ctrl_c() => return Err(LoomError::Cancelled),
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result)
+                    .map_err(|_| LoomError::Internal("gagal menyandikan hasil LSP".into()))?
+            );
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Config) => {
@@ -180,6 +293,11 @@ async fn run() -> Result<ExitCode> {
         }
         None => run_repl().await,
     }
+}
+
+fn current_dir() -> Result<std::path::PathBuf> {
+    std::env::current_dir()
+        .map_err(|error| LoomError::Config(format!("direktori kerja tidak tersedia: {error}")))
 }
 
 async fn run_repl() -> Result<ExitCode> {

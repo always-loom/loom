@@ -36,6 +36,12 @@ Aturan:
   `session` mencadangkan perkiraan biaya dalam transaksi SQLite dan memasukkan subagent
   ke anggaran sesi induknya.
 
+- LSP menjalankan server bahasa melalui stdio. Tool agen meminta izin eksekusi dan memakai
+  launcher sandbox. Auth melengkapi kredensial dari keyring sebelum Core membuat router provider.
+  Watcher menandai indeks workspace untuk dipindai saat ada pencarian berikutnya.
+- Server dan ACP menerjemahkan input menjadi `Op` dan mengalirkan `Event` dari Core. Gateway
+  memakai sesi Plan per pesan yang lolos allowlist channel dan pengguna.
+
 Kontrak core <-> frontend (crate `runtime`):
 - `spawn_session(runner) -> SessionHandle`
 - `handle.submit(Op)` masuk; `handle.subscribe()` -> aliran `Event` keluar
