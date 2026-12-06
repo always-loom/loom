@@ -5,3 +5,6 @@ pub mod manager;
 pub mod stdio;
 pub mod tool;
 pub mod transport;
+
+#[cfg(test)]
+pub(crate) mod test_support;

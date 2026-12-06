@@ -1,1 +1,260 @@
-//! TODO: mcp::client
+//! Klien MCP di atas rmcp dengan nama tool yang aman dan hasil terbatas.
+
+use crate::tool::{assign_routes, render_result, tool_definition, McpToolRoute};
+use loom_protocol::{LoomError, Result};
+use loom_tools::ToolOutput;
+use rmcp::{
+    model::{
+        CallToolRequestParams, GetPromptRequestParams, GetPromptResult, Prompt,
+        ReadResourceRequestParams, ReadResourceResult, Resource, Tool,
+    },
+    service::{ClientInitializeError, RunningService, ServiceError},
+    transport::async_rw::AsyncRwTransport,
+    RoleClient, ServiceExt,
+};
+use serde_json::{Map, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// Satu koneksi MCP aktif beserta tool yang dipublikasikannya.
+pub struct McpClient {
+    service: RunningService<RoleClient, ()>,
+    server: String,
+    tools: Vec<Tool>,
+    routes: Vec<McpToolRoute>,
+}
+
+impl McpClient {
+    /// Hubungkan klien ke transport baca/tulis yang sudah terhubung ke server MCP.
+    pub async fn connect_io<N, R, W>(name: N, read: R, write: W) -> Result<Self>
+    where
+        N: Into<String>,
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        let server = name.into();
+        let transport = AsyncRwTransport::new_client(read, write);
+        let service =
+            ().serve(transport)
+                .await
+                .map_err(|error| initialization_error(&server, error))?;
+        let tools = service
+            .peer()
+            .list_all_tools()
+            .await
+            .map_err(|error| request_error(&server, "tools/list", error))?;
+        let routes = assign_routes(&server, &tools);
+        Ok(Self {
+            service,
+            server,
+            tools,
+            routes,
+        })
+    }
+
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    /// Definisi tool untuk model, dengan nama yang sudah dipetakan.
+    pub fn definitions(&self) -> Vec<loom_tools::ToolDefinition> {
+        self.tools
+            .iter()
+            .zip(&self.routes)
+            .map(|(tool, route)| tool_definition(&self.server, tool, &route.qualified))
+            .collect()
+    }
+
+    pub fn tool_count(&self) -> usize {
+        self.tools.len()
+    }
+
+    pub fn contains(&self, qualified: &str) -> bool {
+        self.routes.iter().any(|route| route.qualified == qualified)
+    }
+
+    pub async fn call(
+        &self,
+        qualified: &str,
+        arguments: Value,
+        limit: usize,
+    ) -> Result<ToolOutput> {
+        let route = self
+            .routes
+            .iter()
+            .find(|route| route.qualified == qualified)
+            .ok_or_else(|| LoomError::Tool {
+                name: qualified.to_string(),
+                message: format!("MCP server '{}' does not provide this tool", self.server),
+            })?;
+        if self.service.is_closed() {
+            return Err(closed_error(&self.server, qualified));
+        }
+        let arguments = arguments_object(qualified, arguments)?;
+        let params = CallToolRequestParams::new(route.original.clone()).with_arguments(arguments);
+        let result = self
+            .service
+            .peer()
+            .call_tool(params)
+            .await
+            .map_err(|error| LoomError::Tool {
+                name: qualified.to_string(),
+                message: format!(
+                    "MCP server '{}' failed to run '{}': {error}",
+                    self.server, route.original
+                ),
+            })?;
+        let (text, truncated) = render_result(&result, limit);
+        if result.is_error == Some(true) {
+            return Err(LoomError::Tool {
+                name: qualified.to_string(),
+                message: text,
+            });
+        }
+        Ok(ToolOutput { text, truncated })
+    }
+
+    pub async fn list_prompts(&self) -> Result<Vec<Prompt>> {
+        self.service
+            .peer()
+            .list_all_prompts()
+            .await
+            .map_err(|error| request_error(&self.server, "prompts/list", error))
+    }
+
+    pub async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+    ) -> Result<GetPromptResult> {
+        let mut params = GetPromptRequestParams::new(name);
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        self.service
+            .peer()
+            .get_prompt(params)
+            .await
+            .map_err(|error| request_error(&self.server, "prompts/get", error))
+    }
+
+    pub async fn list_resources(&self) -> Result<Vec<Resource>> {
+        self.service
+            .peer()
+            .list_all_resources()
+            .await
+            .map_err(|error| request_error(&self.server, "resources/list", error))
+    }
+
+    pub async fn read_resource(&self, uri: &str) -> Result<ReadResourceResult> {
+        self.service
+            .peer()
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await
+            .map_err(|error| request_error(&self.server, "resources/read", error))
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.service.is_closed()
+    }
+
+    pub async fn shutdown(self) {
+        let _ = self.service.cancel().await;
+    }
+}
+
+fn arguments_object(qualified: &str, arguments: Value) -> Result<Map<String, Value>> {
+    match arguments {
+        Value::Null => Ok(Map::new()),
+        Value::Object(arguments) => Ok(arguments),
+        _ => Err(LoomError::Tool {
+            name: qualified.to_string(),
+            message: "MCP tool arguments must be a JSON object".into(),
+        }),
+    }
+}
+
+fn initialization_error(server: &str, error: ClientInitializeError) -> LoomError {
+    LoomError::Network(format!(
+        "MCP server '{server}' failed to initialize: {error}"
+    ))
+}
+
+fn request_error(server: &str, action: &str, error: ServiceError) -> LoomError {
+    LoomError::Network(format!(
+        "MCP server '{server}' failed during {action}: {error}"
+    ))
+}
+
+fn closed_error(server: &str, qualified: &str) -> LoomError {
+    LoomError::Tool {
+        name: qualified.to_string(),
+        message: format!("MCP server '{server}' is no longer running"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support;
+    use loom_protocol::LoomError;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn lists_tools_with_qualified_names() {
+        let (client, _server) = test_support::duplex_client("test").await;
+        let definitions = client.definitions();
+        assert!(definitions.iter().any(|d| d.name == "mcp__test__echo"));
+        assert!(client.contains("mcp__test__boom"));
+        assert!(!client.contains("echo"));
+    }
+
+    #[tokio::test]
+    async fn calls_a_tool_and_maps_errors() {
+        let (client, _server) = test_support::duplex_client("test").await;
+        let output = client
+            .call("mcp__test__echo", json!({"text": "hi"}), 1024)
+            .await
+            .unwrap();
+        assert!(output.text.contains("hi"));
+        assert!(!output.truncated);
+
+        let error = client
+            .call("mcp__test__boom", json!({}), 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, LoomError::Tool { .. }), "{error}");
+
+        let error = client
+            .call("mcp__test__missing", json!({}), 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, LoomError::Tool { .. }), "{error}");
+    }
+
+    #[tokio::test]
+    async fn error_content_respects_the_output_limit() {
+        let (client, _server) = test_support::duplex_client("test").await;
+        let error = client
+            .call("mcp__test__boom", json!({}), 3)
+            .await
+            .unwrap_err();
+        let LoomError::Tool { message, .. } = error else {
+            panic!("expected a tool error");
+        };
+        assert!(message.len() <= 3, "{message:?}");
+    }
+
+    #[tokio::test]
+    async fn lists_and_reads_prompts_and_resources() {
+        let (client, _server) = test_support::duplex_client("test").await;
+        assert_eq!(client.list_prompts().await.unwrap()[0].name, "greet");
+        let prompt = client.get_prompt("greet", None).await.unwrap();
+        assert!(!prompt.messages.is_empty());
+
+        assert_eq!(
+            client.list_resources().await.unwrap()[0].uri,
+            "test://resource"
+        );
+        let resource = client.read_resource("test://resource").await.unwrap();
+        assert!(!resource.contents.is_empty());
+    }
+}
