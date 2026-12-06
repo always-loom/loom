@@ -663,7 +663,12 @@ impl LlmProvider for WaitingProvider {
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities::text_streaming()
+        ProviderCapabilities {
+            streaming: true,
+            tools: true,
+            images: true,
+            pdf: true,
+        }
     }
 
     async fn stream(

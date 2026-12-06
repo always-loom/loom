@@ -10,4 +10,6 @@ pub mod subagent;
 pub use definitions::{AgentConfig, OutboundRequestGuard, SharedSessionStore};
 pub use hooks::{HookObserver, HookOutcome, HookRequest};
 pub use modes::AgentMode;
+pub use parallel::ParallelConfig;
 pub use r#loop::AgentRunner;
+pub use subagent::{SubagentConfig, SubagentManager, SubagentResult, SubagentSpec};

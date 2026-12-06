@@ -5,6 +5,7 @@ use crate::{
     hooks::{HookObserver, HookRequest},
     modes::AgentMode,
     plan_approval::request_plan_approval,
+    subagent::{SubagentConfig, SubagentManager},
 };
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -25,7 +26,11 @@ use loom_provider::{LlmProvider, ProviderStream};
 use loom_runtime::{TurnContext, TurnRunner};
 use loom_session::{SessionError, SessionStore};
 use loom_skills::SkillIndex;
-use loom_tools::{registry::ToolRegistry, ToolApprovalHandler, ToolContext};
+use loom_tools::{
+    registry::ToolRegistry,
+    task::{TaskRunner, TaskTool},
+    Tool, ToolApprovalHandler, ToolContext,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -53,6 +58,8 @@ pub struct AgentRunner {
     permissions: PermissionManager,
     mcp: Option<Arc<dyn McpProvider>>,
     hooks: Option<Arc<dyn HookObserver>>,
+    subagents: Option<Arc<SubagentManager>>,
+    tool_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
 }
 
 impl AgentRunner {
@@ -70,6 +77,14 @@ impl AgentRunner {
         let project_context = ProjectContext::load(&workspace_root)?;
         let permissions = context.permissions().clone();
         config.workspace_root = workspace_root.clone();
+        let subagents = Arc::new(SubagentManager::new(
+            Arc::clone(&provider),
+            Arc::clone(&tools),
+            Arc::clone(&store),
+            config.clone(),
+            Arc::clone(&guard),
+            SubagentConfig::new(),
+        )?);
 
         Ok(Self {
             provider,
@@ -83,12 +98,45 @@ impl AgentRunner {
             permissions,
             mcp: None,
             hooks: None,
+            subagents: Some(subagents),
+            tool_approval_handler: None,
         })
     }
 
     /// Aktifkan hook dari orkestrasi (tanpa hook, `None` memotong jalur ini).
     pub fn with_hooks(mut self, hooks: Option<Arc<dyn HookObserver>>) -> Self {
+        if let Some(manager) = self.subagents.as_mut() {
+            if let Some(manager) = Arc::get_mut(manager) {
+                manager.set_hooks(hooks.clone());
+            }
+        }
         self.hooks = hooks;
+        self
+    }
+
+    /// Nonaktifkan subagent, dipakai saat menjalankan subagent itu sendiri.
+    pub fn without_subagents(mut self) -> Self {
+        self.subagents = None;
+        self
+    }
+
+    /// Ganti batas paralel, worktree default, dan kebijakan simpan worktree.
+    pub fn with_subagent_config(mut self, settings: SubagentConfig) -> Result<Self> {
+        let manager = SubagentManager::new(
+            Arc::clone(&self.provider),
+            Arc::clone(&self.tools),
+            Arc::clone(&self.store),
+            self.config.clone(),
+            Arc::clone(&self.guard),
+            settings,
+        )?;
+        self.subagents = Some(Arc::new(manager));
+        Ok(self)
+    }
+
+    /// Ganti handler approval yang dipakai tool subagent.
+    pub fn with_tool_approval_handler(mut self, handler: Arc<dyn ToolApprovalHandler>) -> Self {
+        self.tool_approval_handler = Some(handler);
         self
     }
 
@@ -719,6 +767,17 @@ impl AgentRunner {
                 }
             }
         }
+        if self.subagents.is_some() && self.tools.get("task").is_none() {
+            if let Some(manager) = &self.subagents {
+                let runner: Arc<dyn TaskRunner> = manager.clone();
+                let task = TaskTool::new(runner).definition();
+                definitions.push(loom_protocol::ToolDefinition {
+                    name: task.name,
+                    description: task.description,
+                    input_schema: task.input_schema,
+                });
+            }
+        }
         definitions
     }
 
@@ -728,6 +787,14 @@ impl AgentRunner {
         arguments: Value,
         context: &ToolContext,
     ) -> Result<loom_tools::ToolOutput> {
+        if name == "task" && self.tools.get(name).is_none() {
+            if let Some(manager) = &self.subagents {
+                let runner: Arc<dyn TaskRunner> = manager.clone();
+                let tool =
+                    TaskTool::new(runner).with_approvals(context.task_approval_handler().cloned());
+                return tool.execute(arguments, context).await;
+            }
+        }
         if self.tools.get(name).is_some() {
             return self.tools.execute(name, arguments, context).await;
         }
@@ -743,17 +810,21 @@ impl AgentRunner {
     }
 
     fn tool_context(&self, context: &TurnContext) -> Result<ToolContext> {
-        let approvals = Arc::new(RuntimeToolApproval {
-            turn_id: context.turn_id,
-            events: context.events.clone(),
-            broker: context.approvals.clone(),
-            cancellation: context.cancel.clone(),
-        });
+        let approval_handler = match &self.tool_approval_handler {
+            Some(handler) => Arc::clone(handler),
+            None => Arc::new(RuntimeToolApproval {
+                turn_id: context.turn_id,
+                events: context.events.clone(),
+                broker: context.approvals.clone(),
+                cancellation: context.cancel.clone(),
+            }),
+        };
         Ok(
             ToolContext::new(&self.workspace_root, context.cancel.clone())?
                 .with_sandbox_policy(self.config.sandbox_policy)
                 .with_permission_manager(self.permissions.clone())
-                .with_approval_handler(approvals),
+                .with_approval_handler(approval_handler.clone())
+                .with_task_approval_handler(Some(approval_handler)),
         )
     }
 }

@@ -23,6 +23,7 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention | 9 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
 | Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 17 |
+| Subagent paralel | `crates/agent/src/{parallel,subagent}.rs`, `crates/tools/src/task.rs` | helper concurrency terbatas dan order-preserving, `SubagentManager`/`SubagentSpec`/`SubagentResult`, sesi terpisah, build/plan, worktree git opsional (detached, auto-bersih, path bila `keep_worktrees`), tool `task` dengan alias `tasks`/`parallel`/`subagents` dan `max_concurrency`, `AgentRunner::with_subagent_config` | 7 |
 | MCP | `crates/mcp` | klien rmcp stdio + Streamable HTTP (tools/prompts/resources), konektor subprocess di bawah sandbox dan client HTTP in-process, dispatcher `DefaultConnector`, approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas, OAuth interaktif (store, listener loopback, login/logout, refresh) | 51 |
 | Skills | `crates/skills` | frontmatter `SKILL.md` (subset YAML), indeks global/proyek dengan precedence proyek, warning skill rusak, muat isi on-demand, tool `skill`, `loom skills list/load`, batas nonaktif dan ukuran | 14 |
 | Custom tools | `crates/custom_tools` | parser `shlex` + validator subset JSON Schema, substitusi placeholder, runner dengan permission/sandbox/timeout/output/pembatalan, `CoreBuilder::tool_registry`, `loom tools list` | 20 |
@@ -41,8 +42,9 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **425 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
-hooks + custom commands 3.4, plugin/marketplace/installer 3.5, dan checkpoint 4.1, dikonfirmasi dengan `just check`
+Total: **432 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
+hooks + custom commands 3.4, plugin/marketplace/installer 3.5, checkpoint 4.1, dan subagent paralel 4.2,
+dikonfirmasi dengan `just check`
 (fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) dengan Rust 1.100.1.
 Hooks 3.4 menambah 10 tes `loom-hooks` (dispatch, matcher glob, deny `before_tool`, timeout,
 payload, pelaporan kegagalan) dan custom command menambah 7 tes `loom-commands` (frontmatter,
@@ -58,6 +60,16 @@ no-op, CRLF/BOM/exec/symlink, nama newline + `.git` bersarang), 4 unit `loom-too
 (tool `write` otomatis ter-checkpoint, `/undo` kembali ke v1, `/rewind` ke checkpoint lama). Shadow
 repo berada di `<LOOM_HOME>/checkpoints/<hash>/repo`; `git` wajib, file `.gitignore` tidak dikelola, dan
 undo/rewind menghapus file untracked yang tidak di-ignore.
+Fase 4.2 menambah 7 tes: 4 unit `loom-agent` pada `parallel` (batas konkurrens dan urutan hasil,
+urutan saat satu task gagal, helper `run_parallel_values`, dan validasi 0/65) serta 3 unit
+`loom-tools` pada tool `task` (parse `tasks`, alias `parallel` + item string, dan validation
+empty/list/mode). Implementasinya juga menambahkan `AgentRunner::with_subagent_config`, mencegah
+subagent memakai tool `task` lagi, dan memperbaiki override worktree per-task agar `worktree: false`
+tidak tertimpa `worktree: true` level batch. Test `interrupt_cancels_provider_stream` sebelumnya
+menggantung karena `WaitingProvider` mendeklarasikan capabilitas text-only padahal `AgentRunner`
+selalu menambahkan tool `task`; capabilitas `WaitingProvider` kini mencakup tools, sehingga tes
+lulus dalam ~0,01 detik. Belum ada tes end-to-end multi-turn untuk subagent sungguhan; worktree
+hanya diverifikasi pada level pemanggilan tool, bukan eksekusi provider.
 MCP 3.1a menambah 22 tes `loom-mcp`, 5 tes resolver platform, 4 tes config, 1 tes policy tool,
 4 tes integrasi agent, dan 3 tes core; total bertambah 39 dari 248. MCP 3.1b menambah 21 tes:
 9 tes config (URL/header/token/redaksi), 11 tes `loom-mcp` (transport HTTP, dispatcher, timeout start),
@@ -82,7 +94,7 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 
 ## Masih stub (satu baris `//! TODO`)
 
-`agent/{parallel,subagent}` (roadmap 4.2), `security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
+`security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
 `provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
 `frontends/{exec,gateway,server}`, serta crate ekstensibilitas lain.

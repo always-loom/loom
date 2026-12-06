@@ -73,6 +73,7 @@ pub struct ToolContext {
     sandbox_policy: SandboxPolicy,
     permissions: PermissionManager,
     approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
+    task_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
 }
 
 impl ToolContext {
@@ -111,6 +112,7 @@ impl ToolContext {
             sandbox_policy: SandboxPolicy::WorkspaceWrite,
             permissions,
             approval_handler: None,
+            task_approval_handler: None,
         })
     }
 
@@ -134,6 +136,19 @@ impl ToolContext {
     pub fn with_approval_handler(mut self, handler: Arc<dyn ToolApprovalHandler>) -> Self {
         self.approval_handler = Some(handler);
         self
+    }
+
+    /// Handler khusus untuk tool `task` agar subagent memakai approval turn induk.
+    pub fn with_task_approval_handler(
+        mut self,
+        handler: Option<Arc<dyn ToolApprovalHandler>>,
+    ) -> Self {
+        self.task_approval_handler = handler;
+        self
+    }
+
+    pub fn task_approval_handler(&self) -> Option<&Arc<dyn ToolApprovalHandler>> {
+        self.task_approval_handler.as_ref()
     }
 
     pub fn workspace_root(&self) -> &Path {
