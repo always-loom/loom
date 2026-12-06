@@ -109,9 +109,8 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
         OS, native Windows/macOS belum diuji, dan `just platforms` tidak menambah target/exclusion.
 - [x] **3.2 skills**: loader `SKILL.md` (frontmatter subset YAML), indeks global `~/.loom/skills` + proyek `.loom/skills` (proyek menang), warning skill rusak, dan muat isi on-demand lewat tool `skill` atau `loom skills load`; hanya `name`/`description` (opsional `disable-model-invocation`) masuk prompt. Batas: lokal saja, tanpa plugin/marketplace, tanpa perintah TUI, dan skill proyek perlu ditinjau bila dari repo pihak ketiga.
 - [x] **3.3 custom_tools**: tool dari `[[tools]]` di config (command argv + `input_schema` JSON string) dengan parser/validator subset JSON Schema, substitusi placeholder setelah split, permission/sandbox/timeout/batas output/pembatalan, hubungannya ke `ToolRegistry` di core, `loom tools list`, tes dan dokumentasi. Batas: definisi lokal saja, tanpa plugin/URL/setting per tool, dan native Windows/macOS belum diverifikasi.
-- [ ] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
-- [ ] **3.5 plugin + marketplace + installer**: manifest, `hook_bridge`, `marketplace.json`, install via git/npx,
-      pin commit, lockfile, uninstall, approval pertama. Cocokkan format dengan spesifikasi terbaru. Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang.
+- [x] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
+- [x] **3.5 plugin + marketplace + installer**: manifest plugin, `hook_bridge`, `marketplace.json`, install via git/npx/path, pin revisi, `loom.lock`, uninstall, approval sumber remote, dan integrasi core (skills/command/MCP/hook). Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang. Batas: `npx` memakai `npm pack` + `tar` (perlu Node/npm/tar), marketplace lokal saja (`add` menerima path, bukan clone URL otomatis), dan native Windows/macOS belum diuji.
 
 ## Fase 4 — Fitur lanjutan
 - [ ] 4.1 `checkpoint` (shadow git repo) + `/undo` `/rewind`

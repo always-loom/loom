@@ -10,6 +10,8 @@ pub enum SkillSource {
     Global,
     /// Kept in the project (`.loom/skills`).
     Project,
+    /// Shipped by a plugin.
+    Plugin,
 }
 
 /// One indexed skill. Only metadata is cached; the body is read when requested.
@@ -48,6 +50,14 @@ impl SkillRoot {
         Self {
             path: path.into(),
             source: SkillSource::Project,
+        }
+    }
+
+    /// Root of skills shipped by a plugin.
+    pub fn plugin(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            source: SkillSource::Plugin,
         }
     }
 }

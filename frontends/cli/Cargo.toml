@@ -10,6 +10,8 @@ workspace = true
 [dependencies]
 clap = { workspace = true }
 loom-core = { workspace = true }
+loom-installer = { workspace = true }
+loom-marketplace = { workspace = true }
 loom-mcp = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }

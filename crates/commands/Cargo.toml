@@ -8,5 +8,4 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-skills = { workspace = true }
+thiserror = { workspace = true }

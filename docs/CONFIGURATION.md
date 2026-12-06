@@ -218,6 +218,65 @@ tidak butuh plugin atau jaringan. `loom tools list` menampilkan nama, deskripsi,
 tool registry tanpa memulai model atau sesi. Tool custom tidak menggagalkan `loom doctor`; pemeriksaan
 eksekusi command dioptimalkan nanti.
 
+## Hooks
+
+Definisi hook ditulis sebagai array tabel `[[hooks]]` di `loom.toml` proyek atau
+`~/.loom/config.toml`:
+
+| Field | Default | Isi |
+|---|---|---|
+| `event` | — | `session_start`, `before_tool`, `after_tool`, atau `on_message` |
+| `command` | — | Perintah shell; payload hook dikirim sebagai JSON di stdin |
+| `match` | semua | Untuk event tool: nama tool atau pola glob dipisah `|` (mis. `write|edit`); kosong = semua tool |
+| `enabled` | `true` | false melewati hook tanpa menjalankannya |
+| `timeout_ms` | `10000` | Batas waktu proses |
+
+`before_tool` gagal (exit non-zero atau timeout) memblokir tool tersebut; tool berikutnya tetap
+bisa berjalan setelah hasil error `blocked by hook` tersimpan. `session_start`, `after_tool`, dan
+`on_message` tidak memblokir turn; kegagalan hook dicatat sebagai event error. Payload memuat
+`event`, `session_id`, `turn_id` (bila ada), `tool` (event tool), `input` (argumen tool), `result`
+dan `is_error` (event `after_tool`), serta `message` untuk `on_message`. Output stdout/stderr
+dibatasi agar tidak menumpuk ke konteks model. Contoh:
+
+```toml
+[[hooks]]
+event = "before_tool"
+command = "./hooks/guard.sh"
+match = "write|edit"
+timeout_ms = 5000
+```
+
+## Custom commands dari berkas Markdown
+
+Command kustom berada di `~/.loom/commands/<nama>.md` dan `./.loom/commands/<nama>.md`;
+command proyek menimpa global dengan nama sama. Berkas memakai frontmatter
+`description` dan opsional `argument-hint`; isi di bawah frontmatter adalah prompt yang
+diekspansi sebelum dikirim ke model:
+
+```markdown
+---
+description: Review perubahan yang diminta
+argument-hint: "[path]"
+---
+
+Review $ARGUMENTS untuk blocker rilis.
+```
+
+Ekspansi mendukung `$ARGUMENTS`/`${ARGUMENTS}` (semua argumen), `$1`–`$9` (argumen ke-n,
+kosong bila kurang), dan `$0` hanya sebagai literal. Command yang butuh argumen dan dipanggil
+tanpa argumen menghasilkan error jelas. Jalankan dengan `/nama argumen`; daftar/isi command
+tanpa model: `loom commands list` dan `loom commands load <nama>`. Command tetap masuk ke
+`resolve_input`, jadi TUI dan REPL sama; command yang tidak dikenali menampilkan daftar command
+kustom yang tersedia.
+
+## Plugin dan marketplace
+
+Lihat `docs/EXTENSIONS.md` untuk manifest lengkap. Ringkasnya: plugin disimpan di
+`~/.loom/plugins/<nama>` dengan lock di `~/.loom/loom.lock`; indeks marketplace disimpan di
+`~/.loom/marketplaces/<name>.json`. Core memuat plugin otomatis saat startup dan menggabungkan
+skill, command, server MCP, serta hook-nya. Sumber remote (git/npx) memerlukan `--yes`;
+path lokal tidak. `npx` membutuhkan Node/npm dan `tar`; git memerlukan Git di `PATH`.
+
 ## Perintah CLI
 
 - `loom config` menampilkan pilihan aktif, model/provider terdaftar, lokasi berkas konfigurasi, dan daftar tool custom.

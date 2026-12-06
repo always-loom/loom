@@ -1,15 +1,17 @@
 //! CLI for agent sessions and Loom installation diagnostics.
 
 mod auth_cmd;
+mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
 mod mcp_cmd;
 mod output;
+mod plugin_cmd;
 mod skill_cmd;
 mod tools_cmd;
 
 use clap::{Parser, Subcommand};
-use loom_core::CoreBuilder;
+use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
 use loom_protocol::{LoomError, Result};
 use output::OutputFormat;
 use std::{
@@ -54,6 +56,16 @@ enum Command {
     Tools {
         #[command(subcommand)]
         command: tools_cmd::ToolsCommand,
+    },
+    /// List or read custom slash commands.
+    Commands {
+        #[command(subcommand)]
+        command: commands_cmd::CommandsCommand,
+    },
+    /// Install, list, and remove plugins and marketplaces.
+    Plugin {
+        #[command(subcommand)]
+        command: plugin_cmd::PluginCommand,
     },
 }
 
@@ -120,6 +132,16 @@ async fn run() -> Result<ExitCode> {
             tools_cmd::run(&builder, command)?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Commands { command }) => {
+            let builder = CoreBuilder::discover()?;
+            commands_cmd::run(&builder, command)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Plugin { command }) => {
+            let builder = CoreBuilder::discover()?;
+            plugin_cmd::run(&builder, command)?;
+            Ok(ExitCode::SUCCESS)
+        }
         None => run_repl().await,
     }
 }
@@ -150,7 +172,43 @@ async fn run_repl() -> Result<ExitCode> {
         if matches!(task, "/exit" | "/quit") {
             break;
         }
-        let outcome = output::run_turn(&session, &mut events, task, OutputFormat::Text).await?;
+        let prompt = match core.resolve_input(task) {
+            Ok(InputCommand::Task(task)) => task,
+            Ok(InputCommand::Custom { prompt, .. }) => prompt,
+            Ok(InputCommand::ShellCommand(command)) => format!(
+                "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
+            ),
+            Ok(InputCommand::EmptyShellCommand) => {
+                eprintln!("Usage: !<shell command>");
+                continue;
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::Help)) => {
+                println!("Commands: /help, /clear, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands.");
+                continue;
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::Clear)) => {
+                println!("/clear is a TUI command; the CLI REPL has no transcript to clear.");
+                continue;
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::Exit)) => break,
+            Ok(InputCommand::Builtin(BuiltinCommand::Unknown(name))) => {
+                let custom = core.command_names();
+                if custom.is_empty() {
+                    eprintln!("Unknown command: {name}. Use /help.");
+                } else {
+                    eprintln!(
+                        "Unknown command: {name}. Custom commands: {}. Use /help.",
+                        custom.join(", ")
+                    );
+                }
+                continue;
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                continue;
+            }
+        };
+        let outcome = output::run_turn(&session, &mut events, &prompt, OutputFormat::Text).await?;
         if !outcome.succeeded() {
             eprintln!("Turn failed; fix the configuration or task, then try again.");
         }
@@ -193,6 +251,8 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "config"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "doctor"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "tools", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "commands", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "commands", "load", "review"]).is_ok());
     }
 
     #[test]

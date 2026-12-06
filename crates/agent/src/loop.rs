@@ -2,6 +2,7 @@
 
 use crate::{
     definitions::{AgentConfig, OutboundRequestGuard, SharedSessionStore},
+    hooks::{HookObserver, HookRequest},
     modes::AgentMode,
     plan_approval::request_plan_approval,
 };
@@ -51,6 +52,7 @@ pub struct AgentRunner {
     skills: Arc<SkillIndex>,
     permissions: PermissionManager,
     mcp: Option<Arc<dyn McpProvider>>,
+    hooks: Option<Arc<dyn HookObserver>>,
 }
 
 impl AgentRunner {
@@ -80,7 +82,14 @@ impl AgentRunner {
             skills: Arc::new(SkillIndex::default()),
             permissions,
             mcp: None,
+            hooks: None,
         })
+    }
+
+    /// Aktifkan hook dari orkestrasi (tanpa hook, `None` memotong jalur ini).
+    pub fn with_hooks(mut self, hooks: Option<Arc<dyn HookObserver>>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     /// Aktifkan tool dari server MCP pada mode Build.
@@ -149,7 +158,70 @@ impl AgentRunner {
         }
     }
 
+    async fn dispatch_session_start(&self, context: &TurnContext) -> Result<()> {
+        let _ = self
+            .dispatch_hooks(
+                context,
+                HookRequest::new("session_start", &self.config.session_id, context.turn_id),
+                false,
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn dispatch_on_message(&self, context: &TurnContext, text: &str) -> Result<()> {
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        let _ = self
+            .dispatch_hooks(
+                context,
+                HookRequest::new("on_message", &self.config.session_id, context.turn_id)
+                    .message(text),
+                false,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Run the hooks for one request, reporting non-fatal failures as events.
+    ///
+    /// `deny_on_error` makes a dispatch failure a denial for `before_tool` (fail
+    /// closed); other events keep going and emit the error.
+    async fn dispatch_hooks(
+        &self,
+        context: &TurnContext,
+        request: HookRequest<'_>,
+        deny_on_error: bool,
+    ) -> Result<Option<String>> {
+        let Some(hooks) = &self.hooks else {
+            return Ok(None);
+        };
+        match hooks.dispatch(&request, &context.cancel).await {
+            Ok(outcome) => {
+                for failure in &outcome.failures {
+                    context.events.emit(Event::Error {
+                        message: failure.clone(),
+                    });
+                }
+                Ok(outcome.denial)
+            }
+            Err(LoomError::Cancelled) => Err(LoomError::Cancelled),
+            Err(error) => {
+                if deny_on_error {
+                    Ok(Some(format!("hook dispatch failed: {error}")))
+                } else {
+                    context.events.emit(Event::Error {
+                        message: format!("hook dispatch failed: {error}"),
+                    });
+                    Ok(None)
+                }
+            }
+        }
+    }
+
     async fn run_build(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
+        self.dispatch_session_start(context).await?;
         if let Some(mcp) = &self.mcp {
             let approval = RuntimeMcpApproval {
                 turn_id: context.turn_id,
@@ -197,8 +269,10 @@ impl AgentRunner {
                     ));
                 }
                 let message = assistant_message(&response, true);
+                let text = message_text(&message);
                 self.append_message(message.clone()).await?;
                 history.push(message);
+                self.dispatch_on_message(context, &text).await?;
                 return if context.cancel.is_cancelled() {
                     Err(LoomError::Cancelled)
                 } else {
@@ -227,8 +301,10 @@ impl AgentRunner {
             }
 
             let assistant = assistant_message(&response, true);
+            let text = message_text(&assistant);
             self.append_message(assistant.clone()).await?;
             history.push(assistant);
+            self.dispatch_on_message(context, &text).await?;
 
             for call in &response.tool_calls {
                 if context.cancel.is_cancelled() {
@@ -239,6 +315,33 @@ impl AgentRunner {
                     call_id: call.id.clone(),
                     name: call.name.clone(),
                 });
+                let denial = self
+                    .dispatch_hooks(
+                        context,
+                        HookRequest::new("before_tool", &self.config.session_id, context.turn_id)
+                            .tool(&call.name)
+                            .input(&call.input),
+                        true,
+                    )
+                    .await?;
+                if let Some(reason) = denial {
+                    context.events.emit(Event::ToolCallEnd {
+                        turn_id: context.turn_id,
+                        call_id: call.id.clone(),
+                        ok: false,
+                    });
+                    let message = Message::with_content(
+                        Role::Tool,
+                        vec![ContentBlock::ToolResult {
+                            tool_call_id: call.id.clone(),
+                            content: format!("blocked by hook: {reason}"),
+                            is_error: true,
+                        }],
+                    );
+                    self.append_message(message.clone()).await?;
+                    history.push(message);
+                    continue;
+                }
                 let tool_context = self.tool_context(context)?;
                 let result = self
                     .execute_tool(&call.name, call.input.clone(), &tool_context)
@@ -270,6 +373,28 @@ impl AgentRunner {
                     }
                     Err(error) => (error.to_string(), true),
                 };
+                match self
+                    .dispatch_hooks(
+                        context,
+                        HookRequest::new("after_tool", &self.config.session_id, context.turn_id)
+                            .tool(&call.name)
+                            .input(&call.input)
+                            .result(&content, is_error),
+                        false,
+                    )
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(LoomError::Cancelled) => {
+                        context.events.emit(Event::ToolCallEnd {
+                            turn_id: context.turn_id,
+                            call_id: call.id.clone(),
+                            ok: false,
+                        });
+                        return Err(LoomError::Cancelled);
+                    }
+                    Err(error) => return Err(error),
+                }
                 context.events.emit(Event::ToolCallEnd {
                     turn_id: context.turn_id,
                     call_id: call.id.clone(),

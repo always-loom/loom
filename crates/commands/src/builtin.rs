@@ -14,6 +14,12 @@ pub enum InputCommand {
     ShellCommand(String),
     EmptyShellCommand,
     Builtin(BuiltinCommand),
+    /// A custom slash command, expanded into the prompt that should run.
+    Custom {
+        name: String,
+        args: String,
+        prompt: String,
+    },
 }
 
 pub fn parse_input(input: &str) -> InputCommand {

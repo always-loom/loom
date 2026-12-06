@@ -1,7 +1,10 @@
 //! Facade for assembling configuration, providers, tools, security, and agent sessions.
 
 use async_trait::async_trait;
-use loom_agent::{AgentConfig, AgentMode, AgentRunner, OutboundRequestGuard, SharedSessionStore};
+use loom_agent::{
+    AgentConfig, AgentMode, AgentRunner, HookObserver, HookOutcome, HookRequest,
+    OutboundRequestGuard, SharedSessionStore,
+};
 use loom_attachments::{
     detect::{detect, AttachmentKind},
     limits::AttachmentLimits,
@@ -15,9 +18,11 @@ use loom_clipboard::{
     image::encode_resized_png,
     osc52,
 };
+use loom_commands::{expand_arguments, parse_invocation, CommandIndex, CommandRoot};
 use loom_config::{
     env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting, TuiConfig,
 };
+use loom_hooks::HookRunner;
 use loom_mcp::{McpManager, McpProvider};
 use loom_models::{Catalog, ModelInfo};
 use loom_platform::{dirs::loom_home, os::Os};
@@ -25,7 +30,7 @@ use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
 use loom_provider::{
     anthropic::AnthropicProvider, openai::OpenAiProvider, LlmProvider, ProviderRegistry,
 };
-use loom_runtime::{spawn_session, SessionHandle};
+use loom_runtime::{spawn_session, CancellationToken, SessionHandle};
 use loom_sandbox::SandboxPolicy;
 use loom_security::secrets::SecretScanner;
 use loom_session::{NewSession, SessionError, SessionStore};
@@ -59,6 +64,8 @@ pub struct Core {
     provider: Arc<dyn LlmProvider>,
     tools: Arc<ToolRegistry>,
     skills: Arc<SkillIndex>,
+    commands: Arc<CommandIndex>,
+    hooks: Option<Arc<dyn HookObserver>>,
     store: SharedSessionStore,
     guard: Arc<dyn OutboundRequestGuard>,
     sandbox_policy: SandboxPolicy,
@@ -320,6 +327,33 @@ impl Core {
         loom_commands::builtin::parse_input(input)
     }
 
+    /// Resolve input, expanding a custom slash command into its prompt.
+    pub fn resolve_input(&self, input: &str) -> Result<InputCommand> {
+        if let Some(invocation) = parse_invocation(input) {
+            if let Some(command) = self.commands.get(&invocation.name) {
+                let prompt = expand_arguments(&command.body, &invocation.args);
+                let prompt = prompt.trim();
+                if prompt.is_empty() {
+                    return Err(LoomError::Config(format!(
+                        "command '/{}' needs arguments; see `loom commands load {}`",
+                        invocation.name, invocation.name
+                    )));
+                }
+                return Ok(InputCommand::Custom {
+                    name: command.name.clone(),
+                    args: invocation.args,
+                    prompt: prompt.to_string(),
+                });
+            }
+        }
+        Ok(self.parse_user_input(input))
+    }
+
+    /// Names of custom slash commands, for error messages and help.
+    pub fn command_names(&self) -> Vec<String> {
+        self.commands.names().map(str::to_owned).collect()
+    }
+
     pub fn should_open_file_picker(&self, previous: Option<char>) -> bool {
         loom_workspace::mentions::should_open_file_picker(previous)
     }
@@ -353,7 +387,8 @@ impl Core {
             Arc::clone(&self.guard),
         )?
         .with_mcp(Arc::clone(&self.mcp))
-        .with_skills(Arc::clone(&self.skills));
+        .with_skills(Arc::clone(&self.skills))
+        .with_hooks(self.hooks.clone());
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = self.model.id.clone();
@@ -500,7 +535,8 @@ impl Core {
             Arc::clone(&self.guard),
         )?
         .with_mcp(Arc::clone(&self.mcp))
-        .with_skills(Arc::clone(&self.skills));
+        .with_skills(Arc::clone(&self.skills))
+        .with_hooks(self.hooks.clone());
         Ok(CoreSession {
             session_id,
             model: model_id.to_owned(),
@@ -571,6 +607,7 @@ pub struct CoreBuilder {
     provider_override: Option<Arc<dyn LlmProvider>>,
     store_override: Option<SessionStore>,
     sandbox_policy: SandboxPolicy,
+    plugins: Vec<loom_plugin::Plugin>,
 }
 
 impl CoreBuilder {
@@ -583,6 +620,10 @@ impl CoreBuilder {
         let config_paths = ConfigPaths::discover(&environment, Some(&workspace_root))?;
         let config = ConfigLoader::new(config_paths.clone()).load_with_env(&environment)?;
         let data_home = Os::current().and_then(|os| loom_home(os, &environment));
+        let plugins = data_home
+            .as_ref()
+            .map(|home| loom_plugin::Plugin::load_all(home.join("plugins")).unwrap_or_default())
+            .unwrap_or_default();
         let sandbox_policy = sandbox_policy(config.sandbox.policy);
         Ok(Self {
             config,
@@ -592,6 +633,7 @@ impl CoreBuilder {
             provider_override: None,
             store_override: None,
             sandbox_policy,
+            plugins,
         })
     }
 
@@ -608,7 +650,14 @@ impl CoreBuilder {
             provider_override: None,
             store_override: None,
             sandbox_policy,
+            plugins: Vec::new(),
         }
+    }
+
+    /// Add plugins to load into skills, commands, hooks, and MCP.
+    pub fn with_plugins(mut self, plugins: Vec<loom_plugin::Plugin>) -> Self {
+        self.plugins.extend(plugins);
+        self
     }
 
     pub fn with_provider(mut self, provider: Arc<dyn LlmProvider>) -> Self {
@@ -638,11 +687,36 @@ impl CoreBuilder {
         if let Some(home) = self.data_home.as_deref() {
             roots.push(SkillRoot::global(home.join("skills")));
         }
+        for plugin in &self.plugins {
+            if let Some(root) = plugin.skill_root() {
+                roots.push(root);
+            }
+        }
         roots.push(SkillRoot::project(
             self.workspace_root.join(".loom").join("skills"),
         ));
         let index = SkillIndex::load(&roots)
             .map_err(|error| LoomError::Config(format!("could not load skills: {error}")))?;
+        Ok(Arc::new(index))
+    }
+
+    /// Load global and project slash commands. Project commands override global ones.
+    pub fn command_index(&self) -> Result<Arc<CommandIndex>> {
+        let mut roots = Vec::new();
+        if let Some(home) = self.data_home.as_deref() {
+            roots.push(CommandRoot::global(home.join("commands")));
+        }
+        for plugin in &self.plugins {
+            if let Some(root) = plugin.command_root() {
+                roots.push(root);
+            }
+        }
+        roots.push(CommandRoot::project(
+            self.workspace_root.join(".loom").join("commands"),
+        ));
+        let index = CommandIndex::load(&roots).map_err(|error| {
+            LoomError::Config(format!("could not load slash commands: {error}"))
+        })?;
         Ok(Arc::new(index))
     }
 
@@ -921,6 +995,17 @@ impl CoreBuilder {
             )));
         }
         let skills = self.skills_index()?;
+        let commands = self.command_index()?;
+        let mut hook_configs = self.config.hooks.clone();
+        for plugin in &self.plugins {
+            hook_configs.extend(loom_plugin::hook_bridge::bridge(plugin));
+        }
+        let hooks = if hook_configs.is_empty() {
+            None
+        } else {
+            let runner = HookRunner::new(hook_configs)?;
+            Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
+        };
         let tools = Arc::new(Self::register_custom_tools(
             ToolRegistry::with_skills(Arc::clone(&skills))?,
             &self.config.custom_tools.tools,
@@ -953,8 +1038,14 @@ impl CoreBuilder {
         };
 
         let tui_config = self.config.tui.clone();
+        let mut mcp_settings = self.config.mcp.clone();
+        for plugin in &self.plugins {
+            for (name, server) in plugin.mcp_servers() {
+                mcp_settings.servers.insert(name.clone(), server.clone());
+            }
+        }
         let mcp: Arc<dyn McpProvider> = Arc::new(McpManager::new(
-            self.config.mcp.clone(),
+            mcp_settings,
             workspace_root.clone(),
             self.sandbox_policy,
             oauth_root,
@@ -966,6 +1057,8 @@ impl CoreBuilder {
             provider,
             tools,
             skills,
+            commands,
+            hooks,
             store: Arc::new(Mutex::new(store)),
             guard,
             sandbox_policy: self.sandbox_policy,
@@ -1196,6 +1289,48 @@ fn next_session_id() -> Result<String> {
         .as_nanos();
     let sequence = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     Ok(format!("{}-{timestamp}-{sequence}", std::process::id()))
+}
+
+struct CoreHookObserver {
+    runner: Arc<HookRunner>,
+}
+
+impl CoreHookObserver {
+    fn new(runner: Arc<HookRunner>) -> Self {
+        Self { runner }
+    }
+}
+
+#[async_trait]
+impl HookObserver for CoreHookObserver {
+    async fn dispatch(
+        &self,
+        request: &HookRequest<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<HookOutcome> {
+        let event = loom_config::HookEvent::parse(request.event).ok_or_else(|| {
+            LoomError::Internal(format!("unknown hook event '{}'", request.event))
+        })?;
+        let mut input =
+            loom_hooks::HookInput::new(event, request.session_id).with_turn_id(request.turn_id);
+        if let Some(tool) = request.tool {
+            input = input.with_tool(tool);
+        }
+        if let Some(arguments) = request.input {
+            input = input.with_input(arguments.clone());
+        }
+        if let Some(result) = request.result {
+            input = input.with_result(result, request.is_error.unwrap_or(false));
+        }
+        if let Some(message) = request.message {
+            input = input.with_message(message);
+        }
+        let report = self.runner.dispatch(&input, cancel).await?;
+        Ok(HookOutcome {
+            denial: report.denial,
+            failures: report.failures,
+        })
+    }
 }
 
 #[cfg(test)]

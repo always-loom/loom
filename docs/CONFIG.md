@@ -4,6 +4,7 @@
 - Skills: ~/.loom/skills/, ./.loom/skills/
 - Commands: ~/.loom/commands/*.md
 - Agents: ~/.loom/agents/*.md
+- Plugin: ~/.loom/plugins/, ~/.loom/loom.lock, ~/.loom/marketplaces/
 - Plugin & lockfile: ~/.loom/plugins/, ~/.loom/loom.lock
 - Sesi: ~/.loom/sessions.db
 - Checkpoint: ~/.loom/checkpoints/

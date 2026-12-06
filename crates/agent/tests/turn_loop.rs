@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 use futures_util::stream;
-use loom_agent::{AgentConfig, AgentMode, AgentRunner, OutboundRequestGuard, SharedSessionStore};
+use loom_agent::{
+    AgentConfig, AgentMode, AgentRunner, HookObserver, HookOutcome, HookRequest,
+    OutboundRequestGuard, SharedSessionStore,
+};
 use loom_mcp::{McpApprovalHandler, McpProvider, McpStartReport};
 use loom_models::ModelInfo;
 use loom_protocol::{
@@ -1078,4 +1081,106 @@ async fn registry_wins_when_a_tool_name_collides() {
             message.message.content.as_slice(),
             [loom_protocol::ContentBlock::ToolResult { content, is_error: false, .. }] if content == "registry"
         )));
+}
+
+#[derive(Default)]
+struct RecordingHooks {
+    events: Mutex<Vec<String>>,
+    deny_write: bool,
+}
+
+#[async_trait]
+impl HookObserver for RecordingHooks {
+    async fn dispatch(
+        &self,
+        request: &HookRequest<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<HookOutcome> {
+        self.events.lock().unwrap().push(format!(
+            "{}:{}",
+            request.event,
+            request.tool.unwrap_or("")
+        ));
+        if request.event == "before_tool" && request.tool == Some("write") && self.deny_write {
+            return Ok(HookOutcome {
+                denial: Some("test deny".into()),
+                failures: Vec::new(),
+            });
+        }
+        Ok(HookOutcome::default())
+    }
+}
+
+#[tokio::test]
+async fn hooks_receive_session_message_and_tool_events_and_can_deny_a_tool() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let guard = Arc::new(TestGuard::default());
+    let hooks = Arc::new(RecordingHooks {
+        deny_write: true,
+        ..Default::default()
+    });
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "write",
+            "call-1",
+            r#"{"path":"blocked.txt","content":"nope"}"#,
+        ),
+        tool_call("read", "call-2", r#"{"path":"answer.txt"}"#),
+        vec![
+            StreamEvent::TextDelta {
+                text: "Done.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    tools.register(loom_tools::read::ReadTool).unwrap();
+    let runner = AgentRunner::new(
+        provider,
+        Arc::new(tools),
+        store.clone(),
+        AgentConfig::new("session-1", temp.path(), ModelInfo::fallback("mock-model")),
+        guard,
+    )
+    .unwrap()
+    .with_hooks(Some(hooks.clone()));
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("write a file")))
+        .await
+        .unwrap();
+    next_event(&mut events, |event| {
+        matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+
+    assert!(!temp.path().join("blocked.txt").exists());
+    let recorded = hooks.events.lock().unwrap().clone();
+    assert!(recorded.iter().any(|event| event == "session_start:"));
+    assert!(recorded.iter().any(|event| event == "before_tool:write"));
+    assert!(recorded.iter().any(|event| event == "after_tool:read"));
+    assert!(recorded.iter().any(|event| event == "on_message:"));
+
+    let stored = store.lock().unwrap();
+    let tool_results: Vec<String> = stored
+        .messages("session-1")
+        .unwrap()
+        .iter()
+        .filter_map(|message| match message.message.content.as_slice() {
+            [loom_protocol::ContentBlock::ToolResult { content, .. }] => Some(content.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(tool_results
+        .iter()
+        .any(|content| content.contains("blocked by hook: test deny")));
 }

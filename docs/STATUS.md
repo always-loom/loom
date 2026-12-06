@@ -22,22 +22,35 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention | 9 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
-| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; request provider wajib melewati outbound guard | 16 |
+| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 17 |
 | MCP | `crates/mcp` | klien rmcp stdio + Streamable HTTP (tools/prompts/resources), konektor subprocess di bawah sandbox dan client HTTP in-process, dispatcher `DefaultConnector`, approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas, OAuth interaktif (store, listener loopback, login/logout, refresh) | 51 |
 | Skills | `crates/skills` | frontmatter `SKILL.md` (subset YAML), indeks global/proyek dengan precedence proyek, warning skill rusak, muat isi on-demand, tool `skill`, `loom skills list/load`, batas nonaktif dan ukuran | 14 |
 | Custom tools | `crates/custom_tools` | parser `shlex` + validator subset JSON Schema, substitusi placeholder, runner dengan permission/sandbox/timeout/output/pembatalan, `CoreBuilder::tool_registry`, `loom tools list` | 20 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills | 16 |
+| Hooks | `crates/hooks` | payload event (`session_start`, `before_tool`, `after_tool`, `on_message`), matcher glob/`|`, runner shell dengan process group, batas output, timeout, deny `before_tool`, pelaporan kegagalan; `CoreHookObserver` di core | 10 |
+| Custom commands | `crates/commands` | frontmatter `description`/`argument-hint`, indeks global/proyek dengan precedence, ekspansi `$ARGUMENTS`/`$1`–`$9`/`$0`, `Core::resolve_input`, `loom commands list/load` | 7 |
+| Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian/pencarian nama | 7 |
+| Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
+| Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, resolusi custom command (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 19 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security scanner | `crates/security/src/secrets.rs` | pola umum private key/token/credential; blokir input sensitif sebelum disimpan dan blokir request outbound | 2 |
-| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, format JSON dan stream JSON | 6 |
+| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 6 |
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **378 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a, MCP 3.1b, MCP 3.1c, MCP 3.2, dan
-custom tools 3.3, dikonfirmasi dengan `just check` di Linux (fmt, clippy `-D warnings`, dan seluruh tes
-workspace lulus) menggunakan Rust 1.100.1.
+Total: **415 tes** setelah implementasi lokal 2.4–2.5, MCP 3.1a–3.1c, MCP 3.2, custom tools 3.3,
+hooks + custom commands 3.4, dan plugin/marketplace/installer 3.5, dikonfirmasi dengan `just check`
+(fmt, clippy `-D warnings`, dan seluruh tes workspace lulus) dengan Rust 1.100.1.
+Hooks 3.4 menambah 10 tes `loom-hooks` (dispatch, matcher glob, deny `before_tool`, timeout,
+payload, pelaporan kegagalan) dan custom command menambah 7 tes `loom-commands` (frontmatter,
+precedence global/proyek, ekspansi placeholder, error argumen). Dua tes core dan satu tes
+agent menutup integrasi 3.4. Fase 3.5 menambah 7 tes marketplace (format array/map, sumber,
+pencarian), 5 tes plugin (manifest, loader skills/commands/MCP/hook, traversal, `load_all`),
+3 tes installer (path lokal, lockfile, uninstall, approval remote), dan 1 tes core (plugin
+menyuntikkan skill/command ke builder); `loom plugin` dan `loom plugin marketplace` juga
+berhasil diuji end-to-end dengan fixture lokal dan marketplace.
 MCP 3.1a menambah 22 tes `loom-mcp`, 5 tes resolver platform, 4 tes config, 1 tes policy tool,
 4 tes integrasi agent, dan 3 tes core; total bertambah 39 dari 248. MCP 3.1b menambah 21 tes:
 9 tes config (URL/header/token/redaksi), 11 tes `loom-mcp` (transport HTTP, dispatcher, timeout start),
@@ -65,8 +78,7 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 `agent/{parallel,subagent}` (roadmap 4.2), `security/{audit_log,budget}` (roadmap 4.5), serta modul lain yang belum dikerjakan. Contoh penting berikutnya:
 `provider/{gemini,ollama,cache,fallback,router}`,
 `config/keybinds.rs`,
-`frontends/{exec,gateway,server}`, serta crate ekstensibilitas
-(`plugin`, `installer`, ...).
+`frontends/{exec,gateway,server}`, serta crate ekstensibilitas lain.
 
 ## Celah yang sudah diketahui
 
@@ -78,8 +90,8 @@ termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetap
 - Retry belum memakai jitter (sengaja, deterministik); pertimbangkan bila ada banyak klien paralel.
 - `parse_retry_after` hanya format detik (bukan tanggal HTTP).
 - `frontends/gateway` belum punya modul.
-- Format manifest plugin/marketplace masih draf (`docs/EXTENSIONS.md`); cocokkan dengan spesifikasi
-  Claude terbaru sebelum implementasi.
+- Format manifest plugin/marketplace kini diimplementasikan sesuai `docs/EXTENSIONS.md` (3.5); tetap perlu
+  diselaraskan dengan spesifikasi Claude terbaru dan uji native platform.
 -   Tes dijalankan di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa
   dependensi C) diverifikasi dari Linux dengan `scripts/check_platforms.sh` (6 Des 2026, Rust 1.100.1). **Perilaku native di
   macOS/Windows belum diuji**; run CI GitHub sebelumnya tidak dimulai karena akun pemilik terkunci akibat billing.

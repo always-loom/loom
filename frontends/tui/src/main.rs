@@ -177,33 +177,71 @@ async fn dispatch_action(
 ) -> Result<()> {
     match action {
         AppAction::None => {}
-        AppAction::Submit(input) => match core.parse_user_input(&input) {
-            loom_core::InputCommand::Task(task) => {
-                let mut attachments = app.take_attachments();
-                let (mention_attachments, warnings) = core.prepare_mentions(&task);
-                attachments.extend(mention_attachments);
-                for warning in warnings {
-                    app.attachment_warning(warning);
+        AppAction::Submit(input) => {
+            let command = match core.resolve_input(&input) {
+                Ok(command) => command,
+                Err(error) => {
+                    app.input_error(error.to_string());
+                    return Ok(());
                 }
-                submit_task(task.clone(), task, attachments, app, session).await?;
-            }
-            loom_core::InputCommand::ShellCommand(command) => {
-                let display = format!("!{command}");
-                let task = format!(
+            };
+            match command {
+                loom_core::InputCommand::Task(task) => {
+                    let mut attachments = app.take_attachments();
+                    let (mention_attachments, warnings) = core.prepare_mentions(&task);
+                    attachments.extend(mention_attachments);
+                    for warning in warnings {
+                        app.attachment_warning(warning);
+                    }
+                    submit_task(task.clone(), task, attachments, app, session).await?;
+                }
+                loom_core::InputCommand::Custom { name, args, prompt } => {
+                    let display = if args.is_empty() {
+                        format!("/{name}")
+                    } else {
+                        format!("/{name} {args}")
+                    };
+                    let mut attachments = app.take_attachments();
+                    let (mention_attachments, warnings) = core.prepare_mentions(&prompt);
+                    attachments.extend(mention_attachments);
+                    for warning in warnings {
+                        app.attachment_warning(warning);
+                    }
+                    submit_task(prompt, display, attachments, app, session).await?;
+                }
+                loom_core::InputCommand::ShellCommand(command) => {
+                    let display = format!("!{command}");
+                    let task = format!(
                     "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
                 );
-                let attachments = app.take_attachments();
-                submit_task(task, display, attachments, app, session).await?;
-            }
-            loom_core::InputCommand::EmptyShellCommand => {
-                app.input_error("Usage: !<shell command>".into());
-            }
-            loom_core::InputCommand::Builtin(command) => {
-                if app.apply_builtin_command(command) == AppAction::Quit {
-                    app.set_should_quit();
+                    let attachments = app.take_attachments();
+                    submit_task(task, display, attachments, app, session).await?;
+                }
+                loom_core::InputCommand::EmptyShellCommand => {
+                    app.input_error("Usage: !<shell command>".into());
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
+                    let custom = core.command_names();
+                    if custom.is_empty() {
+                        if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
+                            == AppAction::Quit
+                        {
+                            app.set_should_quit();
+                        }
+                    } else {
+                        app.input_error(format!(
+                            "Unknown command: {command}. Custom commands: {}. Use /help.",
+                            custom.join(", ")
+                        ));
+                    }
+                }
+                loom_core::InputCommand::Builtin(command) => {
+                    if app.apply_builtin_command(command) == AppAction::Quit {
+                        app.set_should_quit();
+                    }
                 }
             }
-        },
+        }
         AppAction::SearchFiles(query) => match core.search_workspace_files(query, 100).await {
             Ok(results) => app.set_file_results(results),
             Err(error) => app.file_search_failed(error.to_string()),

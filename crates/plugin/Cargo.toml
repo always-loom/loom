@@ -8,8 +8,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+loom-config = { workspace = true }
 loom-protocol = { workspace = true }
 loom-skills = { workspace = true }
 loom-mcp = { workspace = true }
 loom-hooks = { workspace = true }
 loom-commands = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -10,3 +10,9 @@ workspace = true
 [dependencies]
 loom-protocol = { workspace = true }
 loom-config = { workspace = true }
+loom-platform = { workspace = true }
+command-group = { workspace = true, features = ["with-tokio"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }

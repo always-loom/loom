@@ -42,3 +42,6 @@ loom-acp = { workspace = true }
 loom-platform = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 crossterm = { workspace = true }
+
+[dev-dependencies]
+loom-plugin = { workspace = true }

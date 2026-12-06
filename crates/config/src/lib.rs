@@ -12,7 +12,7 @@ use crate::{
     profile::ProfileConfig,
 };
 use loom_protocol::{LoomError, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs,
@@ -131,6 +131,71 @@ pub struct CustomToolConfig {
     pub input_schema: String,
 }
 
+/// Event that can run a hook.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookEvent {
+    /// Runs once when a build turn starts.
+    #[default]
+    SessionStart,
+    /// Runs before each tool call; a non-zero exit blocks the tool.
+    BeforeTool,
+    /// Runs after each tool call, including failed ones.
+    AfterTool,
+    /// Runs after each assistant message that has text.
+    OnMessage,
+}
+
+impl HookEvent {
+    /// Parse a hook event name; unknown values return `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "session_start" => Some(Self::SessionStart),
+            "before_tool" => Some(Self::BeforeTool),
+            "after_tool" => Some(Self::AfterTool),
+            "on_message" => Some(Self::OnMessage),
+            _ => None,
+        }
+    }
+
+    /// Return the TOML/JSON name of the event.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SessionStart => "session_start",
+            Self::BeforeTool => "before_tool",
+            Self::AfterTool => "after_tool",
+            Self::OnMessage => "on_message",
+        }
+    }
+}
+
+/// One entry in the top-level `[[hooks]]` configuration array.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HookConfig {
+    /// Event that runs the hook (`session_start`, `before_tool`, `after_tool`, `on_message`).
+    pub event: String,
+    /// Shell command executed with the hook payload as JSON on stdin.
+    pub command: String,
+    /// Tool name or `|`-separated glob patterns; only applies to tool events.
+    #[serde(rename = "match", default)]
+    pub matcher: Option<String>,
+    /// Run the hook; disabled entries are ignored. Defaults to true.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Timeout in milliseconds; defaults to 10 seconds.
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    10_000
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub version: u32,
@@ -144,6 +209,7 @@ pub struct Config {
     pub sandbox: SandboxSettings,
     pub mcp: McpSettings,
     pub custom_tools: CustomToolSettings,
+    pub hooks: Vec<HookConfig>,
 }
 
 impl Default for Config {
@@ -160,6 +226,7 @@ impl Default for Config {
             sandbox: SandboxSettings::default(),
             mcp: McpSettings::default(),
             custom_tools: CustomToolSettings::default(),
+            hooks: Vec::new(),
         }
     }
 }
@@ -675,6 +742,7 @@ impl Config {
 
         validate_mcp_settings(&mut raw.mcp, environment)?;
         validate_custom_tools(&raw.custom_tools)?;
+        validate_hooks(&raw.hooks)?;
         Ok(Self {
             version: raw.version,
             active_profile,
@@ -689,6 +757,7 @@ impl Config {
             custom_tools: CustomToolSettings {
                 tools: raw.custom_tools,
             },
+            hooks: raw.hooks,
         })
     }
 }
@@ -707,6 +776,8 @@ struct RawConfig {
     mcp: McpSettings,
     #[serde(rename = "tools")]
     custom_tools: Vec<CustomToolConfig>,
+    #[serde(default)]
+    hooks: Vec<HookConfig>,
 }
 
 impl Default for RawConfig {
@@ -722,6 +793,7 @@ impl Default for RawConfig {
             sandbox: SandboxSettings::default(),
             mcp: McpSettings::default(),
             custom_tools: Vec::new(),
+            hooks: Vec::new(),
         }
     }
 }
@@ -792,6 +864,57 @@ fn validate_custom_tools(tools: &[CustomToolConfig]) -> Result<()> {
         if !schema.is_object() {
             return Err(LoomError::Config(format!(
                 "custom tool '{name}' input_schema must be a JSON object"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_hooks(hooks: &[HookConfig]) -> Result<()> {
+    for hook in hooks {
+        if !hook.enabled {
+            continue;
+        }
+        let event = HookEvent::parse(&hook.event).ok_or_else(|| {
+            LoomError::Config(format!(
+                "hook '{}' has unknown event '{}'; expected session_start, before_tool, after_tool, or on_message",
+                hook.command.trim(),
+                hook.event
+            ))
+        })?;
+        if hook.command.trim().is_empty() {
+            return Err(LoomError::Config(format!(
+                "hook for {} must not have an empty command",
+                event.as_str()
+            )));
+        }
+        if hook.command.chars().count() > 8_192 {
+            return Err(LoomError::Config(format!(
+                "hook for {} command must not exceed 8192 characters",
+                event.as_str()
+            )));
+        }
+        if let Some(matcher) = &hook.matcher {
+            if matcher.chars().count() > 512 {
+                return Err(LoomError::Config(format!(
+                    "hook for {} 'match' must not exceed 512 characters",
+                    event.as_str()
+                )));
+            }
+            if matcher
+                .chars()
+                .any(|character| matches!(character, '\n' | '\r' | '\0'))
+            {
+                return Err(LoomError::Config(format!(
+                    "hook for {} 'match' must not contain control characters",
+                    event.as_str()
+                )));
+            }
+        }
+        if !(100..=600_000).contains(&hook.timeout_ms) {
+            return Err(LoomError::Config(format!(
+                "hook for {} timeout_ms must be between 100 and 600000",
+                event.as_str()
             )));
         }
     }

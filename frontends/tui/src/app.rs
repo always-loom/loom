@@ -491,7 +491,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                "Commands: /help, /clear, /exit, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command.".into(),
+                "Commands: /help, /clear, /exit, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.".into(),
             ),
             BuiltinCommand::Clear => {
                 self.messages.clear();

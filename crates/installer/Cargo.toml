@@ -13,3 +13,5 @@ loom-marketplace = { workspace = true }
 loom-plugin = { workspace = true }
 loom-skills = { workspace = true }
 loom-platform = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "example": {
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@loom/example-server"]
+    }
+  }
+}

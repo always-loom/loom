@@ -1,5 +1,5 @@
 use loom_config::{Config, CustomToolConfig, CustomToolSettings, ModelConfig};
-use loom_core::CoreBuilder;
+use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
 use loom_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
@@ -336,4 +336,89 @@ fn malformed_provider_configuration_fails_before_network_use() {
     config.models.get_mut("mock-model").unwrap().provider = "custom".into();
     let result = CoreBuilder::from_config(config, root.path()).build();
     assert!(matches!(result, Err(LoomError::Config(_))));
+}
+
+fn write_custom_command(home: &Path, name: &str, body: &str) {
+    let directory = home.join("commands");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join(format!("{name}.md")),
+        format!("---\ndescription: test command\n---\n{body}\n"),
+    )
+    .unwrap();
+}
+
+fn core_with_home(root: &Path, home: &Path) -> loom_core::Core {
+    CoreBuilder::from_config(config(), root)
+        .with_provider(Arc::new(MockProvider::default()))
+        .with_data_home(Some(home.to_path_buf()))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn core_expands_custom_commands_with_arguments() {
+    let root = TempDir::new();
+    let home = root.path().join("home");
+    write_custom_command(&home, "review", "Review $ARGUMENTS for release blockers.");
+    let core = core_with_home(root.path(), &home);
+    match core.resolve_input("/review auth token").unwrap() {
+        InputCommand::Custom { name, args, prompt } => {
+            assert_eq!(name, "review");
+            assert_eq!(args, "auth token");
+            assert_eq!(prompt, "Review auth token for release blockers.");
+        }
+        other => panic!("expected custom command, got {other:?}"),
+    }
+    assert!(matches!(
+        core.resolve_input("/help").unwrap(),
+        InputCommand::Builtin(BuiltinCommand::Help)
+    ));
+}
+
+#[test]
+fn core_rejects_custom_commands_that_need_arguments() {
+    let root = TempDir::new();
+    let home = root.path().join("home");
+    write_custom_command(&home, "fix", "$ARGUMENTS");
+    let core = core_with_home(root.path(), &home);
+    let error = core.resolve_input("/fix").unwrap_err();
+    assert!(error.to_string().contains("needs arguments"), "{error}");
+    assert_eq!(core.command_names(), vec!["fix".to_string()]);
+}
+
+#[test]
+fn core_loads_plugin_skills_commands_and_hooks() {
+    let root = TempDir::new();
+    let plugin_root = root.path().join("plugins/demo");
+    fs::create_dir_all(plugin_root.join("skills/plugin")).unwrap();
+    fs::create_dir_all(plugin_root.join("commands")).unwrap();
+    fs::write(
+        plugin_root.join("skills/plugin/SKILL.md"),
+        "---\nname: plugin-skill\ndescription: Plugin skill.\n---\n\nBody.\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin_root.join("commands/plugin-cmd.md"),
+        "---\ndescription: Plugin command.\n---\n\nRun $ARGUMENTS\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin_root.join("plugin.json"),
+        r#"{"name":"demo","version":"1.0.0","hooks":[{"event":"before_tool","command":"guard"}]}"#,
+    )
+    .unwrap();
+
+    let plugin = loom_plugin::Plugin::load(&plugin_root).unwrap();
+    let builder = CoreBuilder::from_config(config(), root.path().join("project"))
+        .with_provider(Arc::new(MockProvider::default()))
+        .with_data_home(Some(root.path().join("home")))
+        .with_plugins(vec![plugin]);
+    let skills = builder.skills_index().unwrap();
+    assert_eq!(
+        skills.get("plugin-skill").unwrap().description,
+        "Plugin skill."
+    );
+    let commands = builder.command_index().unwrap();
+    assert!(commands.get("plugin-cmd").is_some());
 }

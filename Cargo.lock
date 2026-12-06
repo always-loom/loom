@@ -1829,6 +1829,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "loom-core",
+ "loom-installer",
+ "loom-marketplace",
  "loom-mcp",
  "loom-protocol",
  "loom-runtime",
@@ -1855,8 +1857,7 @@ dependencies = [
 name = "loom-commands"
 version = "0.1.0"
 dependencies = [
- "loom-protocol",
- "loom-skills",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1958,8 +1959,14 @@ dependencies = [
 name = "loom-hooks"
 version = "0.1.0"
 dependencies = [
+ "command-group",
  "loom-config",
+ "loom-platform",
  "loom-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1971,6 +1978,8 @@ dependencies = [
  "loom-plugin",
  "loom-protocol",
  "loom-skills",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -1993,6 +2002,8 @@ name = "loom-marketplace"
 version = "0.1.0"
 dependencies = [
  "loom-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2055,10 +2066,13 @@ name = "loom-plugin"
 version = "0.1.0"
 dependencies = [
  "loom-commands",
+ "loom-config",
  "loom-hooks",
  "loom-mcp",
  "loom-protocol",
  "loom-skills",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
