@@ -2,9 +2,11 @@
 //! checkpoint store.
 
 use loom_protocol::{LoomError, Result};
+use std::borrow::Cow;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Output, Stdio};
 
 /// A bare repository plus the workspace it snapshots.
@@ -57,11 +59,9 @@ impl ShadowRepo {
         if !self.git_dir.join("HEAD").exists() {
             init_bare(&self.git_dir)?;
         }
-        let output = Command::new("git")
-            .arg("--git-dir")
-            .arg(&self.git_dir)
+        let output = self
+            .base_command(false)
             .args(["symbolic-ref", "HEAD", "refs/heads/main"])
-            .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .map_err(|error| {
                 LoomError::Internal(format!("checkpoint: failed to run git: {error}"))
@@ -112,10 +112,13 @@ impl ShadowRepo {
 
     fn base_command(&self, worktree: bool) -> Command {
         let mut command = Command::new("git");
-        command.arg("--git-dir").arg(&self.git_dir);
+        command
+            .arg("--git-dir")
+            .arg(git_path(&self.git_dir).as_ref());
         if worktree {
-            command.arg("--work-tree").arg(&self.worktree);
-            command.current_dir(&self.worktree);
+            let path = git_path(&self.worktree);
+            command.arg("--work-tree").arg(path.as_ref());
+            command.current_dir(path.as_ref());
         }
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -162,7 +165,7 @@ impl ShadowRepo {
     ) -> Result<Output> {
         let mut command = self.base_command(worktree);
         command
-            .current_dir(&self.worktree)
+            .current_dir(git_path(&self.worktree))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -323,10 +326,33 @@ pub fn workspace_id(workspace: &Path) -> String {
     format!("{first:016x}{second:016x}")
 }
 
+// Git for Windows expects ordinary DOS or UNC paths in command arguments.
+// Keep the canonical paths inside Loom so checkpoint directory IDs stay stable.
+fn git_path(path: &Path) -> Cow<'_, Path> {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Cow::Borrowed(path);
+    };
+    let mut normal = match prefix.kind() {
+        Prefix::VerbatimDisk(drive) => OsString::from(format!("{}:", char::from(drive))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut normal = OsString::from(r"\\");
+            normal.push(server);
+            normal.push("\\");
+            normal.push(share);
+            normal
+        }
+        _ => return Cow::Borrowed(path),
+    };
+    normal.push(components.as_path().as_os_str());
+    Cow::Owned(PathBuf::from(normal))
+}
+
 fn init_bare(git_dir: &Path) -> Result<()> {
+    let argument = git_path(git_dir);
     let output = Command::new("git")
         .args(["init", "--bare", "--initial-branch", "main"])
-        .arg(git_dir)
+        .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .map_err(|error| LoomError::Internal(format!("checkpoint: failed to run git: {error}")))?;
@@ -344,7 +370,7 @@ fn init_bare(git_dir: &Path) -> Result<()> {
     // Older Git versions do not know --initial-branch; init and fix HEAD below.
     let output = Command::new("git")
         .args(["init", "--bare"])
-        .arg(git_dir)
+        .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .map_err(|error| LoomError::Internal(format!("checkpoint: failed to run git: {error}")))?;
@@ -356,4 +382,20 @@ fn init_bare(git_dir: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_accepts_ordinary_drive_and_unc_paths() {
+        for (input, expected) in [
+            (r"\\?\C:\with spaces\repo", r"C:\with spaces\repo"),
+            (r"\\?\UNC\server\share\repo", r"\\server\share\repo"),
+            (r"C:\work\repo", r"C:\work\repo"),
+        ] {
+            assert_eq!(git_path(Path::new(input)).as_ref(), Path::new(expected));
+        }
+    }
 }

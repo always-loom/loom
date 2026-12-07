@@ -280,6 +280,11 @@ impl CheckpointStore {
                 ))
             })?;
             // `git update-index --index-info` accepts `<mode> <object>\t<path>`.
+            let path = if cfg!(windows) {
+                std::borrow::Cow::Owned(path.replace('\\', "/"))
+            } else {
+                std::borrow::Cow::Borrowed(path)
+            };
             input.extend_from_slice(format!("{:o} {}\t{path}\0", entry.mode, hash).as_bytes());
         }
         let output = self.repo.run_with_input(
