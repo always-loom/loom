@@ -340,7 +340,7 @@ pub(crate) fn validate_relative_path(
 
 fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
     for component in raw.split(['/', '\\']) {
-        if component.is_empty() {
+        if component.is_empty() || component == "." {
             continue;
         }
         if component.ends_with([' ', '.'])
@@ -616,6 +616,8 @@ mod tests {
             assert!(validate_relative_path(path, PathStyle::Windows, "test").is_err());
         }
         assert!(validate_relative_path("src/main.rs", PathStyle::Windows, "test").is_ok());
+        assert!(validate_relative_path(".", PathStyle::Windows, "test").is_ok());
+        assert!(validate_relative_path("./src/main.rs", PathStyle::Windows, "test").is_ok());
     }
 
     #[test]
@@ -651,15 +653,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn full_policy_allows_a_command_without_an_approval_handler() {
+    async fn full_policy_requires_shell_approval_only_on_windows() {
         let temp = test_support::TempDir::new();
-        let context = ToolContext::new(temp.path(), CancellationToken::new())
-            .unwrap()
-            .with_sandbox_policy(SandboxPolicy::Full);
-        context
-            .authorize_permission(PermissionRequest::command("test", "echo hi"))
-            .await
-            .unwrap();
+        for os in [Os::Linux, Os::Macos, Os::Windows] {
+            let context = ToolContext::with_os(temp.path(), CancellationToken::new(), os)
+                .unwrap()
+                .with_sandbox_policy(SandboxPolicy::Full);
+            let request = PermissionRequest::command("test", "echo hi");
+            let result = context.authorize_permission(request.clone()).await;
+            if os == Os::Windows {
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains("approval required"), "{error}");
+                assert!(matches!(
+                    context.permissions().resolve(&request, Approval::Allow),
+                    PermissionOutcome::Allowed
+                ));
+                context.authorize_permission(request).await.unwrap();
+            } else {
+                result.unwrap();
+            }
+        }
     }
 }
 
