@@ -7,10 +7,6 @@ functions:
 commands:
   native-workspace-checks:
     steps:
-      - checkout
-      - setup-rust:
-          with:
-            rust-src-dir: "."
       - run:
           name: Check formatting
           command: cargo fmt --all -- --check
@@ -56,6 +52,10 @@ jobs:
       xcode: "27.3.0"
     resource_class: m4pro.medium
     steps:
+      - checkout
+      - setup-rust:
+          with:
+            rust-src-dir: "."
       - native-workspace-checks
 
   workspace-windows:
@@ -63,7 +63,25 @@ jobs:
       image: windows-server-2022-gui:current
       shell: powershell.exe -ExecutionPolicy Bypass
     resource_class: windows.medium
+    environment:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
     steps:
+      - checkout
+      - setup-rust:
+          with:
+            rust-src-dir: "."
+            toolchain: stable-x86_64-pc-windows-msvc
+            components: rustfmt,clippy
+            cache-key: windows-msvc
+      - run:
+          name: Verify Rust MSVC toolchain
+          command: |
+            $rustVersion = rustc -vV
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $rustVersion
+            if ($rustVersion -notcontains "host: x86_64-pc-windows-msvc") {
+              throw "The Windows job requires the x86_64 MSVC toolchain."
+            }
       - native-workspace-checks
 
 workflows:
