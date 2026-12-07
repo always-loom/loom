@@ -249,7 +249,10 @@ mod tests {
 
         let plugin = Plugin::load(&temp.0).unwrap();
         assert_eq!(plugin.manifest.name, "demo");
-        assert_eq!(plugin.skill_root().unwrap().path, temp.0.join("skills"));
+        assert_eq!(
+            plugin.skill_root().unwrap().path,
+            temp.0.join("skills").canonicalize().unwrap()
+        );
         assert!(plugin.command_root().is_some());
         assert_eq!(plugin.mcp_servers().len(), 1);
         assert_eq!(plugin.skill_index().unwrap().available_count(), 1);
