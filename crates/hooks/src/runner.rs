@@ -4,7 +4,7 @@ use crate::{
     events::{HookInput, HookReport},
     matcher,
 };
-use command_group::AsyncCommandGroup;
+use command_group::{AsyncCommandGroup, AsyncGroupChild};
 use loom_config::{HookConfig, HookEvent};
 use loom_platform::{
     exec::resolve_executable,
@@ -12,7 +12,13 @@ use loom_platform::{
     shell::{select_shell, ShellSelection},
 };
 use loom_protocol::{LoomError, Result};
-use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::Path,
+    process::{ExitStatus, Stdio},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -164,12 +170,16 @@ impl HookRunner {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
-        let mut child = command.group_spawn().map_err(|error| {
-            LoomError::Internal(format!(
-                "failed to start hook `{}`: {error}",
-                hook.command.trim()
-            ))
-        })?;
+        let mut child = command
+            .group()
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| {
+                LoomError::Internal(format!(
+                    "failed to start hook `{}`: {error}",
+                    hook.command.trim()
+                ))
+            })?;
         let mut stdin = child
             .inner()
             .stdin
@@ -196,7 +206,7 @@ impl HookRunner {
         let stderr_task = tokio::spawn(read_capped(stderr, OUTPUT_LIMIT));
 
         enum Completion {
-            Exited(std::process::ExitStatus),
+            Exited(ExitStatus),
             TimedOut,
             Cancelled,
         }
@@ -204,7 +214,7 @@ impl HookRunner {
         let completion = tokio::select! {
             _ = cancel.cancelled() => Completion::Cancelled,
             _ = tokio::time::sleep(Duration::from_millis(hook.timeout_ms)) => Completion::TimedOut,
-            status = child.wait() => match status {
+            status = wait_for_hook(&mut child) => match status {
                 Ok(status) => Completion::Exited(status),
                 Err(error) => {
                     return Err(LoomError::Internal(format!(
@@ -281,7 +291,21 @@ impl HookRunner {
     }
 }
 
-async fn terminate(child: &mut command_group::AsyncGroupChild) -> Result<()> {
+async fn wait_for_hook(child: &mut AsyncGroupChild) -> io::Result<ExitStatus> {
+    #[cfg(windows)]
+    {
+        // Job completion notifications may be lost. Wait on the shell handle
+        // for its exit status and retain the job handle for process-tree cleanup.
+        child.inner().wait().await
+    }
+    #[cfg(not(windows))]
+    {
+        child.wait().await
+    }
+}
+
+async fn terminate(child: &mut AsyncGroupChild) -> Result<()> {
+    #[cfg(not(windows))]
     if child
         .try_wait()
         .map_err(|error| LoomError::Internal(format!("failed to inspect hook process: {error}")))?
@@ -289,9 +313,11 @@ async fn terminate(child: &mut command_group::AsyncGroupChild) -> Result<()> {
     {
         return Ok(());
     }
-    match child.kill().await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
+    match child.start_kill() {
+        Ok(()) => wait_for_hook(child).await.map(|_| ()).map_err(|error| {
+            LoomError::Internal(format!("failed to wait for the stopped hook: {error}"))
+        }),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
         Err(error) => Err(LoomError::Internal(format!(
             "failed to stop hook process tree: {error}"
         ))),
@@ -430,7 +456,11 @@ mod tests {
             .unwrap();
         assert!(report.denial.is_none());
         assert_eq!(report.failures.len(), 1);
-        assert!(report.failures[0].contains("exit code 7"));
+        assert!(
+            report.failures[0].contains("exit code 7"),
+            "{}",
+            report.failures[0]
+        );
     }
 
     #[tokio::test]
