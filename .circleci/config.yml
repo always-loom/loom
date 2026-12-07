@@ -6,16 +6,20 @@ functions:
 
 commands:
   native-workspace-checks:
+    parameters:
+      cargo-command:
+        type: string
+        default: cargo
     steps:
       - run:
           name: Check formatting
-          command: cargo fmt --all -- --check
+          command: << parameters.cargo-command >> fmt --all -- --check
       - run:
           name: Lint workspace
-          command: cargo clippy --workspace --all-targets --locked -- -D warnings
+          command: << parameters.cargo-command >> clippy --workspace --all-targets --locked -- -D warnings
       - run:
           name: Test workspace
-          command: cargo test --workspace --locked
+          command: << parameters.cargo-command >> test --workspace --locked
 
 jobs:
   workspace:
@@ -76,13 +80,14 @@ jobs:
       - run:
           name: Verify Rust MSVC toolchain
           command: |
-            $rustVersion = rustc -vV
+            $rustVersion = rustup run stable-x86_64-pc-windows-msvc rustc -vV
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $rustVersion
             if ($rustVersion -notcontains "host: x86_64-pc-windows-msvc") {
               throw "The Windows job requires the x86_64 MSVC toolchain."
             }
-      - native-workspace-checks
+      - native-workspace-checks:
+          cargo-command: rustup run stable-x86_64-pc-windows-msvc cargo
 
 workflows:
   main:
