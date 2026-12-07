@@ -138,7 +138,7 @@ fn tool_error(tool: &str, message: impl Into<String>) -> LoomError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use loom_permission::PermissionOutcome;
@@ -204,14 +204,13 @@ mod tests {
         display_command(&argv)
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn executes_arguments_without_resplitting() {
         let workspace = TempDir::new();
         let tool = CustomTool::new(
             "echo_arg",
             "Print one argument",
-            &format!("{} '%s\\n' {{value}}", "/bin/printf"),
+            "/usr/bin/printf '%s\\n' {value}",
             &schema(r#"{"value":{"type":"string"}}"#, &["value"]),
         )
         .unwrap();
@@ -219,12 +218,10 @@ mod tests {
         let arguments = json!({"value": "hello world"});
         approve(&context, "echo_arg", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
-        assert!(output.text.starts_with("[exit code: 0]"));
-        assert!(output.text.contains("hello world"));
+        assert_eq!(output.text, "[exit code: 0]\nhello world\n");
         assert!(!output.truncated);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn runs_relative_program_from_workspace() {
         let workspace = TempDir::new();
@@ -246,7 +243,6 @@ mod tests {
         assert!(output.text.contains("relative works"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn schema_errors_happen_before_execution() {
         let workspace = TempDir::new();
@@ -265,7 +261,6 @@ mod tests {
         assert!(!workspace.path().join("should_not_exist").exists());
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn reports_nonzero_exit_as_output() {
         let workspace = TempDir::new();
@@ -283,7 +278,6 @@ mod tests {
         assert!(output.text.starts_with("[exit code: 3]"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn requires_approval() {
         let workspace = TempDir::new();
@@ -299,7 +293,6 @@ mod tests {
         assert!(error.to_string().contains("approval required"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn timeout_stops_the_process() {
         let workspace = TempDir::new();
@@ -318,7 +311,6 @@ mod tests {
         assert!(output.text.contains("timed out"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn cancellation_stops_the_process() {
         let workspace = TempDir::new();
