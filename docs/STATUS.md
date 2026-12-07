@@ -3,6 +3,15 @@
 Terakhir diperbarui: 7 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
+## Verifikasi CircleCI
+
+Workflow `main` di CircleCI lulus pada commit `a7d415e` untuk Linux, macOS Apple Silicon,
+dan Windows x86_64 dengan Rust MSVC. Di Linux, suite `rust workspace` mencatat hasil tes
+dalam JUnit dan menandai tes Landlock ABI 10 sebagai dilewati jika kernel runner
+tidak mendukung ABI tersebut. Uji manual terminal, clipboard, dan layanan dengan
+akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar-uji-manual-lintas-os-dijalankan-manusia).
+[Workflow CircleCI](https://app.circleci.com/workflow/c5288faf-d708-42e3-a786-2bd2865eacc2)
+
 ## Sudah diimplementasi (dengan tes)
 
 | Area | Lokasi | Isi | Tes |
@@ -47,7 +56,7 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
 | Gateway | `frontends/gateway` | Telegram Bot API dan Discord REST, allowlist, mode Plan | 4 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
-| Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
+| Infrastruktur | `.circleci/config.yml`, `.circleci/test-suites.yml`, `.github/workflows/ci.yml`, `justfile`, `scripts/` | CircleCI Linux, macOS, dan Windows, serta cek kompilasi lintas target | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
 Total: **478 tes** lulus di Linux setelah implementasi fase 4.6 dan 4.7.
@@ -66,7 +75,7 @@ Fase 4.3 menambah enam tes yang mencakup recall setelah sesi dan Core baru, pers
 penolakan dan pembatalan, isolasi workspace, penghapusan catatan, batas penyimpanan,
 deduplikasi penulisan bersamaan, penolakan pola kredensial, dan gulir dialog persetujuan TUI.
 `just platforms` lulus untuk ketiga target yang dikonfigurasi. `loom-memory` dan `loom-provider`
-dikecualikan dari cross-check karena dependensi C. Validasi native macOS dan Windows masih menunggu.
+dikecualikan dari cross-check karena dependensi C. Hasil tes native dicatat di bagian Verifikasi CircleCI.
 Hooks 3.4 menambah 10 tes `loom-hooks` (dispatch, matcher glob, deny `before_tool`, timeout,
 payload, pelaporan kegagalan) dan custom command menambah 7 tes `loom-commands` (frontmatter,
 precedence global/proyek, ekspansi placeholder, error argumen). Dua tes core dan satu tes
@@ -104,14 +113,11 @@ Custom tools 3.3 menambah 6 tes: 3 tes config (`[[tools]]`, duplikat, field inva
 (registry custom tool), 1 tes integrasi agent (custom tool lewat approval lalu menulis file), dan 1 tes
 `loom-custom_tools` (sandbox menolak tulis di luar workspace).
 `just platforms` juga lulus untuk Windows GNU dan dua target macOS dari Linux.
-Implementasi permission dan sandbox 1.4 lulus tes lokal;
-roadmap 1.3 dan 1.4 tetap menunggu CI native tiga OS.
-`just platforms` memeriksa Windows GNU dan dua target macOS dari Linux; provider, session, dan dependennya
-(termasuk agent) dikecualikan karena backend TLS serta SQLite bundled memerlukan compiler C target.
-Roadmap 1.0 dianggap selesai sesuai
-keputusan pemilik, sedangkan roadmap 1.2 selesai berdasarkan tes dan cross-check; CI native tiga OS tidak
-dijalankan dalam sesi ini dan perilaku native macOS/Windows belum diverifikasi. Roadmap 1.8 sudah diuji lokal,
-termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetapi menunggu CI native tiga OS.
+Implementasi tool, permission, dan sandbox (roadmap 1.3 dan 1.4) lulus tes lokal.
+`just platforms` memeriksa Windows GNU dan dua target macOS dari Linux. Pemeriksaan silang
+mengecualikan provider, session, dan crate yang bergantung padanya karena backend TLS dan
+SQLite bundled memerlukan compiler C untuk target. Tes integrasi roadmap 1.8 mencakup penulisan
+file sungguhan dengan provider mock dan approval runtime.
 
 ## Masih stub (satu baris `//! TODO`)
 
@@ -136,16 +142,15 @@ modul pendukung di `frontends/exec`, serta crate ekstensibilitas lain.
 - `parse_retry_after` hanya format detik (bukan tanggal HTTP).
 - Format manifest plugin/marketplace kini diimplementasikan sesuai `docs/EXTENSIONS.md` (3.5); tetap perlu
   diselaraskan dengan spesifikasi Claude terbaru dan uji native platform.
--   Tes dijalankan di Linux. Kompilasi ke `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` (crate tanpa
-  dependensi C) diverifikasi dari Linux dengan `scripts/check_platforms.sh` (6 Des 2026, Rust 1.100.1). **Perilaku native di
-  macOS/Windows belum diuji**; run CI GitHub sebelumnya tidak dimulai karena akun pemilik terkunci akibat billing.
+- Cakupan CircleCI native macOS memakai Apple Silicon. Compile-check macOS Intel dan Windows GNU
+  tetap tersedia dari Linux lewat `just platforms` untuk crate yang tercakup oleh skrip.
 - Copy/paste TUI kini diimplementasikan lokal; angka burst (10 ms / 3 karakter) hanya titik awal dan harus diukur di Windows asli.
   Perilaku `Ctrl+V` di Windows Terminal/konsol legacy, OSC 52 di tmux, dan seluruh checklist manual **belum diverifikasi**.
-- Subtugas otomatis 2.3a–f sudah dibuat dan diuji di Linux; seluruh uji manual 2.3g serta CI native macOS/Windows masih menunggu.
+- Tes otomatis untuk subtugas 2.3a–f tersedia. Uji manual 2.3g masih menunggu.
 - TUI 2.2 menyediakan editor multiline (Enter membuat baris, Ctrl+Enter submit), riwayat, picker fuzzy `@` yang menghormati
   `.gitignore`, `/help`/`/clear`/`/exit`, dan `!cmd` yang meminta agent menjalankan shell tool melalui approval/sandbox. Parsing
   perintah berada di `commands`, mention/index di `workspace`, dan frontend tidak mengeksekusi proses secara langsung.
-  Copy/paste diimplementasikan pada 2.3; uji manual dan validasi native tiga OS masih menunggu.
+  Copy/paste diimplementasikan pada 2.3. Uji interaksi terminal dan clipboard dicatat pada checklist manual.
 - 2.4 lampiran sudah terhubung ke TUI: mention `@path` gambar/PDF/office/CSV disiapkan lewat `attachments`, sedangkan file teks/kode
   tetap dibaca agent lewat tool. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
   yang dikirim. Riwayat sesi dapat menyimpan blok `Document`; resume dengan model/provider tanpa dukungan dokumen akan ditolak
@@ -166,14 +171,14 @@ modul pendukung di `frontends/exec`, serta crate ekstensibilitas lain.
   menyembunyikan skill dari model/tool tetapi masih muncul di `loom skills list`.
 - Pada `sandbox.policy = "workspace-write"` Landlock menolak jaringan, sehingga server berbasis `npx -y` yang perlu
   mengunduh paket memerlukan `policy = "full"` (atau paket yang sudah terpasang).
-- Resolver PATHEXT dan pembunuhan pohon proses MCP diuji di Linux dengan `Os`/`PATH`/`PATHEXT` eksplisit; perilaku
-  native Windows/macOS belum dijalankan dan tidak diklaim teruji.
+- Tes resolver PATHEXT berjalan lintas OS. Tes MCP untuk penghentian proses turunan berjalan pada
+  Unix. Penghentian proses dari terminal Windows tetap tercatat pada checklist manual.
 - Scanner security memeriksa pola kredensial, nilai yang diketahui dari konfigurasi, dan teks mentah yang terlihat pada lampiran.
   Hasil tool masih dapat tersimpan di riwayat lokal ketika request disaring. Batas biaya menggunakan perkiraan
   dan cadangan untuk usage yang belum dilaporkan.
 - `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.
 - Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
   mengganti riwayat secara atomik; estimasi token tetap heuristik.
-- macOS Seatbelt dibuat lewat `sandbox-exec` yang deprecated; profil sudah diuji sebagai teks di Linux, belum diuji
-  pada host macOS. Windows hanya memakai path policy dan approval shell; belum ada isolasi OS.
+- macOS memakai Seatbelt melalui `sandbox-exec` yang deprecated. Windows menerapkan path policy,
+  approval shell, dan Job Object. Isolasi filesystem dan jaringan tingkat OS pada Windows masih terbuka.
 - `scripts/check_platforms.sh` mengecualikan crate dengan dependensi C (rusqlite) dan dependennya; perbarui daftar `EXCLUDE` saat menambah crate serupa.

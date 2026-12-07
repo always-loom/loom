@@ -14,9 +14,12 @@ Pengembangan dan tes lokal pemilik proyek dilakukan di **Linux**, jadi dukungan 
    untuk `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin`. Menangkap kesalahan `cfg` dan API OS.
    Crate yang membawa dependensi C (mis. rusqlite "bundled") dikecualikan karena butuh compiler C asing; CI native mencakupnya.
    Perbarui daftar `EXCLUDE` di skrip saat menambah crate dengan dependensi C (mis. `git2`).
-3. **CI native** (`.github/workflows/ci.yml`): fmt, clippy `-D warnings`, dan `cargo test --workspace --locked` di
-   ubuntu, macOS, dan Windows (`fail-fast: false`). Ini bukti perilaku yang sebenarnya. Tugas yang menyentuh kode
-   OS-spesifik **belum selesai** sampai CI hijau di ketiganya.
+3. **CircleCI native** menjalankan format, Clippy dengan `-D warnings`, dan tes workspace. Job
+   `workspace` berjalan di Linux dan memakai suite `rust workspace` untuk menyimpan laporan JUnit.
+   Job `workspace-macos` berjalan di Apple Silicon dan job `workspace-windows` memakai Rust MSVC x86_64
+   via Rustup. Kedua job menjalankan `cargo test --workspace --locked`. Konfigurasi ada di
+   [konfigurasi CircleCI](../.circleci/config.yml) dan [definisi suite](../.circleci/test-suites.yml).
+   [Workflow yang lulus pada a7d415e](https://app.circleci.com/workflow/c5288faf-d708-42e3-a786-2bd2865eacc2)
 4. **Uji manual** (daftar di `docs/KEYBINDINGS.md` §10 dan bagian 4 di bawah) dijalankan manusia di mesin macOS/Windows.
 
 ## 2. Aturan kode
@@ -40,16 +43,16 @@ Pengembangan dan tes lokal pemilik proyek dilakukan di **Linux**, jadi dukungan 
 | Akhir baris | `read` mempertahankan apa adanya; `edit`/`apply_patch` mendeteksi LF vs CRLF per file dan **mempertahankannya**. Buang BOM saat membaca, jangan menambah BOM. Repo memakai `.gitattributes` `eol=lf`. |
 | Tulis file | Atomik: tulis ke file sementara di direktori yang sama lalu rename. Windows: coba ulang bila file terkunci. Tolak nama file terlarang Windows (`CON`, `NUL`, `COM1`, ...) dan karakter terlarang saat model menulis file. Perhatikan batas panjang path Windows. |
 | Tool `shell` | Unix: `$SHELL` (fallback `/bin/sh`) dengan `-c`. Windows: `pwsh` → `powershell.exe` → `cmd.exe`, dengan `-NoProfile -NonInteractive -Command`. Semua shell melewati execpolicy dan permission manager. Linux menjalankan shell dari thread launcher Landlock; ABI v10 diwajibkan untuk filesystem serta TCP/UDP, dan eksekusi gagal tertutup bila aturan tidak dapat ditegakkan. macOS memakai profil Seatbelt melalui `sandbox-exec` (deprecated); kegagalan launcher tidak diturunkan diam-diam. Windows hanya path policy, approval wajib untuk setiap shell, dan `command-group` mempertahankan batas Job Object. Kebijakan `full` dengan sengaja menonaktifkan sandbox. OS/shell/backend disediakan sebagai runtime context. |
-| Batal / proses anak | Saat `cancel` atau timeout, `command-group` menghentikan **seluruh pohon proses**: process group di Unix, Job Object di Windows. Tes Linux mencakup pembatalan dan timeout; uji native 3 OS tetap menunggu CI. |
+| Batal / proses anak | `command-group` menggunakan process group di Unix dan Job Object di Windows untuk membersihkan proses turunan. Runner hook Windows menunggu exit code dari proses shell. Uji pembatalan dari terminal ada di checklist manual. |
 | Menjalankan executable luar (`npx`, `git`, `node`) | `loom-platform::exec::resolve_executable` mencari command relatif tanpa pemisah di `PATH` dan, di Windows, melalui `PATHEXT` tanpa membedakan huruf besar/kecil (mis. `npx.cmd`). Command relatif dengan pemisah diselesaikan terhadap akar workspace; absolut dipakai apa adanya. Resolver diuji di Linux dengan `Os`/`PATH`/`PATHEXT` eksplisit. Perhatikan escaping argumen ke `.cmd`/`.bat` (baca catatan keamanan `std::process::Command` terbaru). Berlaku untuk MCP stdio, hook, dan installer. |
 | Sandbox | Linux: Landlock filesystem + TCP/UDP (ABI v10), diterapkan hanya pada thread launcher dan proses turunannya; fail-closed jika dukungan kernel kurang. macOS: profil Seatbelt melalui `sandbox-exec` yang deprecated; fail-closed jika launcher gagal. Windows: **path policy + approval shell wajib + Job Object**; belum ada isolasi filesystem/jaringan tingkat OS. `SandboxLaunch` melaporkan backend dan batasannya; CLI `/doctor` akan menampilkan status runtime saat frontend tersedia. Jangan diam-diam menurunkan tingkat keamanan. |
-| Server MCP (stdio) | Dijalankan sebagai subprocess lewat stdin/stdout di bawah sandbox yang sama dengan tool shell; `read-only`/`workspace-write` membatasi filesystem dan (Linux) jaringan, `full` menonaktifkan sandbox. Batal/timeout membunuh seluruh pohon proses. Start dibatasi 30 detik dan stderr disimpan maksimal 8 KiB. Windows memakai `npx.cmd` lewat resolver PATHEXT; macOS belum diuji native. |
+| Server MCP (stdio) | Dijalankan sebagai subprocess lewat stdin/stdout di bawah sandbox yang sama dengan tool shell; `read-only`/`workspace-write` membatasi filesystem dan (Linux) jaringan, `full` menonaktifkan sandbox. Batal/timeout membunuh seluruh pohon proses. Start dibatasi 30 detik dan stderr disimpan maksimal 8 KiB. Windows memakai `npx.cmd` lewat resolver PATHEXT. Instalasi MCP nyata tercakup dalam checklist manual. |
 | Server MCP (HTTP) | Client Streamable HTTP berjalan **di dalam proses Loom** (`rmcp` + `reqwest`/rustls), sehingga `[sandbox] policy` tidak membungkusnya dan `read-only` tidak memblokir jaringan. Token dibaca dari environment saat load; query URL, nilai header, dan token diredaksi. Start dibatasi 30 detik; proxy sistem dan HTTP/2 belum diaktifkan. `loom-mcp`, `loom-installer`, dan dependennya dikecualikan dari cross-check `just platforms` karena `aws-lc-sys` memerlukan compiler C target; native CI menutup target lain. |
 | Clipboard | Native: arboard (macOS/Windows native; Linux X11/Wayland). Fallback OSC 52 dengan allowlist. Detail di `docs/KEYBINDINGS.md`. |
 | Terminal | Filter `KeyEventKind::Press/Repeat` (Windows mengirim Release). Windows: tidak ada `Event::Paste` → paste-burst. Deteksi warna dan lebar Unicode. Konsol legacy terbatas, Windows Terminal dianjurkan. |
 | Sinyal | Ctrl+C di raw mode datang sebagai key event di semua OS. `SIGTERM`/`SIGHUP` hanya Unix; Windows pakai handler konsol (mis. `tokio::signal`). |
 | Kredensial | `keyring` (Keychain, Credential Manager, Secret Service). Linux tanpa Secret Service → file dengan izin `0600`; `chmod` hanya di `#[cfg(unix)]`, di Windows andalkan ACL direktori pengguna. |
-| Git (checkpoint) | Butuh binary `git`; deteksi dan beri pesan jelas bila tidak ada. Perhatikan `core.autocrlf` pengguna pada shadow repo. |
+| Git (checkpoint) | Memerlukan `git`. Di Windows, Loom menyimpan path kanonis dan meneruskan path drive atau UNC biasa ke Git. Path dalam indeks Git memakai pemisah `/`. |
 | Encoding | UTF-8 di mana-mana (file, output proses, log). |
 
 ## 4. Daftar uji manual lintas OS (dijalankan manusia)

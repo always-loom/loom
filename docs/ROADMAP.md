@@ -4,6 +4,10 @@ Kerjakan dari atas ke bawah. Satu tugas per iterasi. Centang `[x]` bila Definiti
 (`prompt.md` §11) terpenuhi. Tiap tugas menyebut kriteria selesai yang bisa diuji. Tugas yang menyentuh kode
 OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs/PLATFORMS.md`).
 
+Baseline otomatis lulus di Linux, macOS Apple Silicon, dan Windows x86_64 melalui CircleCI
+pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow itu.
+[Workflow CircleCI](https://app.circleci.com/workflow/c5288faf-d708-42e3-a786-2bd2865eacc2)
+
 ## Fase 0 — Fondasi (SELESAI)
 - [x] Struktur workspace, lapisan, CI, lint
 - [x] `protocol`: Op/Event/Error/Message/Attachment
@@ -140,7 +144,8 @@ OS-spesifik baru dicentang setelah CI hijau di ubuntu, macOS, dan Windows (`docs
   - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
 
 ## Fase 5 — Rilis & kualitas
-- [ ] Uji manual lintas OS lengkap (`docs/PLATFORMS.md` §4) dan CI hijau 3 OS sebagai syarat rilis
+- [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`
+- [ ] Selesaikan uji manual lintas OS (`docs/PLATFORMS.md` §4) dan konfirmasi CI tiga OS pada commit rilis
 - [ ] Workflow rilis (binary per OS, Homebrew/AUR), `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`
 - [ ] Harness evaluasi dengan model sungguhan (`evals/`)
 - [ ] JSON Schema untuk config; tes snapshot prompt; peningkatan estimasi token
