@@ -1,13 +1,15 @@
-//! Akar proyek terdekat untuk permintaan yang membutuhkan konteks repo.
+//! Closest project root for requests that need repository context.
 use loom_protocol::{LoomError, Result};
 use std::path::{Path, PathBuf};
 
 pub fn nearest_project(directory: &Path) -> Result<PathBuf> {
     let directory = directory.canonicalize().map_err(|error| {
-        LoomError::Config(format!("direktori workspace tidak tersedia: {error}"))
+        LoomError::Config(format!("workspace directory is unavailable: {error}"))
     })?;
     if !directory.is_dir() {
-        return Err(LoomError::Config("workspace harus berupa direktori".into()));
+        return Err(LoomError::Config(
+            "the workspace must be a directory".into(),
+        ));
     }
     Ok(directory
         .ancestors()

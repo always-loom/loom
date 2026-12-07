@@ -40,8 +40,9 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
-| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 6 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, dan `/doctor` | 36 |
+| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 3 |
+| Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 39 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
@@ -50,7 +51,7 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 | Infrastruktur | `.github/workflows/ci.yml`, `justfile`, `rustfmt.toml`, `.gitattributes`, `scripts/` | CI native 3 OS + cross-check; crate provider dikecualikan dari cross-check karena backend TLS berbasis C | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **478 tes** lulus di Linux setelah implementasi fase 4.6 dan 4.7.
+Total: **480 tes** lulus di Linux setelah penambahan input stdin dan pintasan kirim prompt TUI.
 `just check` (fmt, clippy `-D warnings`, dan tes workspace) lulus dengan Rust 1.100.1.
 Security menambah sembilan tes untuk konfigurasi, pemindaian kredensial, audit paralel,
 penolakan tool saat audit gagal, dan pembatasan biaya pada resume, subagent, serta fallback.
@@ -113,12 +114,11 @@ keputusan pemilik, sedangkan roadmap 1.2 selesai berdasarkan tes dan cross-check
 dijalankan dalam sesi ini dan perilaku native macOS/Windows belum diverifikasi. Roadmap 1.8 sudah diuji lokal,
 termasuk menulis file sungguhan dengan provider mock dan approval runtime, tetapi menunggu CI native tiga OS.
 
-## Masih stub (satu baris `//! TODO`)
+## Modul yang dilengkapi
 
-Contoh modul yang belum dikerjakan:
-`provider/{gemini,ollama}`,
-`config/keybinds.rs`,
-modul pendukung di `frontends/exec`, serta crate ekstensibilitas lain.
+Adapter Gemini dan Ollama terhubung ke router. Tool `todo`, `read_media`, `web_fetch`,
+dan `web_search` terdaftar melalui Core. CLI menyediakan `loom setup`, `loom resume`,
+dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 
 ## Celah yang sudah diketahui
 
@@ -128,7 +128,8 @@ modul pendukung di `frontends/exec`, serta crate ekstensibilitas lain.
 - ACP mendukung prompt teks di workspace proses. Setup server MCP tetap memakai konfigurasi Loom.
   Gateway menerima perintah teks dalam mode Plan. [Panduan integrasi](CONFIG.md#integrasi-fase-46-dan-47)
 
-- Core kini merakit adapter Anthropic/OpenAI-compatible dari konfigurasi; model/provider yang tidak tersedia menghasilkan error sebelum sesi dimulai.
+- Core merakit adapter Anthropic, OpenAI-compatible, Gemini, dan Ollama dari konfigurasi. Model
+  atau provider yang tidak tersedia menghasilkan error sebelum sesi dimulai.
 - Retry mencakup request sampai respons HTTP berhasil diterima; error yang terjadi setelah SSE mulai dikirim diteruskan ke stream dan tidak memulai ulang respons parsial.
 - `LoomError` belum punya varian `Io`/`Parse`; tambahkan bila diperlukan.
 - `estimate_tokens` hanya heuristik; ganti/pelengkap dengan hitungan token dari provider bila tersedia.

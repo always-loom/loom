@@ -15,6 +15,6 @@ pub enum Attachment {
     },
     /// Plain text extracted from a file, used when the model or provider cannot take the raw file.
     Text { filename: String, content: String },
-    /// File di disk, direferensikan lewat `@path`.
+    /// File on disk referenced by `@path`.
     File { path: PathBuf },
 }

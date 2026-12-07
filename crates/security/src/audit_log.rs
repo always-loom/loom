@@ -1,4 +1,4 @@
-//! Audit tool berbentuk JSON Lines dengan metadata yang diizinkan saja.
+//! JSON Lines audit log for tool calls containing only permitted metadata.
 
 use crate::secrets::SecretScanner;
 use loom_protocol::{LoomError, Result};

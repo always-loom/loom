@@ -1,4 +1,4 @@
-//! Klien LSP stdio untuk permintaan per dokumen.
+//! Stdio LSP client for document requests.
 use crate::{diagnostics, servers::Server, symbols::DOCUMENT_SYMBOL};
 use command_group::{AsyncCommandGroup, AsyncGroupChild};
 use loom_protocol::{LoomError, Result};
@@ -46,7 +46,7 @@ async fn query_with_launch(
         run(root, file, server, query, launch),
     )
     .await
-    .map_err(|_| lsp_error("server LSP melewati batas waktu"))?
+    .map_err(|_| lsp_error("LSP server timed out"))?
 }
 
 async fn run(
@@ -66,11 +66,13 @@ async fn run(
             .map_err(io_error)?
             .is_file()
     {
-        return Err(lsp_error("dokumen harus berupa file di dalam workspace"));
+        return Err(lsp_error(
+            "the document must be a file inside the workspace",
+        ));
     }
     let root_uri =
-        Url::from_directory_path(&root).map_err(|_| lsp_error("URI workspace tidak valid"))?;
-    let uri = Url::from_file_path(&path).map_err(|_| lsp_error("URI dokumen tidak valid"))?;
+        Url::from_directory_path(&root).map_err(|_| lsp_error("invalid workspace URI"))?;
+    let uri = Url::from_file_path(&path).map_err(|_| lsp_error("invalid document URI"))?;
     let mut bytes = Vec::new();
     tokio::fs::File::open(path)
         .await
@@ -80,10 +82,9 @@ async fn run(
         .await
         .map_err(io_error)?;
     if bytes.len() > MAX_MESSAGE / 4 {
-        return Err(lsp_error("dokumen LSP terlalu besar"));
+        return Err(lsp_error("LSP document is too large"));
     }
-    let source =
-        String::from_utf8(bytes).map_err(|_| lsp_error("dokumen LSP harus memakai UTF-8"))?;
+    let source = String::from_utf8(bytes).map_err(|_| lsp_error("LSP documents must use UTF-8"))?;
     let child = match launch {
         Some(launch) => {
             let runtime = tokio::runtime::Handle::current();
@@ -97,7 +98,7 @@ async fn run(
                 })
             })
             .await
-            .map_err(|_| lsp_error("launcher sandbox LSP berhenti"))??
+            .map_err(|_| lsp_error("LSP sandbox launcher stopped"))??
         }
         None => spawn(&root, &server.program, &server.args, false)?,
     };
@@ -108,14 +109,14 @@ async fn run(
             .inner()
             .stdin
             .take()
-            .ok_or_else(|| lsp_error("stdin LSP tidak tersedia"))?,
+            .ok_or_else(|| lsp_error("LSP server stdin is unavailable"))?,
         output: BufReader::new(
             child
                 .0
                 .inner()
                 .stdout
                 .take()
-                .ok_or_else(|| lsp_error("stdout LSP tidak tersedia"))?,
+                .ok_or_else(|| lsp_error("LSP server stdout is unavailable"))?,
         ),
     };
     let uri = uri.as_str();
@@ -154,7 +155,7 @@ async fn run(
             }
         },
     };
-    // Tetapkan batas singkat agar server yang mengabaikan shutdown tetap dihentikan.
+    // Use a short timeout so servers that ignore shutdown are still stopped.
     let _ = timeout(Duration::from_secs(2), async {
         rpc.send(json!({"method":"textDocument/didClose","params":doc}))
             .await?;
@@ -229,10 +230,10 @@ struct Rpc {
 impl Rpc {
     async fn send(&mut self, mut message: Value) -> Result<()> {
         message["jsonrpc"] = json!("2.0");
-        let body =
-            serde_json::to_vec(&message).map_err(|_| lsp_error("gagal menyandikan pesan LSP"))?;
+        let body = serde_json::to_vec(&message)
+            .map_err(|_| lsp_error("failed to encode the LSP message"))?;
         if body.len() > MAX_MESSAGE {
-            return Err(lsp_error("pesan LSP terlalu besar"));
+            return Err(lsp_error("LSP message is too large"));
         }
         let header = format!("Content-Length: {}\r\n\r\n", body.len());
         self.input
@@ -250,7 +251,7 @@ impl Rpc {
                 return message
                     .get("result")
                     .cloned()
-                    .ok_or_else(|| lsp_error("server menolak permintaan LSP"));
+                    .ok_or_else(|| lsp_error("the server rejected the LSP request"));
             }
         }
     }
@@ -279,7 +280,7 @@ async fn read_frame(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Resu
         let mut header = String::new();
         if headers.read_line(&mut header).await.map_err(io_error)? == 0 {
             return Err(lsp_error(
-                "server LSP menutup stream atau header terlalu besar",
+                "the LSP server closed the stream or the header is too large",
             ));
         }
         if header == "\r\n" {
@@ -288,7 +289,7 @@ async fn read_frame(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Resu
         if let Some((name, value)) = header.split_once(':') {
             if name.eq_ignore_ascii_case("Content-Length") {
                 if length.is_some() {
-                    return Err(lsp_error("header Content-Length berulang"));
+                    return Err(lsp_error("duplicate Content-Length header"));
                 }
                 length = value.trim().parse::<usize>().ok();
             }
@@ -296,10 +297,10 @@ async fn read_frame(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Resu
     }
     let length = length
         .filter(|length| *length <= MAX_MESSAGE)
-        .ok_or_else(|| lsp_error("Content-Length LSP tidak valid"))?;
+        .ok_or_else(|| lsp_error("invalid LSP Content-Length"))?;
     let mut body = vec![0; length];
     reader.read_exact(&mut body).await.map_err(io_error)?;
-    serde_json::from_slice(&body).map_err(|_| lsp_error("payload LSP bukan JSON valid"))
+    serde_json::from_slice(&body).map_err(|_| lsp_error("the LSP payload is not valid JSON"))
 }
 
 fn io_error(error: std::io::Error) -> LoomError {

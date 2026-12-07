@@ -1,4 +1,4 @@
-//! Hasil diagnostik per dokumen.
+//! Diagnostics for a single document.
 use serde_json::Value;
 
 pub(crate) fn published(message: &Value, uri: &str) -> Option<Value> {
@@ -43,15 +43,15 @@ impl Tool for LspDiagnosticsTool {
     }
 
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
-        let args: Args = serde_json::from_value(arguments)
-            .map_err(|_| tool_error("argumen path tidak valid"))?;
+        let args: Args =
+            serde_json::from_value(arguments).map_err(|_| tool_error("invalid path argument"))?;
         let path = resolve_existing_path(context, &args.path, NAME).await?;
-        let server = for_file(&path).ok_or_else(|| tool_error("ekstensi file belum didukung"))?;
+        let server = for_file(&path).ok_or_else(|| tool_error("unsupported file extension"))?;
         let executable = which::which(&server.program)
-            .map_err(|_| tool_error("language server tidak tersedia di PATH"))?;
+            .map_err(|_| tool_error("language server is not available on PATH"))?;
         let program = executable
             .canonicalize()
-            .map_err(|_| tool_error("path language server tidak tersedia"))?;
+            .map_err(|_| tool_error("language server path is unavailable"))?;
         let args = server
             .args
             .iter()
@@ -73,7 +73,7 @@ impl Tool for LspDiagnosticsTool {
             result = query_sandboxed(context.workspace_root(), &path, &server, Query::Diagnostics, launch) => result?,
         };
         let mut text =
-            serde_json::to_string(&result).map_err(|_| tool_error("hasil LSP tidak valid"))?;
+            serde_json::to_string(&result).map_err(|_| tool_error("invalid LSP result"))?;
         let limit = context.max_output_bytes();
         let truncated = text.len() > limit;
         if truncated {

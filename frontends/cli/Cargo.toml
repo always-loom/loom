@@ -10,11 +10,15 @@ workspace = true
 [dependencies]
 clap = { workspace = true }
 loom-core = { workspace = true }
+loom-exec = { path = "../exec" }
 loom-installer = { workspace = true }
 loom-marketplace = { workspace = true }
 loom-mcp = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
+reqwest = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = { workspace = true, features = ["rt"] }

@@ -1,4 +1,4 @@
-//! Tool untuk mengusulkan catatan permanen yang ditinjau pengguna.
+//! Tool for proposing persistent notes for user review.
 
 use crate::store::{MemoryStore, MAX_NOTE_BYTES};
 use async_trait::async_trait;

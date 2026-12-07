@@ -1,4 +1,4 @@
-//! Gateway Telegram dan Discord dengan allowlist dan sesi Plan per permintaan.
+//! Telegram and Discord gateway with allowlists and a Plan session per request.
 mod transport;
 
 use loom_core::{Core, CoreBuilder};
@@ -9,14 +9,14 @@ use loom_protocol::{
 use std::{error::Error, time::Duration};
 use transport::Transport;
 
-const FAILED: &str = "Loom gagal menyelesaikan permintaan.";
+const FAILED: &str = "Loom could not complete the request.";
 const MAX_REPLY: usize = 16_000;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mode = std::env::args()
         .nth(1)
-        .ok_or("gunakan loom-gateway telegram|discord")?;
+        .ok_or("Usage: loom-gateway telegram|discord")?;
     let transport = Transport::from_env(&mode)?;
     let core = CoreBuilder::discover()?.build()?;
     tokio::select! {
@@ -34,7 +34,7 @@ async fn run(mut transport: Transport, core: &Core) -> Result<(), transport::Api
                     let answer = answer(core, prompt).await.unwrap_or_else(|| FAILED.into());
                     if let Err(error) = transport.reply(&answer).await {
                         if let Some(delay) = error.retry_delay() {
-                            eprintln!("gateway gagal mengirim balasan: {error}");
+                            eprintln!("gateway failed to send a reply: {error}");
                             tokio::time::sleep(delay).await;
                         } else {
                             return Err(error);
@@ -47,7 +47,7 @@ async fn run(mut transport: Transport, core: &Core) -> Result<(), transport::Api
                 let Some(delay) = error.retry_delay() else {
                     return Err(error);
                 };
-                eprintln!("gateway gagal menjemput pesan: {error}");
+                eprintln!("gateway failed to fetch messages: {error}");
                 tokio::time::sleep(delay).await;
             }
         }

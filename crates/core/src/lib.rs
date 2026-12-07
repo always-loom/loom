@@ -20,9 +20,7 @@ use loom_clipboard::{
     osc52,
 };
 use loom_commands::{expand_arguments, parse_invocation, CommandIndex, CommandRoot};
-use loom_config::{
-    env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting, TuiConfig,
-};
+use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting};
 use loom_hooks::HookRunner;
 use loom_mcp::{McpManager, McpProvider};
 use loom_memory::{store::MemoryStore, writer::MemoryTool};
@@ -59,6 +57,7 @@ pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
+pub use loom_config::{keybinds::SubmitKey, TuiConfig};
 pub use loom_git as git;
 pub use loom_lsp as lsp;
 pub use loom_memory::store::MemoryNote;
@@ -485,7 +484,7 @@ impl Core {
         .await
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
 
-        tracing::debug!(session_id = %session_id, "Sesi runtime baru");
+        tracing::debug!(session_id = %session_id, "New runtime session");
         Ok(CoreSession {
             session_id,
             route,
@@ -636,7 +635,7 @@ impl loom_acp::server::SessionFactory for Core {
 pub async fn serve_acp(core: Arc<Core>) -> Result<()> {
     loom_acp::server::serve(core)
         .await
-        .map_err(|error| LoomError::Internal(format!("koneksi ACP gagal: {error}")))
+        .map_err(|error| LoomError::Internal(format!("ACP connection failed: {error}")))
 }
 
 fn sandbox_policy(setting: SandboxSetting) -> SandboxPolicy {
@@ -655,7 +654,7 @@ fn sandbox_setting_label(setting: SandboxSetting) -> &'static str {
     }
 }
 
-/// Periksa server MCP aktif dan peringatkan bila sandbox dimatikan penuh.
+/// Check active MCP servers and warn if sandboxing is disabled.
 fn mcp_doctor_checks(config: &Config, workspace: &Path) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
     let os = Os::current();
@@ -814,22 +813,55 @@ impl CoreBuilder {
         Ok(Arc::new(index))
     }
 
-    /// Direktori data pengguna (`LOOM_HOME`), bila dapat ditentukan.
+    /// User data directory (`LOOM_HOME`), when available.
     pub fn data_home(&self) -> Option<&Path> {
         self.data_home.as_deref()
     }
 
-    /// Configurasi server MCP berdasarkan nama, untuk perintah seperti login.
+    /// Look up an MCP server configuration by name for commands such as login.
     pub fn mcp_server(&self, name: &str) -> Option<&loom_config::McpServerConfig> {
         self.config.mcp.servers.get(name)
     }
 
-    /// Daftar tool yang sudah terdaftar, termasuk custom tool dari konfigurasi.
+    /// List registered tools, including custom tools from configuration.
     pub fn tool_registry(&self) -> Result<Arc<ToolRegistry>> {
         let skills = self.skills_index()?;
         let memory = self.configured_memory()?;
         Ok(Arc::new(
             self.registry_with_skills(skills, memory.as_ref())?,
+        ))
+    }
+
+    fn secret_scanner(&self) -> Result<Arc<SecretScanner>> {
+        let integration_secrets: Vec<String> = [
+            "LOOM_SERVER_TOKEN",
+            "LOOM_TELEGRAM_BOT_TOKEN",
+            "LOOM_DISCORD_BOT_TOKEN",
+            loom_tools::web_search::BRAVE_API_KEY_ENV,
+            loom_tools::web_search::FIRECRAWL_API_KEY_ENV,
+        ]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
+        Ok(Arc::new(
+            SecretScanner::new()?.with_known_secrets(
+                self.config
+                    .providers
+                    .values()
+                    .filter_map(|provider| provider.api_key())
+                    .chain(
+                        self.config
+                            .mcp
+                            .servers
+                            .values()
+                            .filter_map(|server| server.bearer_token()),
+                    )
+                    .chain(
+                        integration_secrets
+                            .iter()
+                            .flat_map(|value| [value.as_str(), value.trim()]),
+                    ),
+            ),
         ))
     }
 
@@ -839,6 +871,13 @@ impl CoreBuilder {
         memory: Option<&MemoryStore>,
     ) -> Result<ToolRegistry> {
         let mut registry = ToolRegistry::with_skills(skills)?;
+        registry.register(loom_tools::todo::TodoTool)?;
+        registry.register(loom_tools::read_media::ReadMediaTool)?;
+        let scanner = self.secret_scanner()?;
+        registry.register(loom_tools::web_fetch::WebFetchTool(Arc::clone(&scanner)))?;
+        if let Some(search) = loom_tools::web_search::WebSearchTool::from_env(scanner)? {
+            registry.register(search)?;
+        }
         if std::env::var("LOOM_LSP_TOOLS").as_deref() == Ok("1") {
             registry.register(loom_lsp::diagnostics::LspDiagnosticsTool)?;
         }
@@ -869,7 +908,7 @@ impl CoreBuilder {
         })
     }
 
-    /// Tambahkan custom tool ke registry yang sudah ada; nama harus unik.
+    /// Add custom tools to the existing registry. Tool names must be unique.
     pub fn register_custom_tools(
         registry: ToolRegistry,
         tools: &[loom_config::CustomToolConfig],
@@ -927,7 +966,7 @@ impl CoreBuilder {
         }
     }
 
-    /// Periksa ketersediaan kredensial tanpa mengekspos nilainya.
+    /// Check credential availability without exposing credential values.
     pub fn auth_status(&self) -> Vec<AuthStatus> {
         let mut statuses = self
             .config
@@ -1029,16 +1068,17 @@ impl CoreBuilder {
 
         let active_auth = self.auth_status().into_iter().find(|status| status.active);
         let (status, detail) = match active_auth {
-            Some(auth) if auth.configured => {
-                (CheckStatus::Pass, "kredensial provider tersedia".into())
-            }
+            Some(auth) if auth.configured => (
+                CheckStatus::Pass,
+                "provider credentials are available".into(),
+            ),
             Some(auth) if auth.optional => (
                 CheckStatus::Pass,
                 "local provider does not require an API key".into(),
             ),
             Some(auth) if auth.keyring => (
                 CheckStatus::Warning,
-                "kredensial provider belum tersedia; periksa keyring dengan loom auth".into(),
+                "provider credentials are unavailable. Check the keyring with loom auth".into(),
             ),
             Some(auth) => (
                 CheckStatus::Warning,
@@ -1115,7 +1155,7 @@ impl CoreBuilder {
 
     fn provider_configured(&self, id: &str) -> bool {
         self.config.providers.get(id).is_some_and(|provider| {
-            matches!(id, "anthropic" | "openai" | "ollama")
+            matches!(id, "anthropic" | "openai" | "ollama" | "gemini")
                 || (id == "openai-compatible" && provider.base_url.is_some())
                 || provider.base_url.is_some()
         })
@@ -1189,32 +1229,9 @@ impl CoreBuilder {
             ))))?;
         }
         let tools = Arc::new(registry);
-        let integration_secrets: Vec<String> = [
-            "LOOM_SERVER_TOKEN",
-            "LOOM_TELEGRAM_BOT_TOKEN",
-            "LOOM_DISCORD_BOT_TOKEN",
-        ]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .collect();
-        let scanner = Arc::new(
-            SecretScanner::new()?.with_known_secrets(
-                self.config
-                    .providers
-                    .values()
-                    .filter_map(|provider| provider.api_key())
-                    .chain(
-                        self.config
-                            .mcp
-                            .servers
-                            .values()
-                            .filter_map(|server| server.bearer_token()),
-                    )
-                    .chain(integration_secrets.iter().map(String::as_str)),
-            ),
-        );
+        let scanner = self.secret_scanner()?;
         loom_logging::setup::init(Arc::clone(&scanner));
-        tracing::debug!("Core Loom siap merakit layanan workspace");
+        tracing::debug!("Loom Core is ready to initialize workspace services");
         let audit_log = data_home
             .as_deref()
             .filter(|_| self.config.security.audit_log)
@@ -1515,6 +1532,8 @@ fn skips_workspace_snapshot(tool: &str) -> bool {
             | "skill"
             | "web_search"
             | "web_fetch"
+            | "read_media"
+            | "todo"
             | "lsp_diagnostics"
             | "checkpoint"
             | "memory"

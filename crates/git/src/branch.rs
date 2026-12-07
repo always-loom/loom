@@ -1,4 +1,4 @@
-//! Daftar dan pembuatan branch.
+//! List and create branches.
 use crate::run;
 use loom_protocol::{LoomError, Result};
 use std::path::Path;
@@ -9,7 +9,7 @@ pub async fn list(root: &Path) -> Result<String> {
 
 pub async fn create(root: &Path, name: &str) -> Result<String> {
     if name.starts_with(['-', '@']) || name.trim().is_empty() {
-        return Err(LoomError::Config("nama branch tidak valid".into()));
+        return Err(LoomError::Config("invalid branch name".into()));
     }
     run(root, "git", &["switch", "-c", name]).await
 }

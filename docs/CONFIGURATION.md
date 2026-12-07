@@ -4,6 +4,12 @@ Loom memuat konfigurasi global dari `~/.loom/config.toml`, konfigurasi proyek da
 `./loom.toml`, dan environment proyek dari `./.env`. `LOOM_HOME` dapat mengganti direktori
 global di semua OS.
 
+Jalankan `loom setup` untuk membuat `loom.toml` dengan Ollama dan model `llama3.2`,
+atau tentukan ID yang sudah tersedia di Ollama melalui `loom setup --model <id>`.
+Berkas yang sudah ada dipertahankan. `loom resume` menampilkan sesi tersimpan di
+workspace dan `loom resume <id>` membukanya di REPL. `loom update` memeriksa versi
+rilis stabil GitHub dan menampilkan tautan rilis untuk pembaruan manual.
+
 ## Presedensi
 
 Nilai digabung bertingkat dengan urutan dari prioritas rendah ke tinggi:
@@ -51,10 +57,11 @@ diketahui; Loom tidak mengisi harga model secara otomatis. API key tidak ditulis
 `api_key_env` menunjuk ke nama variabel yang nilainya diambil dari `.env` atau environment
 proses. Debug konfigurasi meredaksi nilainya.
 
-Adapter bawaan: `anthropic` memakai Anthropic Messages; `openai` memakai endpoint
-OpenAI; `ollama` memakai endpoint lokal `http://localhost:11434/v1` bila `base_url`
-tidak diisi; `openai-compatible` dan provider kustom memakai protokol kompatibel
-OpenAI dan memerlukan `base_url`.
+Adapter `anthropic` memakai Anthropic Messages. Adapter `openai` memakai endpoint OpenAI.
+Adapter `gemini` memakai endpoint OpenAI-compatible Gemini dan memerlukan API key,
+misalnya melalui `api_key_env = "GEMINI_API_KEY"` di `[providers.gemini]`.
+Adapter `ollama` memakai `http://localhost:11434/v1` secara bawaan. Provider
+`openai-compatible` dan provider kustom memerlukan `base_url`.
 
 Setiap entri `[models.<id>]` memerlukan `provider`. `context_window` dan `max_output` memiliki
 default konservatif, dan keduanya harus lebih besar dari nol dengan `max_output` tidak melebihi
@@ -138,6 +145,29 @@ Berkas tanpa `version` dimigrasikan dari versi 0 ke versi 1 saat dimuat. Versi y
 ditolak dengan pesan untuk memperbarui Loom. Berkas yang tidak ada dianggap opsional; TOML
 yang rusak, versi tidak valid, profil/model yang tidak ditemukan, dan nilai yang tidak valid
 dilaporkan sebagai error konfigurasi.
+
+## Tool sesi dan web
+
+`todo` menyimpan daftar tugas di memori selama sesi agent aktif. Daftarnya kosong
+ketika sesi dibuka kembali. `read_media` mengekstrak teks dari PDF, Word, spreadsheet,
+CSV, dan berkas teks yang dapat dibaca sesuai kebijakan workspace.
+
+Tool `web_fetch` dan `web_search` memerlukan sandbox `full`. `web_fetch` hanya
+mengambil teks atau JSON melalui HTTPS di port 443, menolak tujuan DNS nonpublik,
+dan berhenti saat server meminta pengalihan.
+
+`web_search` memakai API pencarian melalui environment proses. Browser pengguna
+bebas dipilih.
+
+| Provider | API key | Pilihan eksplisit |
+| --- | --- | --- |
+| Brave Search | `BRAVE_SEARCH_API_KEY` | `LOOM_WEB_SEARCH_PROVIDER=brave` |
+| Firecrawl Search | `FIRECRAWL_API_KEY` | `LOOM_WEB_SEARCH_PROVIDER=firecrawl` |
+
+Jika pilihan provider kosong, Loom memilih Brave saat key Brave tersedia dan
+memilih Firecrawl saat hanya key Firecrawl yang tersedia. Tool absen jika kedua
+key kosong. Pilihan eksplisit memerlukan key provider tersebut. Setiap kueri
+dikirim hanya ke provider terpilih. [Dokumentasi Firecrawl Search](https://docs.firecrawl.dev/api-reference/endpoint/search)
 
 ## Sandbox dan server MCP
 
@@ -356,8 +386,10 @@ path lokal tidak. `npx` membutuhkan Node/npm dan `tar`; git memerlukan Git di `P
 - `loom auth` melaporkan ketersediaan kredensial tanpa menampilkan nilainya. Subperintah
   `store`, `login`, dan `remove` mengelola entri keyring OS.
 - `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
-- `loom exec "tugas" --output-format json|stream-json` menjalankan satu turn; tanpa format, keluaran
-  berupa teks. `stream-json` mengirim event satu objek per baris.
+- `loom exec "tugas"` dan `loom-exec "tugas"` menjalankan satu turn. Gunakan
+  `loom exec --stdin --output-format stream-json < tugas.txt` untuk prompt multiline UTF-8
+  dengan batas 1 MiB. Keluaran bisa berupa teks, `json`, atau `stream-json`.
+  Saat stdin berasal dari pipe atau file, permintaan persetujuan tool ditolak otomatis.
 - `loom memory list` menampilkan ID dan isi catatan workspace aktif, dari yang terbaru.
   `loom memory forget <id>` menghapus catatan dari memori. Salinan yang sudah tersimpan dalam
   riwayat sesi mengikuti aturan penyimpanan sesi.

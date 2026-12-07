@@ -1,4 +1,4 @@
-//! Pilihan executable dan bahasa untuk dokumen LSP.
+//! Select a language server executable and language for a document.
 use std::{ffi::OsString, path::Path};
 
 pub struct Server {

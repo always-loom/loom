@@ -5,15 +5,20 @@ mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
 mod mcp_cmd;
-mod output;
 mod plugin_cmd;
+mod resume_cmd;
+mod setup_cmd;
 mod skill_cmd;
 mod tools_cmd;
+mod update_cmd;
 
 use clap::{Parser, Subcommand};
 use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
+use loom_exec::{
+    output::{self, OutputFormat},
+    ExecArgs,
+};
 use loom_protocol::{LoomError, Result};
-use output::OutputFormat;
 use std::{
     io::{self, Write},
     process::ExitCode,
@@ -29,26 +34,29 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Run one task and then exit.
-    Exec {
-        /// Task for the agent to complete.
-        task: String,
-        /// Output format: text, json, or stream-json.
-        #[arg(long, value_enum, default_value = "text")]
-        output_format: OutputFormat,
+    Exec(ExecArgs),
+    /// Create an initial loom.toml for a local Ollama model.
+    Setup {
+        #[arg(long, default_value = "llama3.2")]
+        model: String,
     },
+    /// Check for the latest stable release.
+    Update,
+    /// List saved sessions or resume one by ID.
+    Resume { id: Option<String> },
     /// Show credential status without printing values.
     Auth {
         #[command(subcommand)]
         command: Option<auth_cmd::AuthCommand>,
     },
-    /// Jalankan protokol ACP untuk integrasi IDE melalui stdin/stdout.
+    /// Run ACP over stdin and stdout for IDE integration.
     Acp,
-    /// Periksa status, branch, commit staged, atau buka pull request.
+    /// Check Git status, manage branches, commit staged changes, or open a pull request.
     Git {
         #[command(subcommand)]
         command: GitCommand,
     },
-    /// Ambil diagnostik atau simbol dokumen dari server LSP lokal.
+    /// Get document diagnostics or symbols from a local LSP server.
     Lsp {
         #[arg(value_enum)]
         query: LspQuery,
@@ -64,7 +72,7 @@ enum Command {
     Config,
     /// Check configuration and runtime capabilities.
     Doctor,
-    /// Login/logout OAuth untuk server MCP remote.
+    /// Sign in to or out of a remote MCP server with OAuth.
     Mcp {
         #[command(subcommand)]
         command: mcp_cmd::McpCommand,
@@ -143,21 +151,20 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<ExitCode> {
     match Cli::parse().command {
-        Some(Command::Exec {
-            task,
-            output_format,
-        }) => {
-            if task.trim().is_empty() {
-                return Err(LoomError::Config("task must not be empty".into()));
-            }
+        Some(Command::Exec(args)) => args.execute().await,
+        Some(Command::Setup { model }) => {
+            setup_cmd::run(&current_dir()?, &model)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Update) => {
+            update_cmd::run().await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Resume { id }) => {
             let core = CoreBuilder::discover()?.build()?;
-            let session = core.new_session(Some(task.clone())).await?;
-            let mut events = session.handle().subscribe();
-            let outcome = output::run_turn(&session, &mut events, &task, output_format).await?;
-            if outcome.succeeded() {
-                Ok(ExitCode::SUCCESS)
-            } else {
-                Ok(ExitCode::FAILURE)
+            match resume_cmd::select(&core, id.as_deref()).await? {
+                Some(session) => run_session(&core, session).await,
+                None => Ok(ExitCode::SUCCESS),
             }
         }
         Some(Command::Auth { command }) => {
@@ -208,11 +215,11 @@ async fn run() -> Result<ExitCode> {
                     language: language
                         .or_else(|| detected.map(|server| server.language))
                         .ok_or_else(|| {
-                            LoomError::Config("tentukan --language untuk ekstensi ini".into())
+                            LoomError::Config("specify --language for this extension".into())
                         })?,
                 },
                 None => detected.ok_or_else(|| {
-                    LoomError::Config("tentukan --server dan --language untuk ekstensi ini".into())
+                    LoomError::Config("specify --server and --language for this extension".into())
                 })?,
             };
             let query = match query {
@@ -226,7 +233,7 @@ async fn run() -> Result<ExitCode> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&result)
-                    .map_err(|_| LoomError::Internal("gagal menyandikan hasil LSP".into()))?
+                    .map_err(|_| LoomError::Internal("failed to encode the LSP results".into()))?
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -297,12 +304,19 @@ async fn run() -> Result<ExitCode> {
 
 fn current_dir() -> Result<std::path::PathBuf> {
     std::env::current_dir()
-        .map_err(|error| LoomError::Config(format!("direktori kerja tidak tersedia: {error}")))
+        .map_err(|error| LoomError::Config(format!("working directory is unavailable: {error}")))
 }
 
 async fn run_repl() -> Result<ExitCode> {
     let core = CoreBuilder::discover()?.build()?;
-    let mut session = core.new_session(None).await?;
+    let session = core.new_session(None).await?;
+    run_session(&core, session).await
+}
+
+async fn run_session(
+    core: &loom_core::Core,
+    mut session: loom_core::CoreSession,
+) -> Result<ExitCode> {
     let mut events = session.handle().subscribe();
 
     println!("Loom — enter a task; use /exit to quit.");
@@ -448,6 +462,8 @@ mod tests {
             "stream-json"
         ])
         .is_ok());
+        assert!(Cli::try_parse_from(["loom", "exec", "--stdin"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "exec", "task", "--stdin"]).is_err());
         assert!(Cli::try_parse_from(["loom", "auth"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "config"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "doctor"]).is_ok());

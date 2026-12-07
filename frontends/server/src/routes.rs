@@ -1,4 +1,4 @@
-//! Endpoint kesehatan dan upgrade WebSocket.
+//! Health and WebSocket upgrade endpoints.
 use crate::{auth_middleware, events};
 use axum::{
     extract::{State, WebSocketUpgrade},

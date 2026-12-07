@@ -1,8 +1,8 @@
-//! Normalisasi penggunaan token cache dari respons streaming provider.
+//! Normalize cached token usage from provider streams.
 
 use loom_protocol::TokenUsage;
 
-/// Snapshot usage kumulatif bisa mengulang atau menghilangkan sebagian field.
+/// Cumulative usage snapshots may repeat or omit some fields.
 #[derive(Default)]
 pub(crate) struct CumulativeUsage {
     reported: TokenUsage,
@@ -29,7 +29,7 @@ impl CumulativeUsage {
     }
 }
 
-/// OpenAI memasukkan token cache ke dalam total prompt. Pecah menjadi kategori billing Loom.
+/// OpenAI includes cached tokens in the prompt total. Split it into Loom billing categories.
 pub(crate) fn partition_usage(
     prompt_tokens: u32,
     output_tokens: u32,

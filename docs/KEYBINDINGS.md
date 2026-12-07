@@ -119,10 +119,12 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
   3. Gagal semua → toast jelas + tawarkan simpan ke file.
 - Selalu tampilkan hasil ("Tersalin via native/osc52"). Di Linux X11 proses pemilik clipboard harus tetap hidup (TUI jangka panjang aman; `exec` tidak menyalin).
 
-## 8. Keybinding default (bisa diubah di config)
+## 8. Keybinding TUI
 
 | Aksi | Tombol | Catatan |
 |---|---|---|
+| Kirim prompt | `Ctrl+Enter` | dapat diubah melalui `tui.submit_key` |
+| Tambah baris | `Enter` | |
 | Interupsi / salin | `Ctrl+C` | salin bila ada seleksi; 2x untuk keluar |
 | Paste | `Ctrl+V` + paste bawaan terminal | lihat §4 |
 | Paste gambar | `Alt+V`, `/paste-image` | |
@@ -132,6 +134,17 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
 | Picker model | `/model`, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif |
 | Picker sesi / resume | `/resume`, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan |
+
+Ubah pintasan kirim prompt melalui konfigurasi global atau proyek.
+
+```toml
+[tui]
+submit_key = "alt+enter"
+```
+
+Pilihan yang tersedia adalah `ctrl+enter`, `alt+enter`, dan `ctrl+shift+enter`.
+Terminal perlu dapat membedakan kombinasi yang dipilih. Picker tetap memakai
+`Enter` untuk memilih.
 
 Opsional: bila `supports_keyboard_enhancement` benar, aktifkan protokol keyboard kitty agar `Ctrl+Shift+C/V` dan modifier lain
 terbedakan. **Jangan bergantung padanya.**

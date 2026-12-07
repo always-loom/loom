@@ -1,4 +1,4 @@
-//! Aturan pengecualian untuk indeks workspace.
+//! Ignore rules for the workspace index.
 use ::ignore::{Walk, WalkBuilder};
 use std::path::Path;
 

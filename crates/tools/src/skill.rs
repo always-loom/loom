@@ -115,22 +115,22 @@ mod tests {
     #[tokio::test]
     async fn loads_skill_body_by_exact_name() {
         let temp = TempDir::new();
-        write_skill(temp.path(), "contoh", "Body untuk contoh.", false);
+        write_skill(temp.path(), "example", "Example body.", false);
         let tool = SkillTool::new(Arc::new(index_for(temp.path())));
 
         let output = tool
-            .execute(json!({"name": "contoh"}), &context(temp.path()))
+            .execute(json!({"name": "example"}), &context(temp.path()))
             .await
             .unwrap();
 
-        assert_eq!(output.text, "Body untuk contoh.");
+        assert_eq!(output.text, "Example body.");
         assert!(!output.truncated);
     }
 
     #[tokio::test]
     async fn rejects_unknown_name_and_lists_available_skills() {
         let temp = TempDir::new();
-        write_skill(temp.path(), "contoh", "Body.", false);
+        write_skill(temp.path(), "example", "Body.", false);
         let tool = SkillTool::new(Arc::new(index_for(temp.path())));
 
         let error = tool
@@ -140,7 +140,7 @@ mod tests {
 
         let message = error.to_string();
         assert!(message.contains("unknown skill 'missing'"), "{message}");
-        assert!(message.contains("contoh"), "{message}");
+        assert!(message.contains("example"), "{message}");
     }
 
     #[tokio::test]
@@ -164,7 +164,7 @@ mod tests {
 
         let error = tool
             .execute(
-                json!({"name": "contoh", "extra": true}),
+                json!({"name": "example", "extra": true}),
                 &context(temp.path()),
             )
             .await
@@ -179,7 +179,7 @@ mod tests {
         assert!(empty.get("skill").is_none());
 
         let temp = TempDir::new();
-        write_skill(temp.path(), "contoh", "Body.", false);
+        write_skill(temp.path(), "example", "Body.", false);
         let index = index_for(temp.path());
         let registry = ToolRegistry::with_skills(Arc::new(index)).unwrap();
         assert!(registry.get("skill").is_some());

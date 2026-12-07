@@ -63,6 +63,7 @@ pub struct AgentRunner {
     memory: Option<MemoryStore>,
     subagents: Option<Arc<SubagentManager>>,
     tool_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
+    todos: loom_tools::todo::TodoList,
 }
 
 impl AgentRunner {
@@ -104,10 +105,11 @@ impl AgentRunner {
             memory: None,
             subagents: Some(subagents),
             tool_approval_handler: None,
+            todos: loom_tools::todo::TodoList::default(),
         })
     }
 
-    /// Aktifkan hook dari orkestrasi (tanpa hook, `None` memotong jalur ini).
+    /// Enable orchestration hooks. `None` skips hook execution.
     pub fn with_hooks(mut self, hooks: Option<Arc<dyn HookObserver>>) -> Self {
         if let Some(manager) = self.subagents.as_mut() {
             if let Some(manager) = Arc::get_mut(manager) {
@@ -118,13 +120,13 @@ impl AgentRunner {
         self
     }
 
-    /// Nonaktifkan subagent, dipakai saat menjalankan subagent itu sendiri.
+    /// Disable subagents when running a subagent.
     pub fn without_subagents(mut self) -> Self {
         self.subagents = None;
         self
     }
 
-    /// Ganti batas paralel, worktree default, dan kebijakan simpan worktree.
+    /// Set the concurrency limit, default worktree, and worktree retention policy.
     pub fn with_subagent_config(mut self, settings: SubagentConfig) -> Result<Self> {
         let manager = SubagentManager::new(
             Arc::clone(&self.provider),
@@ -138,13 +140,13 @@ impl AgentRunner {
         Ok(self)
     }
 
-    /// Ganti handler approval yang dipakai tool subagent.
+    /// Set the approval handler used by subagent tools.
     pub fn with_tool_approval_handler(mut self, handler: Arc<dyn ToolApprovalHandler>) -> Self {
         self.tool_approval_handler = Some(handler);
         self
     }
 
-    /// Aktifkan tool dari server MCP pada mode Build.
+    /// Enable MCP server tools in Build mode.
     pub fn with_mcp(mut self, mcp: Arc<dyn McpProvider>) -> Self {
         self.mcp = Some(mcp);
         self
@@ -457,7 +459,7 @@ impl AgentRunner {
         }
         let (content, outcome) = match result {
             Ok(output) if output.truncated => (
-                format!("{}\n[output dipotong]", output.text),
+                format!("{}\n[output truncated]", output.text),
                 ToolOutcome::Succeeded,
             ),
             Ok(output) => (output.text, ToolOutcome::Succeeded),
@@ -930,7 +932,8 @@ impl AgentRunner {
                 .with_sandbox_policy(self.config.sandbox_policy)
                 .with_permission_manager(self.permissions.clone())
                 .with_approval_handler(approval_handler.clone())
-                .with_task_approval_handler(Some(approval_handler)),
+                .with_task_approval_handler(Some(approval_handler))
+                .with_todos(self.todos.clone()),
         )
     }
 }
@@ -1016,7 +1019,7 @@ impl McpApprovalHandler for RuntimeMcpApproval {
         cancel: &CancellationToken,
     ) -> Result<Approval> {
         let call_id = format!("mcp-start:{}:{name}", self.turn_id);
-        let summary = format!("Mulai server MCP '{name}'.\n{summary}");
+        let summary = format!("Start MCP server '{name}'.\n{summary}");
         Ok(tokio::select! {
             biased;
             _ = self.cancellation.cancelled() => Approval::Deny,

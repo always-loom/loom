@@ -1,4 +1,4 @@
-//! Transport Streamable HTTP untuk server MCP remote.
+//! Streamable HTTP transport for remote MCP servers.
 
 use crate::{client::McpClient, manager::McpConnector};
 use async_trait::async_trait;
@@ -17,7 +17,7 @@ use rmcp::{
 use std::{collections::HashMap, path::Path, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 
-/// Konektor server MCP remote lewat Streamable HTTP di dalam proses Loom.
+/// Connect to remote MCP servers over Streamable HTTP in the Loom process.
 pub struct HttpConnector {
     oauth_root: Option<PathBuf>,
 }
@@ -98,8 +98,8 @@ fn uses_oauth(config: &McpServerConfig) -> bool {
             .any(|header| header.eq_ignore_ascii_case("authorization"))
 }
 
-/// Coba pakai kredensial OAuth tersimpan. Bila tidak ada, discovery gagal, atau
-/// issuer tidak cocok, kembalikan `None` agar pemanggil memakai transport polos.
+/// Try stored OAuth credentials. Missing credentials, failed discovery, or
+/// an issuer mismatch return `None` so the caller can use unauthenticated transport.
 async fn authorized_transport(
     oauth_root: Option<&Path>,
     name: &str,
@@ -135,7 +135,7 @@ async fn authorized_transport(
     ))
 }
 
-/// Ringkasan endpoint untuk approval dan `loom doctor`, tanpa nilai rahasia.
+/// Endpoint summary for approval and `loom doctor`, with secret values omitted.
 pub fn describe(config: &McpServerConfig) -> Result<String> {
     let endpoint = config
         .display_url()
@@ -190,7 +190,7 @@ fn transport_config(config: &McpServerConfig) -> Result<StreamableHttpClientTran
     Ok(transport.custom_headers(custom_headers))
 }
 
-/// True bila inisialisasi gagal karena server meminta autentikasi (401/403).
+/// True when initialization fails because the server requires authentication (401 or 403).
 pub(crate) fn is_authentication_required(error: &ClientInitializeError) -> bool {
     error.auth_challenge().is_some()
 }

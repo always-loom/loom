@@ -11,5 +11,5 @@ workspace = true
 loom-protocol = { workspace = true }
 loom-platform = { workspace = true }
 ignore = { workspace = true }
-# 8.2 adalah rilis terbaru yang mendukung MSRV workspace 1.89.
+# Version 8.2 is the latest release that supports the workspace MSRV of 1.89.
 notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }

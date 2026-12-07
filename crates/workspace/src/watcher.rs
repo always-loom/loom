@@ -1,4 +1,4 @@
-//! Menandai indeks untuk dipindai ulang setelah perubahan filesystem.
+//! Mark the index for rescanning after filesystem changes.
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     path::Path,

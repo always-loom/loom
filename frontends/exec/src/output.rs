@@ -1,1 +1,305 @@
-//! TODO: output
+//! Submit session input and display events in CLI formats.
+
+use clap::ValueEnum;
+use loom_core::CoreSession;
+use loom_protocol::{
+    event::{Event, FinishReason},
+    op::{Approval, Op, UserInput},
+    LoomError, Result,
+};
+use serde_json::{json, Value};
+use std::io::{self, IsTerminal, Write};
+use tokio::sync::broadcast;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum OutputFormat {
+    Text,
+    Json,
+    #[value(name = "stream-json")]
+    StreamJson,
+}
+
+#[derive(Debug, Clone)]
+pub struct TurnOutcome {
+    pub turn_id: u64,
+    pub reason: FinishReason,
+    pub text: String,
+    pub errors: Vec<String>,
+}
+
+impl TurnOutcome {
+    pub fn succeeded(&self) -> bool {
+        self.reason == FinishReason::Completed
+    }
+
+    pub fn requires_new_session(&self) -> bool {
+        self.errors.iter().any(|message| {
+            message.contains("request was blocked because a credential pattern was detected")
+        })
+    }
+}
+
+pub async fn run_turn(
+    session: &CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+    task: &str,
+    format: OutputFormat,
+) -> Result<TurnOutcome> {
+    let handle = session.handle();
+    handle.submit(Op::UserInput(UserInput::text(task))).await?;
+
+    let mut turn_id = None;
+    let mut reason = None;
+    let mut text = String::new();
+    let mut errors = Vec::new();
+    let mut collected = Vec::new();
+    let mut interrupt_sent = false;
+
+    while reason.is_none() {
+        let next = tokio::select! {
+            event = events.recv() => Next::Event(event),
+            signal = tokio::signal::ctrl_c(), if !interrupt_sent => Next::Interrupt(signal),
+        };
+        let event = match next {
+            Next::Interrupt(Ok(())) => {
+                interrupt_sent = true;
+                handle.submit(Op::Interrupt).await?;
+                if format == OutputFormat::Text {
+                    eprintln!("\nMembatalkan turn...");
+                }
+                continue;
+            }
+            Next::Interrupt(Err(error)) => {
+                return Err(LoomError::Internal(format!(
+                    "failed to install Ctrl+C handler: {error}"
+                )));
+            }
+            Next::Event(Ok(event)) => event,
+            Next::Event(Err(broadcast::error::RecvError::Lagged(count))) => {
+                return Err(LoomError::Internal(format!(
+                    "frontend missed {count} events; turn output is incomplete"
+                )));
+            }
+            Next::Event(Err(broadcast::error::RecvError::Closed)) => {
+                return Err(LoomError::Internal(
+                    "session event channel closed before the turn finished".into(),
+                ));
+            }
+        };
+
+        if format == OutputFormat::StreamJson {
+            let value = event_json(&event)?;
+            write_json_line(&value)?;
+        }
+        match &event {
+            Event::TurnStarted { turn_id: started } => turn_id = Some(*started),
+            Event::TextDelta {
+                turn_id: event_turn,
+                text: delta,
+            } if turn_id == Some(*event_turn) => {
+                text.push_str(delta);
+                if format == OutputFormat::Text {
+                    write_text(delta)?;
+                }
+            }
+            Event::ApprovalRequested {
+                call_id,
+                tool,
+                summary,
+                diff,
+            } => {
+                let decision = request_approval(tool, summary, diff.as_deref()).await?;
+                handle
+                    .submit(Op::ApprovalDecision {
+                        call_id: call_id.clone(),
+                        decision,
+                    })
+                    .await?;
+            }
+            Event::ProviderFallback {
+                from_model,
+                to_model,
+                provider,
+                ..
+            } if format == OutputFormat::Text => {
+                eprintln!(
+                    "loom: model {from_model} unavailable, using fallback {to_model} ({provider})."
+                );
+            }
+            Event::Error { message } => {
+                errors.push(message.clone());
+                if format == OutputFormat::Text {
+                    eprintln!("\nloom: {message}");
+                }
+            }
+            Event::TurnFinished {
+                turn_id: finished,
+                reason: finish_reason,
+            } if turn_id == Some(*finished) => reason = Some(*finish_reason),
+            _ => {}
+        }
+        if format == OutputFormat::Json {
+            collected.push(event);
+        }
+    }
+
+    let outcome = TurnOutcome {
+        turn_id: turn_id.ok_or_else(|| {
+            LoomError::Internal(
+                "TurnStarted event was not received before the turn finished".into(),
+            )
+        })?,
+        reason: reason.ok_or_else(|| LoomError::Internal("turn has not finished".into()))?,
+        text,
+        errors,
+    };
+
+    match format {
+        OutputFormat::Text => {
+            write_text("\n")?;
+        }
+        OutputFormat::Json => write_json_result(session.session_id(), &outcome, &collected)?,
+        OutputFormat::StreamJson => {}
+    }
+    Ok(outcome)
+}
+
+enum Next {
+    Event(std::result::Result<Event, broadcast::error::RecvError>),
+    Interrupt(std::io::Result<()>),
+}
+
+async fn request_approval(tool: &str, summary: &str, diff: Option<&str>) -> Result<Approval> {
+    if !io::stdin().is_terminal() {
+        eprintln!("Approval for {tool} denied: stdin is not an interactive terminal.");
+        return Ok(Approval::Deny);
+    }
+    let tool = tool.to_owned();
+    let summary = summary.to_owned();
+    let diff = diff.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        eprintln!("{tool}: {summary}");
+        if let Some(diff) = diff {
+            eprintln!("{diff}");
+        }
+        eprint!("Allow? [y]es / [s]ession / [n]o: ");
+        io::stderr().flush().map_err(|error| {
+            LoomError::Internal(format!("failed to write approval prompt: {error}"))
+        })?;
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(|error| LoomError::Internal(format!("failed to read approval: {error}")))?;
+        Ok(match answer.trim().to_ascii_lowercase().as_str() {
+            "y" | "yes" => Approval::Allow,
+            "s" | "session" => Approval::AllowForSession,
+            _ => Approval::Deny,
+        })
+    })
+    .await
+    .map_err(|error| LoomError::Internal(format!("approval thread failed: {error}")))?
+}
+
+fn write_text(text: &str) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|error| LoomError::Internal(format!("failed to write output: {error}")))
+}
+
+fn write_json_line(value: &Value) -> Result<()> {
+    let line = serde_json::to_string(value)
+        .map_err(|error| LoomError::Internal(format!("failed to create JSON: {error}")))?;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{line}")
+        .and_then(|()| stdout.flush())
+        .map_err(|error| LoomError::Internal(format!("failed to write JSON: {error}")))
+}
+
+fn write_json_result(session_id: &str, outcome: &TurnOutcome, events: &[Event]) -> Result<()> {
+    write_json_line(&json_result(session_id, outcome, events)?)
+}
+
+fn json_result(session_id: &str, outcome: &TurnOutcome, events: &[Event]) -> Result<Value> {
+    let events = events.iter().map(event_json).collect::<Result<Vec<_>>>()?;
+    Ok(json!({
+        "session_id": session_id,
+        "turn_id": outcome.turn_id,
+        "status": finish_reason_name(outcome.reason),
+        "text": outcome.text,
+        "events": events,
+    }))
+}
+
+fn event_json(event: &Event) -> Result<Value> {
+    serde_json::to_value(event)
+        .map_err(|error| LoomError::Internal(format!("failed to create JSON event: {error}")))
+}
+
+fn finish_reason_name(reason: FinishReason) -> &'static str {
+    match reason {
+        FinishReason::Completed => "completed",
+        FinishReason::Interrupted => "interrupted",
+        FinishReason::Failed => "failed",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_protocol::event::TokenUsage;
+
+    #[test]
+    fn output_status_and_event_json_are_stable() {
+        assert_eq!(finish_reason_name(FinishReason::Interrupted), "interrupted");
+        let value = serde_json::to_value(Event::Usage {
+            turn_id: 7,
+            usage: TokenUsage {
+                input_tokens: 3,
+                ..TokenUsage::default()
+            },
+        })
+        .unwrap();
+        assert_eq!(value["type"], "usage");
+        assert_eq!(value["turn_id"], 7);
+        assert_eq!(value["usage"]["input_tokens"], 3);
+    }
+
+    #[test]
+    fn json_result_contains_session_status_text_and_serialized_events() {
+        let outcome = TurnOutcome {
+            turn_id: 7,
+            reason: FinishReason::Completed,
+            text: "done".into(),
+            errors: Vec::new(),
+        };
+        let result = json_result(
+            "session-1",
+            &outcome,
+            &[Event::TurnFinished {
+                turn_id: 7,
+                reason: FinishReason::Completed,
+            }],
+        )
+        .unwrap();
+        assert_eq!(result["session_id"], "session-1");
+        assert_eq!(result["turn_id"], 7);
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["text"], "done");
+        assert_eq!(result["events"][0]["type"], "turn_finished");
+    }
+
+    #[test]
+    fn secret_block_marks_repl_session_for_reset() {
+        let outcome = TurnOutcome {
+            turn_id: 1,
+            reason: FinishReason::Failed,
+            text: String::new(),
+            errors: vec![
+                "provider: request was blocked because a credential pattern was detected".into(),
+            ],
+        };
+        assert!(outcome.requires_new_session());
+    }
+}

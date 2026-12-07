@@ -277,6 +277,6 @@ mod tests {
             .unwrap_err();
         assert!(error
             .to_string()
-            .contains("path mengarah ke luar workspace"));
+            .contains("path resolves outside the workspace"));
     }
 }

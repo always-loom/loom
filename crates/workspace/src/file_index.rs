@@ -1,4 +1,4 @@
-//! Indeks file workspace untuk pencarian fuzzy yang menghormati aturan ignore.
+//! Workspace file index for fuzzy searches that respect ignore rules.
 
 use crate::{ignore::walk, watcher::Invalidation};
 use loom_protocol::{LoomError, Result};
@@ -222,7 +222,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        panic!("indeks tidak melihat file baru");
+        panic!("the index did not discover the new file");
     }
 
     #[test]

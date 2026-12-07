@@ -1,4 +1,4 @@
-//! Tracing opsional dengan keluaran stderr dan redaksi.
+//! Optional tracing with stderr output and redaction.
 use crate::redact::RedactedEvent;
 use loom_security::secrets::SecretScanner;
 use std::sync::Arc;

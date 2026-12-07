@@ -30,8 +30,8 @@ impl SessionStore {
         self.record_usage_with_reservation(session_id, model, usage, None)
     }
 
-    /// Biaya yang terkonfirmasi menggantikan cadangan secara atomik. Selisih tetap
-    /// dicadangkan bila stream berhenti sebelum usage akhir tersedia.
+    /// Confirmed costs atomically replace the reservation. The difference remains
+    /// reserved if the stream ends before final usage is available.
     pub fn record_usage_with_reservation(
         &mut self,
         session_id: &str,

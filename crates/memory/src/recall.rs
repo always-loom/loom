@@ -1,4 +1,4 @@
-//! Ambil catatan terbaru dengan batas tetap untuk prompt.
+//! Load a bounded set of recent notes for the prompt.
 
 use crate::store::MemoryStore;
 use loom_protocol::{LoomError, Result};

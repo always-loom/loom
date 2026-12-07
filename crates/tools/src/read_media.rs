@@ -1,1 +1,84 @@
-//! TODO: read_media
+//! Extract text from attachments in the workspace.
+use crate::{
+    bounded_output, parse_arguments, resolve_existing_path, tool_error, Tool, ToolContext,
+    ToolDefinition, ToolOutput,
+};
+use async_trait::async_trait;
+use loom_attachments::{limits::AttachmentLimits, prepare_file, PreparedAttachment};
+use loom_protocol::{LoomError, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+const NAME: &str = "read_media";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    path: String,
+}
+
+pub struct ReadMediaTool;
+
+#[async_trait]
+impl Tool for ReadMediaTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: NAME.into(),
+            description: "Extract text from a workspace PDF, Word document, spreadsheet, CSV or text attachment. Use an image attachment to inspect pixels.".into(),
+            input_schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+        }
+    }
+
+    async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
+        let args: Arguments = parse_arguments(NAME, arguments)?;
+        let path = resolve_existing_path(context, &args.path, NAME).await?;
+        let root = context.workspace_root().to_path_buf();
+        let worker = tokio::task::spawn_blocking(move || {
+            prepare_file(path, root, &AttachmentLimits::default())
+        });
+        let prepared = tokio::select! {
+            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            result = worker => result.map_err(|_| tool_error(NAME, "attachment extraction stopped"))?
+                .map_err(|error| tool_error(NAME, error.to_string()))?,
+        };
+        let text = match prepared {
+            PreparedAttachment::Text { content, .. } => content,
+            PreparedAttachment::Pdf { extracted_text, .. } => extracted_text,
+            PreparedAttachment::Image { .. } => {
+                return Err(tool_error(
+                    NAME,
+                    "use an image attachment to inspect image pixels",
+                ))
+            }
+            PreparedAttachment::Reference { .. } => {
+                return Err(tool_error(NAME, "unsupported attachment format"))
+            }
+        };
+        Ok(bounded_output(text, context.max_output_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[tokio::test]
+    async fn extracts_workspace_csv_and_rejects_paths_outside_it() {
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        std::fs::write(workspace.path().join("data.csv"), "name,count\nAda,2\n").unwrap();
+        let outside_csv = outside.path().join("outside.csv");
+        std::fs::write(&outside_csv, "name,count\nEve,1\n").unwrap();
+        let context = ToolContext::new(workspace.path(), Default::default()).unwrap();
+        let output = ReadMediaTool
+            .execute(json!({"path":"data.csv"}), &context)
+            .await
+            .unwrap();
+        assert_eq!(output.text, "name\tcount\nAda\t2\n");
+        assert!(ReadMediaTool
+            .execute(json!({"path":outside_csv}), &context)
+            .await
+            .is_err());
+    }
+}

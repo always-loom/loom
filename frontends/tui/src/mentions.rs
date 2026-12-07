@@ -1,4 +1,4 @@
-//! Penghubung hasil picker file dengan caret editor TUI.
+//! Apply file picker selections at the TUI editor caret.
 
 use crate::input::InputBuffer;
 

@@ -245,32 +245,32 @@ mod tests {
     #[test]
     fn parses_metadata_and_body() {
         let (frontmatter, body) = parse_frontmatter(
-            "---\nname: ringkas\ndescription: Ringkas kode dengan jelas.\n---\n\nInstruksi\nbody\n",
+            "---\nname: summarize\ndescription: Summarize the code clearly.\n---\n\nInstructions\nbody\n",
         )
         .unwrap();
 
-        assert_eq!(frontmatter.name, "ringkas");
-        assert_eq!(frontmatter.description, "Ringkas kode dengan jelas.");
+        assert_eq!(frontmatter.name, "summarize");
+        assert_eq!(frontmatter.description, "Summarize the code clearly.");
         assert!(!frontmatter.disable_model_invocation);
-        assert_eq!(body, "Instruksi\nbody");
+        assert_eq!(body, "Instructions\nbody");
     }
 
     #[test]
     fn parses_quoted_values_comments_and_crlf() {
         let (frontmatter, body) = parse_frontmatter(
             "---\r\n\
-             name: 'contoh'\r\n\
-             description: \"Has: colon # tetap\" # komentar\r\n\
+             name: 'example'\r\n\
+             description: \"Has: colon # retained\" # comment\r\n\
              disable-model-invocation: true\r\n\
              ---\r\n\
-             Body # bukan komentar.\r\n",
+             Body # not a comment.\r\n",
         )
         .unwrap();
 
-        assert_eq!(frontmatter.name, "contoh");
-        assert_eq!(frontmatter.description, "Has: colon # tetap");
+        assert_eq!(frontmatter.name, "example");
+        assert_eq!(frontmatter.description, "Has: colon # retained");
         assert!(frontmatter.disable_model_invocation);
-        assert_eq!(body, "Body # bukan komentar.");
+        assert_eq!(body, "Body # not a comment.");
     }
 
     #[test]

@@ -13,7 +13,9 @@ pub mod shell;
 pub mod skill;
 pub mod task;
 pub mod todo;
+#[cfg(feature = "web-tools")]
 pub mod web_fetch;
+#[cfg(feature = "web-tools")]
 pub mod web_search;
 pub mod write;
 
@@ -73,6 +75,7 @@ pub struct ToolContext {
     permissions: PermissionManager,
     approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
     task_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
+    todos: todo::TodoList,
 }
 
 impl ToolContext {
@@ -112,6 +115,7 @@ impl ToolContext {
             permissions,
             approval_handler: None,
             task_approval_handler: None,
+            todos: todo::TodoList::default(),
         })
     }
 
@@ -137,12 +141,17 @@ impl ToolContext {
         self
     }
 
-    /// Handler khusus untuk tool `task` agar subagent memakai approval turn induk.
+    /// Dedicated handler for the `task` tool so subagents use the parent turn's approval handler.
     pub fn with_task_approval_handler(
         mut self,
         handler: Option<Arc<dyn ToolApprovalHandler>>,
     ) -> Self {
         self.task_approval_handler = handler;
+        self
+    }
+
+    pub fn with_todos(mut self, todos: todo::TodoList) -> Self {
+        self.todos = todos;
         self
     }
 
@@ -372,7 +381,7 @@ fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
     Ok(())
 }
 
-/// Resolusi path baca relatif yang telah melewati kebijakan workspace.
+/// Resolve a relative read path under the workspace policy.
 pub async fn resolve_existing_path(
     context: &ToolContext,
     raw: &str,
@@ -388,7 +397,7 @@ pub async fn resolve_existing_path(
         }
     };
     if !path_is_within(&context.workspace_root, &resolved, context.os) {
-        return Err(tool_error(tool, "path mengarah ke luar workspace"));
+        return Err(tool_error(tool, "path resolves outside the workspace"));
     }
     let request = PermissionRequest::file(tool, PermissionAction::Read, &resolved);
     context.permissions.authorize(&request)?;
@@ -423,7 +432,7 @@ pub(crate) async fn resolve_write_path(
         Ok(resolved) if path_is_within(&context.workspace_root, &resolved, context.os) => {
             Ok(resolved)
         }
-        Ok(_) => Err(tool_error(tool, "path mengarah ke luar workspace")),
+        Ok(_) => Err(tool_error(tool, "path resolves outside the workspace")),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(target),
         Err(error) => Err(io_error(tool, "could not inspect destination path", error)),
     }

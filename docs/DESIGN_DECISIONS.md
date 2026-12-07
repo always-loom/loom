@@ -254,3 +254,21 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     aktif per koneksi. ACP memakai SDK v1 dan menerima workspace yang sama dengan proses.
     Gateway membatasi pengirim serta channel dan memakai Plan per pesan agar percakapan
     jarak jauh tidak menjalankan tool. Git dan LSP CLI menerima argumen secara langsung.
+
+59. **7 Des 2026 — Tool web memakai izin jaringan yang sudah ada.**
+    Fetch menerima nama domain HTTPS, memeriksa seluruh hasil DNS, dan memakai alamat
+    yang lolos pemeriksaan untuk koneksi TLS. Pengalihan dan proxy dinonaktifkan.
+    Pencarian memakai satu endpoint Brave dengan API key dari environment dan memeriksa
+    kueri terhadap inventaris secret Core. Klien HTTP tool web diaktifkan dari Core agar
+    pemeriksaan lintas target untuk crate tool dasar tetap dapat dijalankan tanpa backend TLS.
+
+60. **7 Des 2026 — Daftar tugas mengikuti umur runner dan pembaruan CLI bersifat manual.**
+    Daftar tugas terpisah per runner, termasuk subagent, dan kosong saat sesi dibuka ulang.
+    `loom update` membandingkan versi binary dengan rilis stabil dan menampilkan tautan
+    GitHub saat versi yang lebih baru tersedia.
+
+61. **7 Des 2026 — Web search memilih satu provider dari environment proses.**
+    Loom mempertahankan Brave sebagai default bila key Brave tersedia dan dapat memakai
+    Firecrawl dengan key tersendiri. Pemilik proses dapat memilih provider secara eksplisit.
+    Kueri hanya dikirim ke satu backend, termasuk saat layanan gagal. Kedua key dicakup
+    pemindai secret Core.

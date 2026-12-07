@@ -1,8 +1,8 @@
-//! OAuth 2.1 (authorization code + PKCE, DCR) untuk server MCP remote.
+//! OAuth 2.1 for remote MCP servers using authorization code, PKCE, and DCR.
 //!
-//! Kredensial disimpan per server sebagai file JSON 0600 di bawah
-//! `<LOOM_HOME>/mcp-oauth/`, terikat pada URL server dan issuer OAuth yang
-//! menerbitkan token. Token tidak pernah disimpan di konfigurasi atau dicetak.
+//! Credentials are stored per server in a JSON file with mode 0600 under
+//! `<LOOM_HOME>/mcp-oauth/`, bound to the server URL and the OAuth issuer that
+//! issued the token. Tokens are kept out of configuration and command output.
 
 use async_trait::async_trait;
 use fs4::FileExt;
@@ -26,14 +26,14 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use url::{Host, Url};
 
-/// Versi format berkas kredensial. Naik hanya bila bentuk field berubah.
+/// Credential file format version. Increment it when the field layout changes.
 const STORE_VERSION: u32 = 1;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Penyimpanan kredensial OAuth untuk satu server MCP.
+/// OAuth credential storage for one MCP server.
 ///
-/// Bukan `Clone` isinya yang digandakan; semua operasi membaca/menulis berkas
-/// secara atomik, jadi dua proses Loom dapat memakai instance berbeda secara aman.
+/// Cloning the store does not duplicate credentials. Atomic file reads and writes
+/// let separate Loom processes safely use different store instances.
 #[derive(Clone)]
 pub struct OAuthStore {
     root: PathBuf,
@@ -49,7 +49,7 @@ struct StoredFile {
 }
 
 impl OAuthStore {
-    /// Buat penyimpanan untuk `server` pada URL `url` di bawah `root`.
+    /// Create a store under `root` for `server` at `url`.
     pub fn new(
         root: impl Into<PathBuf>,
         server: impl Into<String>,
@@ -62,19 +62,19 @@ impl OAuthStore {
         }
     }
 
-    /// Path berkas kredensial (nama server di-encode hex agar aman di semua OS).
+    /// Credential file path with the server name hex-encoded for portability.
     pub fn file_path(&self) -> PathBuf {
         self.root
             .join(format!("{}.json", encode_name(&self.server)))
     }
 
-    /// Path lock lintas proses untuk refresh token.
+    /// Path to the interprocess token refresh lock.
     pub fn lock_path(&self) -> PathBuf {
         self.root
             .join(format!("{}.lock", encode_name(&self.server)))
     }
 
-    /// Cek cepat apakah kredensial berlaku dan memuat access token, tanpa jaringan.
+    /// Check locally whether valid credentials contain an access token.
     pub async fn has_credentials(&self) -> bool {
         matches!(
             self.read_credentials().await.ok().flatten(),
@@ -82,7 +82,7 @@ impl OAuthStore {
         )
     }
 
-    /// Jalankan `f` di thread blocking sambil memegang lock eksklusif file.
+    /// Run `f` on a blocking thread while holding the exclusive file lock.
     async fn acquire_guard(
         &self,
     ) -> std::result::Result<Option<CredentialRefreshGuard>, AuthError> {
@@ -113,8 +113,8 @@ impl OAuthStore {
         };
         let stored: StoredFile = match serde_json::from_slice(&raw) {
             Ok(stored) => stored,
-            // Berkas rusak atau setengah ditulis dianggap tidak ada; jangan
-            // membeberkan isinya di pesan error.
+            // Treat corrupt or partially written files as missing and
+            // keep their contents out of error messages.
             Err(_) => return Ok(None),
         };
         if stored.version != STORE_VERSION || stored.url != self.url {
@@ -177,7 +177,7 @@ impl OAuthStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(AuthError::CredentialStoreError(error.to_string())),
         }
-        // Lock hanya milik proses yang sedang refresh; hapus terbaik-effort.
+        // The refreshing process owns the lock and makes a best-effort attempt to remove it.
         let _ = fs::remove_file(self.lock_path());
         Ok(())
     }
@@ -213,15 +213,15 @@ impl CredentialStore for OAuthStore {
         self.acquire_guard().await
     }
 
-    /// Bersihkan kredensial bila authorization server menolak refresh token
-    /// secara definitif, asalkan isi berkas masih milik kredensial yang ditolak.
+    /// Remove credentials if the authorization server definitively rejects the
+    /// refresh token and the file still contains the rejected credentials.
     async fn on_refresh_token_rejected(
         &self,
         credentials: &StoredCredentials,
     ) -> std::result::Result<(), AuthError> {
         let current = match self.read_credentials().await {
             Ok(current) => current,
-            // Jangan menghapus kredensial lain hanya karena hook gagal dibaca.
+            // Preserve other credentials if reading the store fails.
             Err(_) => return Ok(()),
         };
         let still_current = current.as_ref().is_some_and(|current| {
@@ -236,20 +236,20 @@ impl CredentialStore for OAuthStore {
 }
 
 impl OAuthStore {
-    /// Cek cepat (tanpa jaringan) apakah server punya kredensial yang bisa dipakai.
+    /// Check locally whether the server has usable credentials.
     pub async fn credentials_available(root: &Path, server: &str, url: &str) -> bool {
         OAuthStore::new(root, server, url).has_credentials().await
     }
 }
 
-/// Target yang divalidasi untuk login.
+/// Validated sign-in target.
 #[derive(Debug, Clone)]
 pub struct LoginTarget {
     pub server: String,
     pub url: String,
 }
 
-/// Validasi konfigurasi sebelum membuka browser.
+/// Validate configuration before opening the browser.
 pub fn prepare_login(server: &str, config: &McpServerConfig) -> Result<LoginTarget> {
     let Some(url) = config.url.as_deref().filter(|url| !url.trim().is_empty()) else {
         return Err(LoomError::Config(format!(
@@ -302,14 +302,14 @@ fn encode_name(name: &str) -> String {
     name.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Menunggu callback OAuth di loopback.
+/// Wait for the OAuth callback on loopback.
 pub struct CallbackListener {
     redirect_uri: String,
     listener: TcpListener,
 }
 
 impl CallbackListener {
-    /// Ikat port loopback episodik dan bangun redirect URI-nya.
+    /// Bind an ephemeral loopback port and build its redirect URI.
     pub async fn bind() -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
             LoomError::Internal(format!(
@@ -332,13 +332,13 @@ impl CallbackListener {
         &self.redirect_uri
     }
 
-    /// Tunggu satu callback yang valid, maksimal 5 menit, atau sampai batal.
+    /// Wait for one valid callback, cancellation, or a five-minute timeout.
     pub async fn wait(self, cancel: &CancellationToken) -> Result<String> {
         self.wait_with_timeout(Duration::from_secs(300), cancel)
             .await
     }
 
-    /// Versi dengan batas waktu tetap, untuk tes dan kustomisasi.
+    /// Use a specified timeout for tests and customization.
     pub async fn wait_with_timeout(
         self,
         timeout: Duration,
@@ -387,7 +387,7 @@ async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<
             continue;
         }
 
-        let body = "Login selesai. Anda bisa menutup tab ini.";
+        let body = "Sign-in complete. You can close this tab.";
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -397,7 +397,7 @@ async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<
     }
 }
 
-/// Login yang sedang berjalan, sebelum kredensial tersimpan.
+/// Sign-in in progress before credentials are saved.
 pub struct PendingLogin {
     server: String,
     redirect_uri: String,
@@ -473,7 +473,7 @@ pub(crate) async fn begin_login_with_client(
     })
 }
 
-/// Menukar kode callback dan menyimpan kredensial ke `store`.
+/// Exchange the callback code and save the credentials to `store`.
 pub async fn complete_login(mut pending: PendingLogin, callback_url: &str) -> Result<()> {
     let server = pending.server.clone();
     match &mut pending.state {
@@ -501,13 +501,13 @@ fn auth_error(server: &str, error: AuthError) -> LoomError {
     LoomError::Network(format!("MCP server '{server}' OAuth failed: {error}"))
 }
 
-/// Buka browser untuk `url`; kegagalan tidak berpengaruh karena URL selalu
-/// dicetak pemanggil.
+/// Open `url` in a browser. The caller displays the URL even if
+/// opening the browser fails.
 pub fn open_browser(url: &str) {
     let _ = webbrowser::open(url);
 }
 
-/// Hapus kredensial `server`. Kembalikan `true` bila berkas ada sebelum dihapus.
+/// Remove credentials for `server`. Return `true` if the file existed.
 pub fn logout(root: &Path, server: &str) -> Result<bool> {
     let store = OAuthStore::new(root, server, "");
     let path = store.file_path();

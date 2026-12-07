@@ -1,4 +1,4 @@
-//! Alur Git yang dijalankan secara eksplisit oleh pengguna.
+//! Git operations initiated explicitly by the user.
 pub mod branch;
 pub mod commit;
 pub mod pull_request;
@@ -18,12 +18,12 @@ async fn run(root: &Path, program: &str, args: &[&str]) -> Result<String> {
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|error| LoomError::Config(format!("gagal menjalankan {program}: {error}")))?;
+        .map_err(|error| LoomError::Config(format!("failed to run {program}: {error}")))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(LoomError::Config(format!(
-            "{program} gagal ({}): {}",
+            "{program} failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         )))

@@ -15,7 +15,8 @@ Lapisan (atas bergantung ke bawah, tidak boleh sebaliknya):
 
 Aturan:
 - `protocol` tidak bergantung ke crate loom lain.
-- Frontend hanya memanggil `core`, tidak langsung ke crate kemampuan.
+- Frontend mengakses runtime aplikasi melalui `core`. CLI dan binary `loom-exec` memakai
+  adapter prompt dan keluaran yang sama di `frontends/exec`.
 - UI-agnostik: logika (diff, paste, mention) di crate, tampilan di frontend.
 - `platform` tidak bergantung ke crate loom lain. Kode spesifik OS hanya di `platform` atau di balik trait dengan
   implementasi untuk Linux, macOS, dan Windows; logika murni menerima `Os`/`PathStyle`/`ShellKind` sebagai parameter

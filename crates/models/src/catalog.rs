@@ -91,7 +91,7 @@ impl Catalog {
         self.models.insert(info.id.clone(), info);
     }
 
-    /// Daftar ID yang tercantum secara eksplisit di katalog.
+    /// List the IDs explicitly registered in the catalog.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.models.keys().map(String::as_str)
     }

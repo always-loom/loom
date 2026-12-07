@@ -1,4 +1,4 @@
-//! Validasi batas biaya dan keputusan berdasarkan perkiraan.
+//! Cost limit validation and decisions based on estimates.
 
 use loom_protocol::{LoomError, Result};
 

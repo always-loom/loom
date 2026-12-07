@@ -2449,11 +2449,15 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "loom-core",
+ "loom-exec",
  "loom-installer",
  "loom-marketplace",
  "loom-mcp",
  "loom-protocol",
  "loom-runtime",
+ "reqwest",
+ "semver",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",
@@ -2556,9 +2560,12 @@ dependencies = [
 name = "loom-exec"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "loom-core",
  "loom-protocol",
  "loom-runtime",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2836,6 +2843,7 @@ dependencies = [
  "async-trait",
  "command-group",
  "glob",
+ "loom-attachments",
  "loom-permission",
  "loom-platform",
  "loom-protocol",
@@ -2844,10 +2852,12 @@ dependencies = [
  "loom-skills",
  "loom-workspace",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tokio-util",
+ "url",
  "walkdir",
  "which",
 ]
