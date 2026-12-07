@@ -145,9 +145,6 @@ mod tests {
         fs::set_permissions(path, permissions).unwrap();
     }
 
-    #[cfg(not(unix))]
-    fn make_executable(_: &Path, _: bool) {}
-
     #[cfg(unix)]
     #[test]
     fn finds_an_executable_on_a_unix_path() {
