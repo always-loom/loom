@@ -6,20 +6,16 @@ functions:
 
 commands:
   native-workspace-checks:
-    parameters:
-      cargo-command:
-        type: string
-        default: cargo
     steps:
       - run:
           name: Check formatting
-          command: << parameters.cargo-command >> fmt --all -- --check
+          command: cargo fmt --all -- --check
       - run:
           name: Lint workspace
-          command: << parameters.cargo-command >> clippy --workspace --all-targets --locked -- -D warnings
+          command: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run:
           name: Test workspace
-          command: << parameters.cargo-command >> test --workspace --locked
+          command: cargo test --workspace --locked
 
 jobs:
   workspace:
@@ -78,16 +74,44 @@ jobs:
             components: rustfmt,clippy
             cache-key: windows-msvc
       - run:
-          name: Verify Rust MSVC toolchain
+          name: Check and test workspace with Rust MSVC
           command: |
-            $rustVersion = rustup run stable-x86_64-pc-windows-msvc rustc -vV
+            $ErrorActionPreference = "Stop"
+            $toolchain = "stable-x86_64-pc-windows-msvc"
+            $cargoHome = $env:CARGO_HOME
+            if (-not $cargoHome) { $cargoHome = Join-Path $HOME ".cargo" }
+            $rustup = Join-Path $cargoHome "bin\rustup.exe"
+            if (-not (Test-Path -LiteralPath $rustup -PathType Leaf)) {
+              $installed = Get-Command rustup.exe -CommandType Application -ErrorAction SilentlyContinue
+              if ($installed) {
+                $rustup = $installed.Source
+              } else {
+                $url = "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
+                $installer = Join-Path $env:TEMP "loom-rustup-init.exe"
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+                $checksum = Invoke-RestMethod -UseBasicParsing -Uri "$url.sha256"
+                $expected = ([string]$checksum).Trim() -split "\s+" | Select-Object -First 1
+                if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ne $expected) {
+                  throw "The rustup installer checksum does not match."
+                }
+                & $installer -y --default-host x86_64-pc-windows-msvc --default-toolchain none --no-modify-path
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+            }
+            & $rustup toolchain install $toolchain --profile minimal --component rustfmt --component clippy
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $rustVersion = & $rustup run $toolchain rustc -vV
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $rustVersion
             if ($rustVersion -notcontains "host: x86_64-pc-windows-msvc") {
               throw "The Windows job requires the x86_64 MSVC toolchain."
             }
-      - native-workspace-checks:
-          cargo-command: rustup run stable-x86_64-pc-windows-msvc cargo
+            & $rustup run $toolchain cargo fmt --all -- --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $rustup run $toolchain cargo clippy --workspace --all-targets --locked -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $rustup run $toolchain cargo test --workspace --locked
+            exit $LASTEXITCODE
 
 workflows:
   main:
