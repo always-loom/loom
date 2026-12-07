@@ -793,6 +793,19 @@ mod tests {
         let full = ToolContext::new(temp.path(), CancellationToken::new())
             .unwrap()
             .with_sandbox_policy(SandboxPolicy::Full);
+        if full.os() == loom_platform::os::Os::Windows {
+            let error = manager
+                .execute("mcp__test__echo", json!({"text": "hi"}), &full)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("approval required"), "{error}");
+            let request = PermissionRequest::command("mcp__test__echo", "mcp test:echo");
+            assert!(matches!(
+                full.permissions()
+                    .resolve(&request, loom_protocol::op::Approval::Allow),
+                loom_permission::PermissionOutcome::Allowed
+            ));
+        }
         let output = manager
             .execute("mcp__test__echo", json!({"text": "hi"}), &full)
             .await

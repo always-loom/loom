@@ -390,10 +390,10 @@ mod tests {
     fn describe_rejects_a_missing_cwd() {
         let temp = temp_dir();
         let mut config = McpServerConfig::default();
-        config.command = Some("sh".into());
+        config.command = Some(std::env::current_exe().unwrap().to_str().unwrap().into());
         config.cwd = Some("missing".into());
-        let error = describe_server(&config, &temp.0, Os::Linux).unwrap_err();
-        assert!(error.to_string().contains("missing"), "{error}");
+        let error = describe_server(&config, &temp.0, Os::current().unwrap()).unwrap_err();
+        assert!(error.to_string().contains("cwd 'missing'"), "{error}");
     }
 
     #[cfg(unix)]

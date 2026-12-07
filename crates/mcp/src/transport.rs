@@ -95,8 +95,8 @@ mod tests {
     #[test]
     fn describes_stdio_with_an_os() {
         let mut config = McpServerConfig::default();
-        config.command = Some("sh".into());
-        let summary = DefaultConnector::new(Some(Os::Linux), None)
+        config.command = Some(std::env::current_exe().unwrap().to_str().unwrap().into());
+        let summary = DefaultConnector::new(Os::current(), None)
             .describe("local", &config, Path::new("."))
             .unwrap();
         assert!(summary.contains("command"), "{summary}");
