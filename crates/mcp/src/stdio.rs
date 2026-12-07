@@ -325,9 +325,8 @@ mod tests {
     use loom_sandbox::SandboxPolicy;
     use std::{
         fs,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
-        time::Duration,
     };
     use tokio_util::sync::CancellationToken;
 
@@ -355,6 +354,7 @@ mod tests {
         TempDir::new()
     }
 
+    #[cfg(unix)]
     async fn wait_for_file(path: &Path) {
         for _ in 0..200 {
             if path.exists() {
