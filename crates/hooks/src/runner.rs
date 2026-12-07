@@ -352,6 +352,7 @@ fn summarize(text: &str, fallback: &str) -> String {
 mod tests {
     use super::*;
     use loom_config::HookEvent;
+    use loom_platform::os::ShellKind;
     use serde_json::json;
 
     fn hook(event: &str, matcher: Option<&str>, command: &str) -> HookConfig {
@@ -371,17 +372,28 @@ mod tests {
             .with_input(json!({"path": "a.txt"}))
     }
 
+    fn denial_runner(denials: &[(&str, u8)]) -> HookRunner {
+        let mut runner = HookRunner::new(Vec::new()).unwrap();
+        let shell = runner.shell().unwrap().kind;
+        runner.hooks = denials
+            .iter()
+            .map(|(reason, code)| {
+                let command = match shell {
+                    ShellKind::Sh => format!("echo {reason} >&2; exit {code}"),
+                    ShellKind::PowerShell => {
+                        format!("[Console]::Error.WriteLine('{reason}'); exit {code}")
+                    }
+                    ShellKind::Cmd => format!("echo {reason} 1>&2 & exit /b {code}"),
+                };
+                hook("before_tool", Some("write"), &command)
+            })
+            .collect();
+        runner
+    }
+
     #[tokio::test]
     async fn before_tool_denial_returns_reason_and_stops_later_hooks() {
-        let runner = HookRunner::new(vec![
-            hook("before_tool", Some("write"), "echo denied >&2; exit 3"),
-            hook(
-                "before_tool",
-                Some("write"),
-                "echo should-not-run >&2; exit 9",
-            ),
-        ])
-        .unwrap();
+        let runner = denial_runner(&[("denied", 3), ("should-not-run", 9)]);
         let report = runner
             .dispatch(&before_tool("write"), &CancellationToken::new())
             .await
@@ -392,12 +404,7 @@ mod tests {
 
     #[tokio::test]
     async fn matcher_only_filters_matching_tools() {
-        let runner = HookRunner::new(vec![hook(
-            "before_tool",
-            Some("write"),
-            "echo denied >&2; exit 1",
-        )])
-        .unwrap();
+        let runner = denial_runner(&[("denied", 1)]);
         let report = runner
             .dispatch(&before_tool("shell"), &CancellationToken::new())
             .await
