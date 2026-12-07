@@ -1,4 +1,4 @@
-//! Resolusi executable dengan `Os` eksplisit agar aturan Windows dapat diuji di Linux.
+//! Resolve executables with explicit `Os` so Windows rules can be tested on Linux.
 
 use crate::os::Os;
 use std::{
@@ -8,11 +8,11 @@ use std::{
 
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
-/// Cari command menjadi executable yang ada.
+/// Resolve a command to an existing executable.
 ///
-/// Command yang memuat pemisah path diselesaikan terhadap `base` bila relatif. Command tanpa
-/// pemisah dicari di `PATH`. Di Windows, `PATHEXT` dan pencocokan nama file tanpa peka huruf
-/// besar/kecil diterapkan.
+/// Resolve relative commands containing a path separator against `base`.
+/// Search `PATH` for commands without a path separator. On Windows, apply
+/// `PATHEXT` and match filenames case-insensitively.
 pub fn resolve_executable(
     os: Os,
     path_env: Option<&str>,

@@ -1,4 +1,4 @@
-# Seragamkan akhir baris agar fixture/snapshot tes stabil di Windows (checkout CRLF merusak snapshot).
+# Normalize line endings so test fixtures and snapshots stay consistent on Windows.
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf

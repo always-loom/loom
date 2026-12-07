@@ -1,4 +1,4 @@
-//! Status pencarian dan navigasi hasil picker file.
+//! File picker search state and result navigation.
 
 use crate::keymap::KeyAction;
 

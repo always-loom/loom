@@ -1,4 +1,4 @@
-//! Penyimpanan catatan SQLite dengan isolasi berdasarkan path workspace.
+//! SQLite note storage isolated by workspace path.
 
 use loom_protocol::{LoomError, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -34,7 +34,7 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
-    /// Hanya menyiapkan lokasi. Database dibuat saat penyimpanan pertama.
+    /// Prepare the path. The database is created on the first write.
     pub fn new(data_home: &Path, workspace: &Path) -> Result<Self> {
         let workspace = fs::canonicalize(workspace).map_err(|error| {
             LoomError::Config(format!("memory workspace is unavailable: {error}"))
@@ -63,7 +63,7 @@ impl MemoryStore {
         }
         let mut connection = self.connect(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let transaction = connection.transaction().map_err(database_error)?;
-        // Pembaca dapat melihat berkas baru sebelum transaksi pertama membuat skema.
+        // Readers may see the new file before the first transaction creates the schema.
         if !has_schema(&transaction)? {
             return Ok(Vec::new());
         }

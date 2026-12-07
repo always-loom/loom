@@ -128,8 +128,8 @@ pub fn current_version(conn: &Connection) -> rusqlite::Result<u32> {
 pub fn migrate(conn: &mut Connection) -> Result<u32, MigrateError> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     loop {
-        // Baca versi setelah memperoleh lock tulis agar dua proses yang membuka database
-        // lama tidak menjalankan ALTER TABLE yang sama.
+        // Read the schema version under the write lock so two processes opening
+        // an old database cannot run the same ALTER TABLE.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = current_version(&tx)?;
         if current > latest_version() {

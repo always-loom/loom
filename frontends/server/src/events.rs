@@ -1,4 +1,4 @@
-//! Jembatan pesan JSON ke satu sesi runtime.
+//! Bridge JSON messages to a single runtime session.
 use axum::extract::ws::{Message, WebSocket};
 use loom_core::Core;
 use loom_protocol::{
@@ -21,7 +21,7 @@ enum ClientOp {
 
 pub async fn bridge(mut socket: WebSocket, core: Arc<Core>, stop: CancellationToken) {
     let Ok(session) = core.new_session(None).await else {
-        send_error(&mut socket, "sesi tidak tersedia").await;
+        send_error(&mut socket, "session unavailable").await;
         return;
     };
     let handle = session.handle();
@@ -47,7 +47,7 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<Core>, stop: CancellationTo
                         Ok(ClientOp::ApprovalDecision { call_id, decision }) => Op::ApprovalDecision { call_id, decision },
                         Ok(ClientOp::Shutdown) => break,
                         _ => {
-                            if !send_error(&mut socket, "operasi tidak valid atau giliran sedang aktif").await {
+                            if !send_error(&mut socket, "invalid operation or a turn is already active").await {
                                 break;
                             }
                             continue;
@@ -69,7 +69,7 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<Core>, stop: CancellationTo
                     active = false;
                 }
                 if matches!(event, Event::Error { .. }) {
-                    event = Event::Error { message: "eksekusi giliran gagal".into() };
+                    event = Event::Error { message: "turn execution failed".into() };
                 }
                 if !send(&mut socket, &event).await {
                     break;
@@ -79,7 +79,7 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<Core>, stop: CancellationTo
         idle.as_mut()
             .reset(tokio::time::Instant::now() + Duration::from_secs(1800));
     }
-    // Menjatuhkan handle juga menutup kanal runtime jika klien terputus.
+    // Dropping the handle also closes the runtime channel when the client disconnects.
     let _ = timeout(Duration::from_secs(5), handle.submit(Op::Shutdown)).await;
     let _ = timeout(Duration::from_secs(5), socket.send(Message::Close(None))).await;
 }
@@ -114,9 +114,11 @@ mod tests {
 
     #[test]
     fn accepts_text_and_rejects_client_supplied_attachments() {
-        assert!(serde_json::from_str::<ClientOp>(r#"{"type":"user_input","text":"halo"}"#).is_ok());
+        assert!(
+            serde_json::from_str::<ClientOp>(r#"{"type":"user_input","text":"hello"}"#).is_ok()
+        );
         assert!(serde_json::from_str::<ClientOp>(
-            r#"{"type":"user_input","text":"halo","attachments":[]}"#
+            r#"{"type":"user_input","text":"hello","attachments":[]}"#
         )
         .is_err());
     }

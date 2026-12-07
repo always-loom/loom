@@ -1,4 +1,4 @@
-"""Jalankan Cargo libtest dan laporkan hasilnya ke CircleCI dalam format JUnit."""
+"""Run Cargo libtest and report the results to CircleCI in JUnit format."""
 
 import ctypes
 import json
@@ -16,7 +16,7 @@ DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)$")
 TEST = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 
 
-# Kernel runner Docker bisa lebih lama daripada ABI 10 yang diwajibkan sandbox Loom.
+# The Docker runner kernel may predate the Landlock ABI 10 required by Loom's sandbox.
 LANDLOCK_TESTS = {
     "crates/core/tests/core_agent.rs": ("assembled_core_runs_custom_tool_after_approval",),
     "crates/custom_tools/src/lib.rs": (
@@ -39,7 +39,7 @@ LANDLOCK_TESTS = {
 def landlock_skips(selected):
     if sys.platform != "linux" or platform.machine() not in {"x86_64", "aarch64"}:
         return {}
-    # Nomor landlock_create_ruleset pada x86_64 dan aarch64. Flag 1 meminta versi ABI.
+    # Syscall number for landlock_create_ruleset on x86_64 and aarch64. Flag 1 queries the ABI version.
     syscall = ctypes.CDLL(None).syscall
     syscall.restype = ctypes.c_long
     abi = syscall(ctypes.c_long(444), ctypes.c_void_p(), ctypes.c_size_t(), ctypes.c_uint(1))
@@ -65,7 +65,7 @@ def relative(path):
 
 
 def discover():
-    # Cargo menemukan semua target dan --list hanya membaca daftar tes dari libtest.
+    # Cargo discovers every target, and --list reads the test names from libtest.
     compiled = subprocess.check_output([
         "cargo", "test", "--workspace", "--locked", "--no-run", "--message-format=json",
     ], text=True)
@@ -124,7 +124,7 @@ def collect(command, doctest_sources, report, source=None, cwd=None):
                 source = (executables.get(Path(running[1]).resolve()) if running
                           else doctest_sources.get(doctests[1]))
                 if source is None:
-                    raise RuntimeError(f"Target tes Cargo tidak dikenali: {line}")
+                    raise RuntimeError(f"Unrecognized Cargo test target: {line}")
                 name = f"{source} (doc)" if doctests else source
                 suite = xml.SubElement(report, "testsuite", name=name, file=source)
             elif suite is not None and (test := TEST.fullmatch(line)):
@@ -133,7 +133,7 @@ def collect(command, doctest_sources, report, source=None, cwd=None):
                     file=suite.attrib["file"],
                 )
                 if test[2] == "FAILED":
-                    xml.SubElement(case, "failure", message="Lihat log Cargo untuk detail tes.")
+                    xml.SubElement(case, "failure", message="See the Cargo log for test details.")
                 elif test[2] == "ignored":
                     xml.SubElement(case, "skipped")
         return process.wait()
@@ -145,18 +145,18 @@ def run(targets, destination):
     binaries = discover()
     all_sources = binaries.keys()
     if not selected or selected - all_sources:
-        raise SystemExit("CircleCI harus mengirim path target tes Cargo yang terdaftar.")
+        raise SystemExit("CircleCI must pass the paths of the registered Cargo test targets.")
     report = xml.Element("testsuites")
     status = 0
     skips = landlock_skips(selected)
     skip_flags = [flag for cases in skips.values() for case in cases for flag in ("--skip", case)]
     if skips:
-        print(f"Landlock ABI 10 tidak tersedia. {sum(map(len, skips.values()))} tes dilewati.", flush=True)
+        print(f"Landlock ABI 10 is unavailable. {sum(map(len, skips.values()))} tests skipped.", flush=True)
     cargo = ["cargo", "test", "--locked", "--no-fail-fast", "--message-format=json"]
     if selected == all_sources:
         status = collect([*cargo, "--workspace", "--", *skip_flags], doctest_sources, report)
     else:
-        # Gunakan harness hasil build workspace untuk subset agar fitur Cargo tetap sama.
+        # Run the subset with the workspace-built test harnesses to keep the same Cargo features.
         for source in sorted(selected):
             binary, directory = binaries[source]
             result = collect([binary, *skip_flags], doctest_sources, report, source, directory)
@@ -165,7 +165,7 @@ def run(targets, destination):
         suite = xml.SubElement(report, "testsuite", name=source, file=source)
         for name in cases:
             case = xml.SubElement(suite, "testcase", name=name, classname=source, file=source)
-            xml.SubElement(case, "skipped", message="Sandbox Loom memerlukan Landlock ABI 10.")
+            xml.SubElement(case, "skipped", message="The Loom sandbox requires Landlock ABI 10.")
     for suite in list(report):
         if len(suite) == 0:
             report.remove(suite)

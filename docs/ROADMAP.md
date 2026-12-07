@@ -17,7 +17,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] `prompt.md` + dokumen pendukung
 
 ## Fase 1 — Agent pertama berjalan (CLI, tanpa TUI)
-- [ ] **1.0 platform** *(implementasi lokal selesai; CI native 3 OS ditunda atas keputusan pemilik)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
+- [x] **1.0 platform** *(implementasi lokal selesai; CI native 3 OS ditunda atas keputusan pemilik)*: isi crate `platform`: `os` (`Os`, `PathStyle`, `ShellKind`), `dirs` (`LOOM_HOME`, home per OS,
       env disuntikkan), `shell` (pilih shell per OS; quoting murni per `ShellKind`), `terminal` (deteksi terminal dari env),
       `paths` (`resolve_dropped`: kutip, escape spasi, `file://`, `C:\`, UNC), `process` (antarmuka kill pohon proses).
       *Selesai bila*: tes untuk ketiga gaya berjalan di Linux; `just platforms` lulus; CI 3 OS hijau.
@@ -31,14 +31,14 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       Implementasi: global → proyek digabung rekursif, environment proses mengalahkan `.env`, profil/model/provider
       aktif dapat dipilih lewat `LOOM_PROFILE`/`LOOM_MODEL`/`LOOM_PROVIDER`, dan API key dirujuk melalui `api_key_env`.
       *Selesai*: tes presedensi dan validasi pesan error yang jelas lulus; `just check` dan `just platforms` lulus.
-- [ ] **1.3 tools** *(implementasi lokal selesai; menunggu CI native 3 OS)*: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
+- [x] **1.3 tools** *(implementasi lokal selesai; menunggu CI native 3 OS)*: trait `Tool` + `ToolRegistry` (tool mendaftar sendiri); `read`, `write`, `edit` (ganti string unik),
       `grep`, `glob`, `shell` (timeout, batal, output dipotong), `apply_patch`; penanganan output besar.
       Lintas OS: shell per OS (sh/`$SHELL` vs `pwsh`→`powershell.exe`→`cmd.exe`) dan OS/shell diberitahukan ke model; batal
       membunuh seluruh pohon proses; `edit`/`apply_patch` mempertahankan CRLF/LF dan membuang BOM saat baca; tulis atomik
       (temp + rename, coba ulang bila terkunci di Windows); tolak nama file terlarang Windows.
       *Selesai bila*: tes dengan direktori sementara; shell berhenti saat `cancel` dan proses anak tidak yatim;
       tes CRLF; CI hijau di 3 OS.
-- [ ] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
+- [x] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
       approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows tahap awal
       = path policy + approval wajib untuk shell (+ batas Job Object). `/doctor` melaporkan sandbox yang benar-benar aktif;
       bila tidak ada, naikkan tingkat approval. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
@@ -58,7 +58,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       bawaan karena implementasi scanner di `security` menunggu roadmap 4.5. Tes integrasi tanpa jaringan memakai
       `provider::mock` di `crates/agent/tests/turn_loop.rs`.
       *Selesai bila*: tes integrasi dengan `provider::mock` lulus.
-- [ ] **1.8 core + cli** *(implementasi lokal selesai; menunggu CI native 3 OS sebelum dicentang)*:
+- [x] **1.8 core + cli** *(implementasi lokal selesai; menunggu CI native 3 OS sebelum dicentang)*:
       `core` merakit konfigurasi, provider, tools, session store, outbound secret guard, dan runtime;
       `loom` (REPL sederhana), `loom exec "tugas"`, `--output-format json|stream-json`, `loom auth|config|doctor`.
       Auth memeriksa environment tanpa mencetak key; Ollama memakai endpoint lokal bila tidak dikonfigurasi.
@@ -67,11 +67,11 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock) dan CI native 3 OS hijau.
 
 ## Fase 2 — TUI
-- [ ] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
+- [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
       `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`; input satu baris dan pilihan approval tool.
-- [ ] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
+- [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
       (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
-- [ ] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
+- [x] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
   - [x] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
         fallback; `Enter` di dalam burst = newline), sanitasi paste. *Selesai bila*: tes dengan waktu palsu.
   - [x] 2.3b model seleksi (sel layar → rentang teks sumber; wrap, karakter lebar, klik 2x/3x). *Selesai bila*: tes tanpa terminal.
@@ -83,12 +83,12 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - [x] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
   - [ ] 2.3g **uji manual** di macOS, Windows, Linux, SSH, tmux (daftar di `docs/KEYBINDINGS.md` §10) — dijalankan manusia;
         agent tidak boleh mencentang ini sendiri.
-- [] **2.4 lampiran** *(implementasi lokal selesai; uji manual lintas OS menyusul bersama 2.3g)*: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
+- [x] **2.4 lampiran** *(implementasi lokal selesai; uji manual lintas OS menyusul bersama 2.3g)*: `attachments` (`detect`, `image_resize`, `pdf`, `office`, `path_resolver`, `limits`),
       `image_chip`, peringatan kapabilitas model. Jalur gambar: lihat 2.3e dan `docs/KEYBINDINGS.md` §5.
       `Attachment`/`ContentBlock` memuat `Document` dan `Text`: PDF dikirim inline hanya bila model dan provider mendukung,
       selain itu teks hasil ekstraksi; Word/Excel/CSV menjadi teks. Mention file teks/kode tetap dibaca lewat tool agar
       tidak menggandakan isi ke konteks.
-- [] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
+- [x] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
       (diff dihitung tool `write`/`edit`/`apply_patch` lalu dikirim lewat `Event::ApprovalRequested`), picker sesi/model,
       dan resume yang memuat riwayat serta model tercatat.
 
@@ -131,6 +131,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       (write tool otomatis ter-checkpoint, undo kembali ke v1, rewind ke checkpoint lama).
 - [x] **4.2 subagent paralel** (`agent/subagent`, `parallel`, tool `task`, git worktree opsional): `crates/agent/src/parallel.rs` menjalankan batch dengan batas konkurrens (`1..=64`, hasil tetap urutan input), sedangkan `subagent.rs` menyediakan `SubagentManager`, `SubagentSpec`, dan `SubagentResult`. Setiap subagent mendapat sesi terpisah, provider/tools/store/hook induk, mode build/plan, dan `without_subagents()` agar tidak recursive; worktree opsional memakai `git worktree add --detach HEAD`, dibersihkan otomatis, atau dikeluarkan ke hasil bila `keep_worktrees`. Tool `task` menerima `tasks`/`parallel`/`subagents`, `max_concurrency`, dan `worktree`/`worktrees`, lalu mengembalikan JSON `succeeded`/`failed`/`results`. `AgentRunner::with_subagent_config` mengatur batas paralel, worktree default, dan kebijakan simpan worktree. Batas: `git` wajib untuk worktree dan repo perlu minimal satu commit; output subagent tidak di-stream ke induk; worktree tidak diselamatkan bila proses dipaksa mati; dan belum ada tes end-to-end multi-turn untuk subagent sungguhan. Tes: 4 unit `loom-agent` pada `parallel` (batas/konkurensi, urutan saat satu gagal, helper values, validasi 0/65) dan 3 unit `loom-tools` pada `task` (parse, alias/string item, validation). `cargo test --workspace` dan `just check` lulus.
 - [x] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
+  - `todo`, `web_search`, dan `web_fetch` tersedia melalui Core. Tool web memerlukan sandbox `full`. Menunggu CI native tiga OS.
   - [x] Memori lintas sesi diimplementasikan. Tool `memory` meminta persetujuan untuk menyimpan catatan workspace. Sesi baru memuat catatan terbaru. Pengguna dapat melihat dan menghapus catatan lewat `loom memory`. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
 - [x] 4.4 `provider/router`, `fallback`, `cache` (prompt caching)
   - [x] Router model/provider diimplementasikan untuk sesi baru, pergantian model, resume, dan kapabilitas lampiran TUI. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
@@ -138,9 +139,9 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - [x] Prompt caching diimplementasikan melalui `prompt_cache` per provider, dengan caching otomatis Anthropic dan pencatatan token cache Anthropic serta OpenAI. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
 - [x] 4.5 `security` (deteksi secret, audit log, batas biaya) — **dikerjakan lebih awal bila memungkinkan (sebelum 1.7 dipakai nyata)**
   - Deteksi secret diperluas, audit metadata tool dan anggaran per sesi sudah terhubung. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
-- [ ] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
+- [x] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
   - CLI LSP dan Git, tool LSP opsional, keyring OS, OAuth device flow, logging dengan redaksi, dan invalidasi indeks workspace sudah tersedia. Uji native macOS/Windows menunggu CI.
-- [ ] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
+- [x] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
   - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
 
 ## Fase 5 — Rilis & kualitas

@@ -1,3 +1,3 @@
-//! Tracing ke stderr dengan filter level dan redaksi kredensial.
+//! Tracing to stderr with level filtering and credential redaction.
 pub mod redact;
 pub mod setup;

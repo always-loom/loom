@@ -1,4 +1,4 @@
-//! Adaptor Bot API Telegram dan REST Discord.
+//! Telegram Bot API and Discord REST adapters.
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
@@ -29,13 +29,13 @@ enum Bot {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
-    #[error("respons bot tidak dapat dibaca")]
+    #[error("could not read the bot response")]
     InvalidResponse,
-    #[error("layanan bot belum dapat dijangkau")]
+    #[error("could not reach the bot service")]
     Network,
-    #[error("layanan bot mengembalikan HTTP {0}")]
+    #[error("the bot service returned HTTP {0}")]
     Status(StatusCode),
-    #[error("layanan bot membatasi laju permintaan")]
+    #[error("the bot service rate-limited the request")]
     RateLimit(Duration),
 }
 
@@ -68,7 +68,7 @@ impl Transport {
             "telegram" if sender > 0 && channel != 0 => {
                 let token = std::env::var("LOOM_TELEGRAM_BOT_TOKEN")?;
                 if !valid_telegram_token(&token) {
-                    return Err("format LOOM_TELEGRAM_BOT_TOKEN tidak valid".into());
+                    return Err("invalid LOOM_TELEGRAM_BOT_TOKEN format".into());
                 }
                 Bot::Telegram {
                     endpoint: format!("https://api.telegram.org/bot{token}"),
@@ -82,7 +82,7 @@ impl Transport {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
                 {
-                    return Err("format LOOM_DISCORD_BOT_TOKEN tidak valid".into());
+                    return Err("invalid LOOM_DISCORD_BOT_TOKEN format".into());
                 }
                 Bot::Discord {
                     endpoint: format!("https://discord.com/api/v10/channels/{channel}/messages"),
@@ -90,7 +90,7 @@ impl Transport {
                     after: None,
                 }
             }
-            _ => return Err("mode gateway atau ID channel/pengguna tidak valid".into()),
+            _ => return Err("invalid gateway mode, channel ID, or user ID".into()),
         };
         Ok(Self {
             client,
@@ -252,7 +252,7 @@ fn prompt(value: String) -> Option<String> {
 }
 
 fn chunks(text: &str) -> impl Iterator<Item = &str> {
-    // Hitung unit UTF-16 agar emoji tetap berada di bawah batas karakter Discord.
+    // Count UTF-16 code units so emoji count toward the Discord character limit correctly.
     let mut rest = text;
     std::iter::from_fn(move || {
         if rest.is_empty() {
@@ -348,8 +348,8 @@ mod tests {
 
     #[test]
     fn validates_commands_and_token_url_components() {
-        assert_eq!(prompt("!loom halo".into()).as_deref(), Some("halo"));
-        assert!(prompt("!loomish halo".into()).is_none());
+        assert_eq!(prompt("!loom hello".into()).as_deref(), Some("hello"));
+        assert!(prompt("!loomish hello".into()).is_none());
         assert!(prompt("!loom    ".into()).is_none());
         assert!(valid_telegram_token("12:example-1"));
         assert!(!valid_telegram_token("12:example/other"));
@@ -360,7 +360,7 @@ mod tests {
         let message = |chat: i64, author: i64, date: u64, bot: bool| {
             serde_json::from_value::<TelegramMessage>(json!({
                 "chat":{"id":chat},"from":{"id":author,"is_bot":bot},
-                "date":date,"text":"!loom halo"
+                "date":date,"text":"!loom hello"
             }))
             .unwrap()
         };
@@ -368,7 +368,7 @@ mod tests {
             message(-10, 20, 30, false)
                 .authorized_prompt(-10, 20, 30)
                 .as_deref(),
-            Some("halo")
+            Some("hello")
         );
         assert!(message(-11, 20, 30, false)
             .authorized_prompt(-10, 20, 30)
@@ -388,13 +388,13 @@ mod tests {
     fn filters_discord_bot_and_unlisted_authors() {
         let message = |author: &str, bot: bool| {
             serde_json::from_value::<DiscordMessage>(json!({
-                "id":"1","author":{"id":author,"bot":bot},"content":"!loom halo"
+                "id":"1","author":{"id":author,"bot":bot},"content":"!loom hello"
             }))
             .unwrap()
         };
         assert_eq!(
             message("20", false).authorized_prompt(20).as_deref(),
-            Some("halo")
+            Some("hello")
         );
         assert!(message("21", false).authorized_prompt(20).is_none());
         assert!(message("20", true).authorized_prompt(20).is_none());

@@ -1,6 +1,7 @@
-//! Pemetaan event Crossterm ke aksi editor dan perintah bawaan.
+//! Map Crossterm events to editor actions and built-in commands.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use loom_core::SubmitKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyAction {
@@ -22,7 +23,7 @@ pub enum KeyAction {
     ControlC,
 }
 
-pub fn map_key(key: KeyEvent) -> Option<KeyAction> {
+pub fn map_key(key: KeyEvent, submit_key: SubmitKey) -> Option<KeyAction> {
     if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
         return None;
     }
@@ -31,10 +32,20 @@ pub fn map_key(key: KeyEvent) -> Option<KeyAction> {
         (KeyCode::Char('c'), modifiers) if modifiers.contains(KeyModifiers::CONTROL) => {
             Some(KeyAction::ControlC)
         }
-        (KeyCode::Enter, modifiers) if modifiers.contains(KeyModifiers::CONTROL) => {
-            Some(KeyAction::Submit)
+        (KeyCode::Enter, modifiers) => {
+            let submit = match submit_key {
+                SubmitKey::Control => modifiers.contains(KeyModifiers::CONTROL),
+                SubmitKey::Alt => modifiers == KeyModifiers::ALT,
+                SubmitKey::ControlShift => {
+                    modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+                }
+            };
+            Some(if submit {
+                KeyAction::Submit
+            } else {
+                KeyAction::Newline
+            })
         }
-        (KeyCode::Enter, _) => Some(KeyAction::Newline),
         (KeyCode::Char('a'), modifiers) if modifiers.contains(KeyModifiers::CONTROL) => {
             Some(KeyAction::Home)
         }
@@ -71,11 +82,17 @@ mod tests {
     #[test]
     fn maps_multiline_and_submit_keys_separately() {
         assert_eq!(
-            map_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            map_key(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                SubmitKey::default()
+            ),
             Some(KeyAction::Newline)
         );
         assert_eq!(
-            map_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+            map_key(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+                SubmitKey::default()
+            ),
             Some(KeyAction::Submit)
         );
     }

@@ -7,8 +7,14 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+web-tools = ["dep:reqwest", "dep:url", "tokio/net"]
+
 [dependencies]
 loom-protocol = { workspace = true }
+loom-attachments = { workspace = true }
+reqwest = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 loom-skills = { workspace = true }
 loom-workspace = { workspace = true }
 loom-sandbox = { workspace = true }

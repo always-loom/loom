@@ -1,4 +1,4 @@
-//! Percobaan provider cadangan sebelum respons pertama diterima.
+//! Try fallback providers before the first response arrives.
 
 use crate::{retry::is_retryable, router::ModelRoute, LlmProvider, ProviderStream};
 use futures_util::{stream, StreamExt};
@@ -39,7 +39,7 @@ impl FallbackChain {
         }
     }
 
-    /// Setiap percobaan melewati pemeriksaan outbound, termasuk ketika tujuan berubah.
+    /// Apply outbound checks to every attempt, including when the destination changes.
     pub async fn start<F, Fut>(
         &self,
         primary: &dyn LlmProvider,
@@ -57,7 +57,7 @@ impl FallbackChain {
         .await
     }
 
-    /// Jalankan pemeriksaan terakhir sebelum setiap request dikirim ke adapter.
+    /// Run the final check before sending each request to the adapter.
     pub async fn start_with_admission<F, Fut, A, Admission>(
         &self,
         primary: &dyn LlmProvider,
@@ -218,7 +218,7 @@ async fn open_and_confirm(
         _ = cancel.cancelled() => return Err(LoomError::Cancelled),
         item = stream.next() => item,
     };
-    // Usage juga mengunci rute agar estimasi biaya tetap dikaitkan ke model yang benar.
+    // Usage also locks the route so the cost estimate stays associated with the correct model.
     let first = first
         .ok_or_else(|| LoomError::Network("provider stream ended before any event".into()))??;
     Ok(Box::pin(stream::iter([Ok(first)]).chain(stream)))
@@ -303,7 +303,7 @@ mod tests {
         let mut second_route = route("second", second.clone());
         second_route.model.supports_images = true;
         second_route.model.max_output = 25;
-        // 50 - (4 untuk peran, 20 untuk teks, dan 4 untuk metadata gambar) = 22.
+        // 50 - (4 for the role, 20 for text, and 4 for image metadata) = 22.
         second_route.model.context_window = 50;
         let chain = FallbackChain::new(vec![
             route("text-only", incompatible.clone()),

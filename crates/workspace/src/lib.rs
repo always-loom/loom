@@ -1,4 +1,4 @@
-//! Akar proyek, .gitignore, indeks file, file watcher
+//! Project roots, ignore rules, file indexing, and filesystem watching.
 pub mod file_index;
 pub mod ignore;
 pub mod mentions;

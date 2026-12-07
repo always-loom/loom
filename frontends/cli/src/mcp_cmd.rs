@@ -1,4 +1,4 @@
-//! Perintah `loom mcp login/logout` untuk OAuth server remote.
+//! OAuth sign-in and sign-out commands for remote MCP servers.
 
 use clap::Subcommand;
 use loom_core::CoreBuilder;
@@ -10,9 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Subcommand)]
 pub enum McpCommand {
-    /// Login OAuth untuk server MCP remote.
+    /// Sign in to a remote MCP server with OAuth.
     Login { server: String },
-    /// Hapus kredensial OAuth server MCP.
+    /// Remove OAuth credentials for an MCP server.
     Logout { server: String },
 }
 
@@ -25,9 +25,9 @@ pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
             })?;
             let removed = logout(&home.join("mcp-oauth"), &server)?;
             if removed {
-                println!("Kredensial OAuth '{server}' dihapus.");
+                println!("Removed OAuth credentials for '{server}'.");
             } else {
-                println!("Tidak ada kredensial OAuth tersimpan untuk '{server}'.");
+                println!("No OAuth credentials are stored for '{server}'.");
             }
             Ok(())
         }
@@ -48,13 +48,13 @@ async fn login(builder: &CoreBuilder, server: &str) -> Result<()> {
     let listener = CallbackListener::bind().await?;
     let pending = begin_login(&target, store, listener.redirect_uri().to_string()).await?;
 
-    println!("Membuka browser untuk otorisasi '{server}'...");
+    println!("Opening the browser to authorize '{server}'...");
     println!(
-        "Jika browser tidak terbuka, buka URL berikut:\n  {}",
+        "If the browser does not open, visit:\n  {}",
         pending.auth_url()
     );
     println!(
-        "Menunggu callback di {} (batas 5 menit)...",
+        "Waiting for a callback at {} for up to 5 minutes...",
         pending.redirect_uri()
     );
     open_browser(pending.auth_url());
@@ -70,6 +70,6 @@ async fn login(builder: &CoreBuilder, server: &str) -> Result<()> {
     };
 
     complete_login(pending, &callback).await?;
-    println!("Login '{server}' berhasil; kredensial tersimpan.");
+    println!("Signed in to '{server}' and saved its credentials.");
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Konektor stdio: jalankan server MCP sebagai subprocess di bawah sandbox.
+//! Stdio connector for running MCP servers as sandboxed subprocesses.
 
 use crate::{client::McpClient, manager::McpConnector};
 use async_trait::async_trait;
@@ -22,13 +22,13 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Batas byte stderr yang disimpan untuk pesan kegagalan.
+/// Maximum stderr bytes retained for error messages.
 const STDERR_LIMIT: usize = 8 * 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 
-/// Konektor server MCP yang dijalankan sebagai proses anak lewat stdin/stdout.
+/// Connect to an MCP child process over stdin and stdout.
 pub struct StdioConnector {
     os: Os,
 }
@@ -104,7 +104,7 @@ impl McpConnector for StdioConnector {
     }
 }
 
-/// Ringkasan perintah yang akan dijalankan, untuk approval.
+/// Summarize the command for approval.
 pub fn describe_server(config: &McpServerConfig, workspace: &Path, os: Os) -> Result<String> {
     let command = resolve_command(config, workspace, os)?;
     let cwd = resolve_cwd(config, workspace, os)?;
@@ -171,7 +171,7 @@ fn is_absolute(os: Os, path: &Path) -> bool {
     }
 }
 
-/// Jalankan proses di bawah sandbox dan kembalikan handle beserta pipe-nya.
+/// Run the process under the sandbox and return its handle and pipes.
 pub(crate) async fn launch_process(
     config: &McpServerConfig,
     workspace: &Path,
@@ -210,7 +210,7 @@ fn spawn_group(
     Ok(ChildProcess::new(child))
 }
 
-/// Proses anak MCP beserta pipe dan buffer stderr-nya.
+/// MCP child process with its pipes and stderr buffer.
 pub(crate) struct ChildProcess {
     child: GroupChild,
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -293,7 +293,7 @@ impl ChildProcess {
         }
     }
 
-    /// Tunggu pembacaan stderr selesai setelah proses berhenti.
+    /// Wait for the stderr reader after the process stops.
     pub(crate) async fn finish_stderr(&mut self) {
         if let Some(task) = self.stderr_task.take() {
             let _ = tokio::time::timeout(STDERR_GRACE, task).await;

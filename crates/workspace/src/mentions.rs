@@ -1,4 +1,4 @@
-//! Aturan untuk memicu dan membentuk mention file workspace.
+//! Rules for triggering and formatting workspace file mentions.
 
 pub fn should_open_file_picker(previous: Option<char>) -> bool {
     previous.is_none_or(|character| {

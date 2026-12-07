@@ -18,9 +18,9 @@ pub fn estimate_tokens(text: &str) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
-/// Perkirakan jumlah token prompt dan skema tool dengan heuristik katalog.
+/// Estimate prompt and tool schema tokens using catalog heuristics.
 ///
-/// Ukuran token gambar dan dokumen bergantung pada model dan provider.
+/// Image and document token counts depend on the model and provider.
 pub fn estimate_prompt_tokens(
     system_prompt: &str,
     tools: &[ToolDefinition],
@@ -102,7 +102,7 @@ mod tests {
         let m = model("m"); // usable = 90_000
         assert!(!should_compact(10_000, &m, 0.8));
         assert!(should_compact(72_000, &m, 0.8));
-        assert!(should_compact(90_000, &m, 5.0)); // threshold di-clamp ke 1.0
+        assert!(should_compact(90_000, &m, 5.0)); // clamp the threshold to 1.0
     }
 
     #[test]
@@ -126,7 +126,7 @@ mod tests {
         c.register(model("model-x-mini"));
         assert_eq!(c.get("model-x-20260101").unwrap().id, "model-x");
         assert_eq!(c.get("model-x-mini-20260101").unwrap().id, "model-x-mini");
-        assert!(c.get("lain").is_none());
-        assert_eq!(c.resolve("lain").context_window, 128_000);
+        assert!(c.get("other").is_none());
+        assert_eq!(c.resolve("other").context_window, 128_000);
     }
 }

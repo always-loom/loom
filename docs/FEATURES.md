@@ -15,11 +15,13 @@
 - Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
-- Output JSON/stream-json: frontends/cli/output.rs, frontends/exec/output.rs
+- Exec dengan argumen atau stdin dan keluaran JSON/stream-JSON: `frontends/exec`, dipakai oleh `loom exec` dan `loom-exec`
+- Pintasan kirim prompt TUI: `crates/config/src/keybinds.rs` dan `frontends/tui/src/keymap.rs`
 - LSP: `loom lsp diagnostics|symbols`, `crates/lsp`, tool opsional `lsp_diagnostics`
 - Memori lintas sesi: crates/memory
-- Web search: crates/tools/web_search.rs
-- Todo internal: crates/tools/todo.rs
+- Ambil teks HTTPS publik dengan `web_fetch` dan cari lewat Brave atau Firecrawl dengan `web_search` di `crates/tools/src`
+- Daftar tugas selama sesi aktif: `crates/tools/src/todo.rs`
+- Ekstraksi teks lampiran di workspace: `crates/tools/src/read_media.rs`
 - ACP/IDE: `loom acp`, `crates/acp`
 - Mode server Axum/WebSocket: `frontends/server`
 - Gateway Telegram/Discord: `frontends/gateway`, mode Plan
@@ -30,7 +32,8 @@
 - Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
 - Indeks file, watcher, `.gitignore` dan `.loomignore`: `crates/workspace`
 - Log & redaksi: crates/logging
-- Doctor/setup/update: frontends/cli/{doctor_cmd,setup_cmd,update_cmd}.rs
+- `loom doctor` memeriksa konfigurasi, `loom setup` membuat konfigurasi Ollama, dan
+  `loom update` memeriksa rilis stabil GitHub. Kodenya di `frontends/cli/src`
 - Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
@@ -40,7 +43,7 @@
 - Custom tool dari `[[tools]]` (command argv + subset JSON Schema): crates/custom_tools, `CoreBuilder::tool_registry`, `loom tools list`
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
-- Provider streaming LLM (Anthropic Messages, OpenAI-compatible), retry, registry, mock: crates/provider + crates/protocol
+- Provider streaming LLM (Anthropic Messages, OpenAI-compatible, Gemini, Ollama), retry, registry, dan mock: `crates/provider` dan `crates/protocol`
 - Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (implementasi; desain: docs/PLATFORMS.md)
 - Tool registry dan tool workspace (read/write/edit, grep/glob, shell, apply_patch): crates/tools
 - Permission/sandbox (policy, approval sesi, execpolicy, Landlock, Seatbelt, path policy Windows): crates/permission, crates/sandbox

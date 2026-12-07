@@ -183,11 +183,11 @@ fn non_directory_root_is_an_error() {
 #[test]
 fn parse_skill_file_reads_body_and_metadata() {
     let temp = TempDir::new();
-    let path = write_skill(temp.path(), "contoh", "Body line.\nSecond line.");
+    let path = write_skill(temp.path(), "example", "Body line.\nSecond line.");
 
     let skill = parse_skill_file(&path).unwrap();
-    assert_eq!(skill.name, "contoh");
-    assert_eq!(skill.description, "Description for contoh.");
+    assert_eq!(skill.name, "example");
+    assert_eq!(skill.description, "Description for example.");
     assert!(!skill.disabled);
     assert_eq!(skill.body, "Body line.\nSecond line.");
 }

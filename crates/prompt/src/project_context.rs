@@ -48,7 +48,7 @@ impl ProjectContext {
         };
         if !canonical_agents_file.starts_with(&root) {
             return Err(LoomError::Config(
-                "AGENTS.md proyek mengarah ke luar akar proyek".into(),
+                "the project AGENTS.md resolves outside the project root".into(),
             ));
         }
         if !canonical_agents_file.is_file() {
@@ -168,6 +168,6 @@ mod tests {
         assert!(ProjectContext::load(&project.0)
             .unwrap_err()
             .to_string()
-            .contains("ke luar akar proyek"));
+            .contains("outside the project root"));
     }
 }

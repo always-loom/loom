@@ -37,6 +37,6 @@ mod tests {
     #[test]
     fn parses_list_and_load_commands() {
         assert!(crate::Cli::try_parse_from(["loom", "skills", "list"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["loom", "skills", "load", "contoh"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["loom", "skills", "load", "example"]).is_ok());
     }
 }

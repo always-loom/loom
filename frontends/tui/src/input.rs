@@ -1,4 +1,4 @@
-//! Editor buffer untuk input multiline dan navigasi caret.
+//! Editor buffer for multiline input and caret navigation.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputBuffer {

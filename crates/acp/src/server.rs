@@ -1,4 +1,4 @@
-//! Adapter ACP stdio untuk sesi runtime Loom.
+//! ACP stdio adapter for Loom runtime sessions.
 use crate::protocol::*;
 use agent_client_protocol::{
     schema::ProtocolVersion, v1::ConnectionTo, Agent, Client, ConnectTo, Error, Stdio,
@@ -120,8 +120,8 @@ async fn serve_on(
                     .map_err(|_| Error::internal_error())?;
                 let prompt = prompt.clone();
                 let client = connection.clone();
-                // SDK menjalankan callback secara berurutan. Pindahkan turn ke tugas koneksi
-                // agar cancel dan respons izin dapat diterima ketika turn masih berjalan.
+                // The SDK runs callbacks sequentially. Run turns in a connection task
+                // so cancellation and permission responses can arrive during an active turn.
                 connection.spawn(async move {
                     let _active = active;
                     let result =
@@ -129,7 +129,7 @@ async fn serve_on(
                             .await;
                     if result.is_err() {
                         let _ = session.handle.submit(Op::Interrupt).await;
-                        // Konsumsi akhir turn sebelum permit dapat dipakai prompt berikutnya.
+                        // Wait for the turn to finish before releasing the permit for the next prompt.
                         let stopped =
                             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                                 loop {
@@ -269,10 +269,10 @@ async fn run_prompt(
                     vec![
                         PermissionOption::new(
                             "allow",
-                            "Izinkan sekali",
+                            "Allow once",
                             PermissionOptionKind::AllowOnce,
                         ),
-                        PermissionOption::new("deny", "Tolak", PermissionOptionKind::RejectOnce),
+                        PermissionOption::new("deny", "Deny", PermissionOptionKind::RejectOnce),
                     ],
                 );
                 let permission = connection.send_request(request).block_task();
@@ -338,8 +338,8 @@ mod tests {
     #[test]
     fn accepts_nonempty_text_only() {
         assert_eq!(
-            prompt_text(vec![ContentBlock::Text(TextContent::new("halo"))]).unwrap(),
-            "halo"
+            prompt_text(vec![ContentBlock::Text(TextContent::new("hello"))]).unwrap(),
+            "hello"
         );
         assert!(prompt_text(Vec::new()).is_err());
     }
@@ -372,7 +372,7 @@ mod tests {
 
         async fn create(&self) -> loom_protocol::Result<(String, SessionHandle)> {
             let runner = Arc::new(WaitingTurn(self.started.clone()));
-            Ok(("sesi-uji".into(), loom_runtime::spawn_session(runner)))
+            Ok(("test-session".into(), loom_runtime::spawn_session(runner)))
         }
     }
 
@@ -404,7 +404,7 @@ mod tests {
                     let session_id = session.session_id;
                     let prompt = connection.send_request(PromptRequest::new(
                         session_id.clone(),
-                        vec![ContentBlock::Text(TextContent::new("uji cancel"))],
+                        vec![ContentBlock::Text(TextContent::new("test cancellation"))],
                     ));
                     started.notified().await;
                     connection.send_notification(CancelNotification::new(session_id))?;
@@ -417,6 +417,6 @@ mod tests {
             agent.await.unwrap().unwrap();
         })
         .await
-        .expect("ACP harus menerima cancel saat turn berlangsung");
+        .expect("ACP must accept cancellation during an active turn");
     }
 }

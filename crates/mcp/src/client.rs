@@ -1,4 +1,4 @@
-//! Klien MCP di atas rmcp dengan nama tool yang aman dan hasil terbatas.
+//! MCP client built on rmcp with safe tool names and bounded results.
 
 use crate::stdio::ChildProcess;
 use crate::tool::{assign_routes, render_result, tool_definition, McpToolRoute};
@@ -17,10 +17,10 @@ use serde_json::{Map, Value};
 use std::{sync::Mutex, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// Batas waktu menunggu proses anak berhenti saat shutdown.
+/// Timeout for the child process to exit during shutdown.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Satu koneksi MCP aktif beserta tool yang dipublikasikannya.
+/// A live MCP connection and its published tools.
 pub struct McpClient {
     service: RunningService<RoleClient, ()>,
     server: String,
@@ -41,7 +41,7 @@ impl std::fmt::Debug for McpClient {
 }
 
 impl McpClient {
-    /// Hubungkan klien ke transport baca/tulis yang sudah terhubung ke server MCP.
+    /// Attach the client to a read/write transport connected to an MCP server.
     pub async fn connect_io<N, R, W>(name: N, read: R, write: W) -> Result<Self>
     where
         N: Into<String>,
@@ -57,7 +57,7 @@ impl McpClient {
         Self::finish(server, service).await
     }
 
-    /// Hubungkan klien ke server MCP remote lewat transport Streamable HTTP.
+    /// Connect the client to a remote MCP server over Streamable HTTP.
     pub async fn connect_http<C>(
         name: impl Into<String>,
         transport: rmcp::transport::streamable_http_client::StreamableHttpClientTransport<C>,
@@ -93,7 +93,7 @@ impl McpClient {
         &self.server
     }
 
-    /// Definisi tool untuk model, dengan nama yang sudah dipetakan.
+    /// Tool definitions with mapped names for the model.
     pub fn definitions(&self) -> Vec<loom_tools::ToolDefinition> {
         self.tools
             .iter()
@@ -110,7 +110,7 @@ impl McpClient {
         self.routes.iter().any(|route| route.qualified == qualified)
     }
 
-    /// Nama tool asli di server untuk nama yang sudah dipetakan.
+    /// Look up the original server tool name for a mapped name.
     pub fn original_name(&self, qualified: &str) -> Option<&str> {
         self.routes
             .iter()
@@ -199,12 +199,12 @@ impl McpClient {
             .map_err(|error| request_error(&self.server, "resources/read", error))
     }
 
-    /// True bila service dihentikan atau transport ke server sudah tertutup.
+    /// True when the service has stopped or the server transport is closed.
     pub fn is_closed(&self) -> bool {
         self.service.is_closed() || self.service.is_transport_closed()
     }
 
-    /// Simpan pemilik proses agar child group dimatikan saat klien di-drop.
+    /// Retain process ownership so dropping the client stops the child process group.
     pub(crate) fn set_process(&mut self, process: ChildProcess) {
         *self
             .process

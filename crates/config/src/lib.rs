@@ -332,13 +332,13 @@ impl McpServerConfig {
         self.bearer_token.as_deref()
     }
 
-    /// Builder untuk loader config dan tes; token kosong dianggap tidak ada.
+    /// Builder for the config loader and tests. Empty tokens are treated as absent.
     pub fn with_bearer_token(mut self, token: Option<String>) -> Self {
         self.bearer_token = token.filter(|token| !token.is_empty());
         self
     }
 
-    /// URL untuk ditampilkan; query diredaksi karena dapat memuat token.
+    /// Display URL with the query redacted because it may contain a token.
     pub fn display_url(&self) -> Option<String> {
         let mut url = url::Url::parse(self.url.as_deref()?).ok()?;
         if url.query().is_some() {
@@ -347,7 +347,7 @@ impl McpServerConfig {
         Some(url.to_string())
     }
 
-    /// Menyaring URL mentah dan query-nya dari pesan error pihak ketiga.
+    /// Remove the raw URL and its query from third-party error messages.
     pub fn redact_secrets(&self, message: &str) -> String {
         let Some(raw) = self.url.as_deref() else {
             return message.to_string();
@@ -366,7 +366,7 @@ impl McpServerConfig {
         redacted
     }
 
-    /// True bila URL server memakai `http://` ke host non-loopback.
+    /// True when the server URL uses `http://` to a non-loopback host.
     pub fn url_is_remote_plain_http(&self) -> bool {
         let Some(url) = self
             .url
@@ -378,7 +378,7 @@ impl McpServerConfig {
         url.scheme() == "http" && !is_loopback_host(&url)
     }
 
-    /// True bila token atau header dikirim lewat `http://` ke host non-loopback.
+    /// True when a token or header is sent over `http://` to a non-loopback host.
     pub fn sends_secrets_over_plain_http(&self) -> bool {
         (self.bearer_token.is_some() || !self.headers.is_empty()) && self.url_is_remote_plain_http()
     }
@@ -608,6 +608,7 @@ pub struct TuiConfig {
     pub paste_burst: PasteBurstMode,
     pub osc52: Osc52Mode,
     pub copy_on_select: bool,
+    pub submit_key: keybinds::SubmitKey,
 }
 
 impl TuiConfig {
@@ -633,6 +634,7 @@ impl Default for TuiConfig {
             paste_burst: PasteBurstMode::Auto,
             osc52: Osc52Mode::Auto,
             copy_on_select: false,
+            submit_key: keybinds::SubmitKey::default(),
         }
     }
 }
@@ -681,7 +683,7 @@ impl ConfigLoader {
 }
 
 impl Config {
-    /// Rute cadangan merujuk ke ID model eksplisit dan digunakan sesuai urutan daftar.
+    /// Fallback routes reference explicit model IDs and are tried in list order.
     pub fn validate_fallback_models(models: &BTreeMap<String, ModelConfig>) -> Result<()> {
         for (id, model) in models {
             let mut seen = BTreeSet::new();
@@ -1302,6 +1304,7 @@ version = 1
 paste_burst = "off"
 osc52 = "always"
 copy_on_select = true
+submit_key = "alt+enter"
 "#,
         )
         .unwrap();
@@ -1312,6 +1315,7 @@ copy_on_select = true
         assert_eq!(config.tui.paste_burst, PasteBurstMode::Off);
         assert_eq!(config.tui.osc52, Osc52Mode::Always);
         assert!(config.tui.copy_on_select);
+        assert_eq!(config.tui.submit_key, keybinds::SubmitKey::Alt);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Resolusi API key yang dikonfigurasi dari environment dan keyring.
+//! Resolve configured API keys from the environment and keyring.
 use loom_config::Config;
 use loom_protocol::Result;
 

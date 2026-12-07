@@ -22,7 +22,7 @@ loom-runtime = { workspace = true }
 loom-sandbox = { workspace = true }
 loom-permission = { workspace = true }
 loom-provider = { workspace = true }
-loom-tools = { workspace = true }
+loom-tools = { workspace = true, features = ["web-tools"] }
 loom-mcp = { workspace = true }
 loom-skills = { workspace = true }
 loom-custom_tools = { workspace = true }

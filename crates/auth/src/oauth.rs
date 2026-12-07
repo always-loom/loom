@@ -1,4 +1,4 @@
-//! OAuth 2.0 Device Authorization Grant untuk provider yang mendukung bearer token.
+//! OAuth 2.0 Device Authorization Grant for providers that accept bearer tokens.
 use loom_protocol::{LoomError, Result};
 use reqwest::{header::ACCEPT, Client, Url};
 use serde::Deserialize;
@@ -61,9 +61,7 @@ pub async fn login(
         .map_err(|_| network())?;
     let verification = secure_url(&code.verification_uri)?;
     if code.user_code.is_empty() || code.user_code.contains(char::is_control) {
-        return Err(LoomError::Config(
-            "kode verifikasi OAuth tidak valid".into(),
-        ));
+        return Err(LoomError::Config("invalid OAuth verification code".into()));
     }
     display_code(&verification, &code.user_code);
     let token = timeout(
@@ -71,11 +69,11 @@ pub async fn login(
         poll(&client, token_url, &code, &config.client_id),
     )
     .await
-    .map_err(|_| LoomError::Config("kode OAuth kedaluwarsa".into()))??;
+    .map_err(|_| LoomError::Config("the OAuth code has expired".into()))??;
     let provider = provider.to_owned();
     tokio::task::spawn_blocking(move || crate::keyring::store(&provider, token.0, token.1))
         .await
-        .map_err(|_| LoomError::Internal("tugas keyring berhenti".into()))?
+        .map_err(|_| LoomError::Internal("keyring task stopped".into()))?
 }
 
 async fn poll(
@@ -113,10 +111,10 @@ async fn poll(
             Some("authorization_pending") => continue,
             Some("slow_down") => interval = interval.saturating_add(5).min(1800),
             Some("access_denied") => {
-                return Err(LoomError::Config("otorisasi OAuth ditolak".into()))
+                return Err(LoomError::Config("OAuth authorization was denied".into()))
             }
             Some("expired_token") => {
-                return Err(LoomError::Config("kode OAuth kedaluwarsa".into()))
+                return Err(LoomError::Config("the OAuth code has expired".into()))
             }
             None if status.is_success()
                 && token
@@ -144,12 +142,14 @@ fn secure_url(value: &str) -> Result<Url> {
                 && url.fragment().is_none()
         })
         .ok_or_else(|| {
-            LoomError::Config("OAuth memerlukan URL HTTPS tanpa kredensial atau fragmen".into())
+            LoomError::Config(
+                "OAuth requires an HTTPS URL without credentials or a fragment".into(),
+            )
         })
 }
 
 fn network() -> LoomError {
-    LoomError::Network("permintaan OAuth gagal atau respons tidak valid".into())
+    LoomError::Network("OAuth request failed or returned an invalid response".into())
 }
 
 #[cfg(test)]

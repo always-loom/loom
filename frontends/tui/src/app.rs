@@ -20,7 +20,7 @@ use crate::{
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use loom_core::BuiltinCommand;
+use loom_core::{BuiltinCommand, SubmitKey, TuiConfig};
 use loom_protocol::{
     attachment::Attachment,
     event::{Event, FinishReason},
@@ -102,6 +102,7 @@ pub struct App {
     pending_attachments: Vec<Attachment>,
     last_ctrl_c: Option<Instant>,
     copy_on_select: bool,
+    submit_key: SubmitKey,
     transcript_area: Option<Rect>,
     transcript_lines: Vec<String>,
     transcript_map: Option<ScreenMap>,
@@ -116,10 +117,10 @@ pub struct App {
 impl App {
     #[cfg(test)]
     pub fn new() -> Self {
-        Self::with_copy_on_select(false)
+        Self::with_config(&TuiConfig::default())
     }
 
-    pub fn with_copy_on_select(copy_on_select: bool) -> Self {
+    pub fn with_config(config: &TuiConfig) -> Self {
         Self {
             input: InputBuffer::new(),
             input_history: Vec::new(),
@@ -137,7 +138,8 @@ impl App {
             paste_buffer: PasteBuffer::default(),
             pending_attachments: Vec::new(),
             last_ctrl_c: None,
-            copy_on_select,
+            copy_on_select: config.copy_on_select,
+            submit_key: config.submit_key,
             transcript_area: None,
             transcript_lines: Vec::new(),
             transcript_map: None,
@@ -215,7 +217,7 @@ impl App {
         }
 
         if self.model_picker.is_some() || self.session_picker.is_some() {
-            let Some(action) = keymap::map_key(key) else {
+            let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
                 return AppAction::None;
             };
             return if self.model_picker.is_some() {
@@ -235,7 +237,12 @@ impl App {
             return AppAction::PasteImage;
         }
 
-        let Some(action) = keymap::map_key(key) else {
+        let submit_key = if self.file_picker.is_some() {
+            SubmitKey::default()
+        } else {
+            self.submit_key
+        };
+        let Some(action) = keymap::map_key(key, submit_key) else {
             return AppAction::None;
         };
         if self.busy {
@@ -504,7 +511,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                "Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line; Ctrl+Enter submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.".into(),
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line. {} submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.", self.submit_key),
             ),
             BuiltinCommand::Clear => {
                 self.messages.clear();
@@ -904,7 +911,10 @@ impl App {
         let input_title = if self.busy {
             " Task ".to_owned()
         } else {
-            format!(" Task · Enter: newline, Ctrl+Enter: submit {attachments} ")
+            format!(
+                " Task · Enter: newline, {}: submit {attachments} ",
+                self.submit_key
+            )
         };
         let input_block = Block::default()
             .title(input_title)
@@ -1108,7 +1118,10 @@ impl App {
 
         if lines.is_empty() {
             lines.push(Line::from(Span::styled(
-                "Type a task. Enter adds a line; Ctrl+Enter submits.",
+                format!(
+                    "Type a task. Enter adds a line. {} submits.",
+                    self.submit_key
+                ),
                 theme.muted,
             )));
         }
@@ -1180,6 +1193,20 @@ mod tests {
         for character in text.chars() {
             app.handle_key(key(KeyCode::Char(character)));
         }
+    }
+
+    #[test]
+    fn configured_submit_key_replaces_the_default_in_the_editor() {
+        let mut app = App::with_config(&TuiConfig {
+            submit_key: SubmitKey::Alt,
+            ..TuiConfig::default()
+        });
+        assert_eq!(app.handle_key(key(KeyCode::Char('a'))), AppAction::None);
+        assert_eq!(app.handle_key(submit_key()), AppAction::None);
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            AppAction::Submit("a".into()),
+        );
     }
 
     #[test]

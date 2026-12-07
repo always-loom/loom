@@ -1,4 +1,4 @@
-//! Parsing untuk task, perintah shell, dan slash command bawaan.
+//! Parse tasks, shell commands, and built-in slash commands.
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BuiltinCommand {

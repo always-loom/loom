@@ -1,4 +1,4 @@
-//! Dispatcher transport: stdio untuk subprocess lokal, HTTP untuk server remote.
+//! Dispatch local subprocesses to stdio and remote servers to HTTP.
 
 use crate::{client::McpClient, http::HttpConnector, manager::McpConnector, stdio::StdioConnector};
 use async_trait::async_trait;
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 const UNSUPPORTED: &str = "this operating system is not supported for MCP servers";
 
-/// Memilih transport berdasarkan config: `url` → HTTP, selain itu stdio.
+/// Use HTTP when a `url` is configured and stdio otherwise.
 pub struct DefaultConnector {
     stdio: Option<StdioConnector>,
     http: HttpConnector,
@@ -59,7 +59,7 @@ impl McpConnector for DefaultConnector {
     }
 }
 
-/// Ringkasan server untuk `loom doctor` tanpa memilih konektor penuh.
+/// Summarize a server for `loom doctor` without initializing a connector.
 pub fn describe_server(
     config: &McpServerConfig,
     workspace: &Path,

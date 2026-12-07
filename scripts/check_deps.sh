@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 echo "== Changes that would occur if 'cargo update' were run =="
 cargo update --dry-run 2>&1 | tail -n +1
 echo
-echo "== Versi terbaru dependensi langsung (workspace.dependencies) =="
+echo "== Latest direct dependency versions (workspace.dependencies) =="
 grep -E '^[a-z0-9_-]+ *=' Cargo.toml | sed -n '/workspace.dependencies/,$p' | grep -v '^loom-' | cut -d' ' -f1 | sort -u | while read -r name; do
   [ -z "$name" ] && continue
   cargo search "$name" --limit 1 2>/dev/null | head -1

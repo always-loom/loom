@@ -33,7 +33,7 @@ impl SecretScanner {
         })
     }
 
-    /// Nilai sangat pendek akan mencocokkan terlalu banyak teks biasa.
+    /// Very short values would match too much ordinary text.
     pub fn with_known_secrets<'a>(mut self, secrets: impl IntoIterator<Item = &'a str>) -> Self {
         self.known_secrets = secrets
             .into_iter()

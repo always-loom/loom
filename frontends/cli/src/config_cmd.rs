@@ -24,7 +24,7 @@ fn print_value(label: &str, value: Option<&str>) {
 fn print_paths(summary: &ConfigSummary) {
     print_value("Global configuration", summary.global_config.as_deref());
     print_value("Project configuration", summary.project_config.as_deref());
-    print_value("Environment proyek", summary.dotenv.as_deref());
+    print_value("Project environment", summary.dotenv.as_deref());
 }
 
 fn print_list(label: &str, values: &[String]) {

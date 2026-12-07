@@ -25,11 +25,9 @@ pub fn run(builder: &CoreBuilder) {
                 println!("  Set {variable} in the environment or a .env file.");
             }
             if status.keyring {
-                println!(
-                    "  Periksa keyring OS atau simpan kredensial lewat loom auth store/login."
-                );
+                println!("  Check the OS keyring or store credentials with loom auth store/login.");
             } else if status.api_key_env.is_none() {
-                println!("  Pasang api_key_env atau aktifkan api_key_keyring untuk provider ini.");
+                println!("  Set api_key_env or enable api_key_keyring for this provider.");
             }
         }
     }
@@ -37,11 +35,11 @@ pub fn run(builder: &CoreBuilder) {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum AuthCommand {
-    /// Simpan API key dari stdin ke keyring OS.
+    /// Store an API key from stdin in the OS keyring.
     Store { provider: String },
-    /// Hapus kredensial provider dari keyring OS.
+    /// Remove provider credentials from the OS keyring.
     Remove { provider: String },
-    /// Masuk dengan OAuth device flow untuk provider bearer-compatible.
+    /// Sign in with OAuth device flow for a provider that accepts bearer tokens.
     Login {
         provider: String,
         #[arg(long)]
@@ -64,16 +62,16 @@ pub async fn change(command: AuthCommand) -> loom_protocol::Result<()> {
         AuthCommand::Store { provider } => {
             if io::stdin().is_terminal() {
                 return Err(LoomError::Config(
-                    "alirkan API key melalui stdin dari sumber kredensial".into(),
+                    "pipe the API key from your credential source into stdin".into(),
                 ));
             }
             let mut key = String::new();
             io::stdin()
                 .take(16385)
                 .read_to_string(&mut key)
-                .map_err(|_| LoomError::Config("gagal membaca kredensial dari stdin".into()))?;
+                .map_err(|_| LoomError::Config("failed to read credentials from stdin".into()))?;
             if key.len() > 16384 {
-                return Err(LoomError::Config("kredensial terlalu panjang".into()));
+                return Err(LoomError::Config("the credential is too long".into()));
             }
             credentials::store(
                 &provider,
@@ -97,15 +95,15 @@ pub async fn change(command: AuthCommand) -> loom_protocol::Result<()> {
             };
             tokio::select! {
                 result = device_oauth::login(&provider, options, |uri, code| {
-                    println!("Buka {uri} dan masukkan kode {code}.");
+                    println!("Open {uri} and enter code {code}.");
                 }) => result?,
                 signal = tokio::signal::ctrl_c() => {
-                    signal.map_err(|_| LoomError::Internal("penanganan Ctrl+C gagal".into()))?;
+                    signal.map_err(|_| LoomError::Internal("failed to handle Ctrl+C".into()))?;
                     return Err(LoomError::Cancelled);
                 }
             }
         }
     }
-    println!("Penyimpanan kredensial diperbarui.");
+    println!("Updated the credential store.");
     Ok(())
 }

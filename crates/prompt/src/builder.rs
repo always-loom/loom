@@ -67,7 +67,7 @@ impl PromptBuilder {
         if let Some(context) = self.project_context {
             if let Some(instructions) = context.instructions() {
                 sections.push(format!(
-                    "# Instruksi proyek ({})\n{instructions}",
+                    "# Project instructions ({})\n{instructions}",
                     context.root().display()
                 ));
             }

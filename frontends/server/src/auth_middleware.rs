@@ -1,4 +1,4 @@
-//! Validasi bearer token sebelum membuka sesi WebSocket.
+//! Validate bearer tokens before opening WebSocket sessions.
 use axum::http::{header::AUTHORIZATION, HeaderMap};
 use subtle::ConstantTimeEq;
 

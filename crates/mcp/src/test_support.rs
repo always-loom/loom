@@ -1,4 +1,4 @@
-//! Server MCP in-memory untuk pengujian klien tanpa proses eksternal.
+//! In-memory MCP server for testing clients without an external process.
 
 use crate::client::McpClient;
 use rmcp::{
@@ -68,7 +68,7 @@ impl ServerHandler for TestServer {
     ) -> Result<ListPromptsResult, ErrorData> {
         Ok(ListPromptsResult::with_all_items(vec![Prompt::new(
             "greet",
-            Some("Sapa pengguna"),
+            Some("Greet the user"),
             None,
         )]))
     }
@@ -78,7 +78,7 @@ impl ServerHandler for TestServer {
         _request: GetPromptRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<GetPromptResponse, ErrorData> {
-        Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, "halo")]).into())
+        Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, "hello")]).into())
     }
 
     async fn list_resources(
@@ -97,7 +97,7 @@ impl ServerHandler for TestServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        Ok(ReadResourceResult::new(vec![ResourceContents::text("isi", request.uri)]).into())
+        Ok(ReadResourceResult::new(vec![ResourceContents::text("contents", request.uri)]).into())
     }
 }
 
@@ -111,7 +111,7 @@ fn schema() -> Map<String, Value> {
     schema
 }
 
-/// Hubungkan klien ke server in-memory; handle server harus tetap hidup selama tes.
+/// Connect to the in-memory server and keep its handle alive for the test.
 pub(crate) async fn duplex_client(name: &str) -> (McpClient, tokio::task::JoinHandle<()>) {
     let (client_side, server_side) = tokio::io::duplex(16 * 1024);
     let (client_read, client_write) = tokio::io::split(client_side);
@@ -131,7 +131,7 @@ pub(crate) async fn duplex_client(name: &str) -> (McpClient, tokio::task::JoinHa
     (client, server)
 }
 
-/// Klien yang servernya berhenti setelah handshake, untuk menguji penarikan tool.
+/// Client whose server stops after the handshake to test tool withdrawal.
 pub(crate) async fn closing_client(name: &str) -> McpClient {
     let (client_side, server_side) = tokio::io::duplex(16 * 1024);
     let (client_read, client_write) = tokio::io::split(client_side);

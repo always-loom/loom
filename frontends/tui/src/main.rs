@@ -29,7 +29,7 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use futures_util::StreamExt;
-use loom_core::{ClipboardPaste, CoreBuilder, InputAction};
+use loom_core::{CoreBuilder, InputAction};
 use loom_protocol::{
     event::Event,
     op::{Op, UserInput},
@@ -56,7 +56,7 @@ async fn run() -> Result<()> {
     let mut events = session.handle().subscribe();
     let bracketed_paste = core.bracketed_paste_supported();
     let mut terminal = TerminalGuard::enter(bracketed_paste)?;
-    let mut app = App::with_copy_on_select(core.tui_config().copy_on_select);
+    let mut app = App::with_config(core.tui_config());
 
     let loop_result = run_loop(
         &mut terminal.terminal,
@@ -289,28 +289,11 @@ async fn dispatch_action(
                 .submit(Op::ApprovalDecision { call_id, decision })
                 .await?;
         }
-        AppAction::CopyLast => match app.last_assistant_text() {
-            Some(text) => {
-                let outcome = core.copy_text(&text);
-                app.clipboard_result(outcome.message, outcome.method.is_some());
-            }
-            None => app.input_error("There is no assistant response to copy yet.".into()),
-        },
-        AppAction::CopyText(text) => {
-            let outcome = core.copy_text(&text);
-            app.clipboard_result(outcome.message, outcome.method.is_some());
-        }
-        AppAction::SaveCopy => match app.last_assistant_text() {
-            Some(text) => match core.save_copy_to_file(&text) {
-                Ok(path) => {
-                    app.clipboard_result(format!("Saved response to {}.", path.display()), true)
-                }
-                Err(error) => app.clipboard_result(error.to_string(), false),
-            },
-            None => app.input_error("There is no assistant response to save yet.".into()),
-        },
-        AppAction::PasteFromClipboard => paste_clipboard(false, app, core, session),
-        AppAction::PasteImage => paste_clipboard(true, app, core, session),
+        AppAction::CopyLast => clipboard_bridge::copy_last(app, core),
+        AppAction::CopyText(text) => clipboard_bridge::copy(app, core, &text),
+        AppAction::SaveCopy => clipboard_bridge::save(app, core),
+        AppAction::PasteFromClipboard => clipboard_bridge::paste(false, app, core, session),
+        AppAction::PasteImage => clipboard_bridge::paste(true, app, core, session),
         AppAction::Doctor => app.show_doctor_report(core.tui_session_doctor_report(session)),
         AppAction::OpenModelPicker => {
             app.open_model_picker(core.available_models(), session.model_id());
@@ -343,29 +326,6 @@ async fn dispatch_action(
         AppAction::Quit => app.set_should_quit(),
     }
     Ok(())
-}
-
-fn paste_clipboard(
-    image_only: bool,
-    app: &mut App,
-    core: &loom_core::Core,
-    session: &loom_core::CoreSession,
-) {
-    match core.paste_from_clipboard() {
-        Ok(ClipboardPaste::Text(text)) if !image_only => {
-            let text = core.resolve_pasted_paths(&text).unwrap_or(text);
-            app.insert_paste(&text);
-        }
-        Ok(ClipboardPaste::Text(_)) => {
-            app.input_error("The clipboard does not contain an image.".into())
-        }
-        Ok(ClipboardPaste::Image(data)) => {
-            app.add_image_attachment(data, session.model_supports_images())
-        }
-        Err(error) => app.input_error(format!(
-            "Could not read the clipboard: {error}. Use terminal paste or @path."
-        )),
-    }
 }
 
 async fn submit_task(

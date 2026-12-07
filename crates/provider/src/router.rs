@@ -1,4 +1,4 @@
-//! Resolusi model ke adapter berdasarkan konfigurasi proyek.
+//! Resolve models to provider adapters using project configuration.
 
 use crate::{
     anthropic::AnthropicProvider, fallback::FallbackChain, openai::OpenAiProvider, LlmProvider,
@@ -19,7 +19,7 @@ pub struct ModelRoute {
 }
 
 impl ModelRoute {
-    /// Kapabilitas yang didukung bersama oleh model dan adapter.
+    /// Capabilities supported by both the model and the adapter.
     pub fn capabilities(&self) -> ProviderCapabilities {
         let provider = self.provider.capabilities();
         ProviderCapabilities {
@@ -40,7 +40,7 @@ pub struct ModelRouter {
 }
 
 impl ModelRouter {
-    /// Validasi rute default saat startup. Adapter lainnya dibuat saat dipilih.
+    /// Validate the default route at startup. Create other adapters when selected.
     pub fn from_config(
         config: &Config,
         provider_override: Option<Arc<dyn LlmProvider>>,
@@ -114,8 +114,8 @@ impl ModelRouter {
         Ok(ModelRoute { model, provider })
     }
 
-    /// Rute yang bisa disiapkan untuk sesi ini. Kegagalan adapter cadangan tidak memblokir
-    /// rute utama, dan daftar milik model cadangan tidak diperluas lagi.
+    /// Prepare the fallback routes available for this session. A failed fallback adapter
+    /// leaves the primary route available. Nested fallback lists are not expanded.
     pub fn fallbacks(&self, model_id: &str) -> FallbackChain {
         let routes = self
             .catalog
@@ -134,7 +134,7 @@ fn resolve_model(catalog: &Catalog, id: &str) -> Result<ModelInfo> {
         .get(id)
         .cloned()
         .ok_or_else(|| LoomError::Config(format!("model '{id}' is not registered")))?;
-    // Metadata memakai prefix terpanjang, sedangkan provider menerima ID yang dipilih.
+    // Use metadata from the longest matching prefix and send the selected ID to the provider.
     if model.id != id {
         model.id = id.to_owned();
     }
@@ -166,13 +166,9 @@ fn build_provider(
     }
 
     let endpoint = match provider_id {
+        "gemini" => return Ok(Arc::new(crate::gemini::from_config(config)?)),
+        "ollama" => return Ok(Arc::new(crate::ollama::from_config(config)?)),
         "openai" => config.base_url.as_deref(),
-        "ollama" => Some(
-            config
-                .base_url
-                .as_deref()
-                .unwrap_or("http://localhost:11434/v1"),
-        ),
         _ => Some(config.base_url.as_deref().ok_or_else(|| {
             LoomError::Config(format!(
                 "OpenAI-compatible provider '{provider_id}' must have base_url"
@@ -305,5 +301,27 @@ mod tests {
             anthropic_endpoint("https://proxy.example/v1/messages/"),
             "https://proxy.example/v1/messages"
         );
+    }
+
+    #[test]
+    fn routes_gemini_with_a_configured_key() {
+        let mut config = config();
+        config.active_model = Some("gemini-test".into());
+        config.models.insert(
+            "gemini-test".into(),
+            ModelConfig {
+                provider: "gemini".into(),
+                ..ModelConfig::default()
+            },
+        );
+        let mut provider = ProviderConfig::default();
+        config.providers.insert("gemini".into(), provider.clone());
+        assert!(
+            matches!(ModelRouter::from_config(&config, None), Err(LoomError::Config(message)) if message.contains("GEMINI_API_KEY"))
+        );
+        provider.set_resolved_keyring_key(Some("synthetic-gemini-key".into()));
+        config.providers.insert("gemini".into(), provider);
+        let router = ModelRouter::from_config(&config, None).unwrap();
+        assert_eq!(router.default_route().model.provider, "gemini");
     }
 }
