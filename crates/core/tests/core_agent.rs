@@ -1060,3 +1060,69 @@ fn core_loads_plugin_skills_commands_and_hooks() {
     let commands = builder.command_index().unwrap();
     assert!(commands.get("plugin-cmd").is_some());
 }
+
+#[tokio::test]
+async fn plan_only_session_stays_read_only_after_resume_and_is_scoped_to_its_workspace() {
+    let first = TempDir::new();
+    let second = TempDir::new();
+    let data = TempDir::new();
+    let database = data.path().join("sessions.sqlite3");
+    let provider = Arc::new(RecordingProvider {
+        script: MockProvider::with_responses((0..2).map(|_| {
+            vec![
+                StreamEvent::TextDelta {
+                    text: "Review the proposed changes.".into(),
+                },
+                StreamEvent::Finished { reason: None },
+            ]
+        })),
+        requests: Mutex::new(Vec::new()),
+    });
+    let open = |root: &Path| {
+        CoreBuilder::from_config(config(), root)
+            .with_provider(provider.clone())
+            .with_session_store(SessionStore::open(&database).unwrap())
+            .build()
+            .unwrap()
+    };
+
+    let session = open(first.path()).new_plan_only_session().await.unwrap();
+    let id = session.session_id().to_owned();
+    let owner = open(first.path());
+    let other = open(second.path());
+    assert_eq!(owner.list_sessions().await.unwrap()[0].id, id);
+    assert!(other.list_sessions().await.unwrap().is_empty());
+    assert!(other.resume_session(&id).await.is_err());
+    assert!(other.session_with_model(&id, "mock-model").await.is_err());
+
+    let resumed = owner.resume_session(&id).await.unwrap();
+    for session in [&session, &resumed.session] {
+        let handle = session.handle();
+        let mut events = handle.subscribe();
+        handle
+            .submit(Op::UserInput(UserInput::text("Plan a change")))
+            .await
+            .unwrap();
+        let final_event = next_event(&mut events, |event| {
+            matches!(
+                event,
+                Event::TurnFinished { .. } | Event::ApprovalRequested { .. }
+            )
+        })
+        .await;
+        assert!(matches!(
+            final_event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        ));
+        handle.submit(Op::Shutdown).await.unwrap();
+    }
+    assert!(provider
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|request| request.tools.is_empty()));
+}

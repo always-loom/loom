@@ -83,6 +83,12 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX idx_budget_owner ON budget_reservations(owner_session_id);
         ",
     },
+    Migration {
+        version: 5,
+        name: "session_mode",
+        sql: "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'
+              CHECK (mode IN ('build', 'plan', 'plan-only'));",
+    },
 ];
 
 #[derive(Debug)]

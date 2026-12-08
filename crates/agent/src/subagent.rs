@@ -414,7 +414,7 @@ impl SubagentManager {
             .unwrap_or_else(|| self.config.workspace_root.clone());
         let session_id = format!("{}-{id}", self.config.session_id);
         let created = match self.store.lock() {
-            Ok(mut store) => store.create_subagent_session(
+            Ok(mut store) => store.create_subagent_session_in_mode(
                 NewSession {
                     id: session_id.clone(),
                     cwd: workspace_root.display().to_string(),
@@ -422,6 +422,7 @@ impl SubagentManager {
                     title: Some(spec.description.clone()),
                 },
                 &self.config.session_id,
+                spec.mode.into(),
             ),
             Err(_) => {
                 drop(worktree);

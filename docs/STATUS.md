@@ -1,7 +1,25 @@
 # Status proyek
 
-Terakhir diperbarui: 7 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 8 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
+
+## Perbaikan major audit deployment
+
+- Resolver Cargo 3 menjaga preferensi MSRV Rust 1.89. Lockfile memakai
+  `notify-types 2.2.0` bersama `notify 8.2.2`.
+- Batch hasil tool disimpan secara atomik. Riwayat lama dengan hasil yang
+  hilang dilengkapi saat membentuk request provider.
+- Daftar dan resume sesi dibatasi ke workspace tersimpan. Sesi baru menyimpan
+  mode Build, Plan, atau Plan-only di SQLite. Migrasi mempertahankan perilaku
+  Build untuk sesi lama yang belum punya metadata mode.
+- Gateway selesai setelah mengirim rencana baca-saja. Approval di CLI dapat
+  dibatalkan dengan Ctrl+C tanpa menunggu Enter.
+- Installer plugin memakai staging unik dan menerapkan ref Git atau versi npm
+  yang ditentukan pengguna.
+- Build dan 498 tes workspace lulus di Rust 1.89.0. `just check` lulus pada
+  toolchain stable. Fixture PTY memverifikasi pembatalan approval dan pemulihan
+  terminal. Ollama `qwen3:1.7b` menyelesaikan uji Plan-only. Workflow tool CLI
+  belum tuntas dalam batas uji provider lokal.
 
 ## Verifikasi CircleCI
 

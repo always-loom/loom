@@ -33,16 +33,17 @@ pub fn install(source: &Source, dest: &Path) -> Result<String> {
         "clone",
     )?;
     if let Some(rev) = &source.rev {
-        let checkout_dir = dest.to_string_lossy().to_string();
+        let commit = resolve_commit(dest, rev)?;
         run(
             "git",
             &[
                 "-C",
-                checkout_dir.as_str(),
+                &destination,
                 "checkout",
                 "--quiet",
+                "--detach",
+                &commit,
                 "--",
-                rev,
             ],
             "checkout",
         )?;
@@ -66,6 +67,26 @@ pub fn revision(dest: &Path) -> Result<String> {
         )));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn resolve_commit(dest: &Path, rev: &str) -> Result<String> {
+    let branch = rev.strip_prefix("refs/heads/").unwrap_or(rev);
+    let remote_branch = format!("refs/remotes/origin/{branch}");
+    for reference in [rev, remote_branch.as_str()] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dest)
+            .args(["rev-parse", "--verify", "--end-of-options"])
+            .arg(format!("{reference}^{{commit}}"))
+            .output()
+            .map_err(|error| LoomError::Config(format!("could not run git: {error}")))?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        }
+    }
+    Err(LoomError::Config(format!(
+        "could not resolve git revision '{rev}'"
+    )))
 }
 
 fn ensure_git() -> Result<()> {

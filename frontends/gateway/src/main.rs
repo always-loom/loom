@@ -55,7 +55,7 @@ async fn run(mut transport: Transport, core: &Core) -> Result<(), transport::Api
 }
 
 async fn answer(core: &Core, prompt: String) -> Option<String> {
-    let session = core.new_plan_session().await.ok()?;
+    let session = core.new_plan_only_session().await.ok()?;
     let handle = session.handle();
     let mut subscriber = handle.subscribe();
     handle

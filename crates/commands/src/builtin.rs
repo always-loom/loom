@@ -33,15 +33,10 @@ pub fn parse_input(input: &str) -> InputCommand {
             "/undo" => BuiltinCommand::Undo,
             "/rewind" => BuiltinCommand::Rewind(None),
             "/exit" | "/quit" => BuiltinCommand::Exit,
-            other if let Some(target) = other.strip_prefix("/rewind ") => {
-                let target = target.trim();
-                if target.is_empty() {
-                    BuiltinCommand::Rewind(None)
-                } else {
-                    BuiltinCommand::Rewind(Some(target.to_owned()))
-                }
-            }
-            other => BuiltinCommand::Unknown(other.to_owned()),
+            other => match other.strip_prefix("/rewind ") {
+                Some(target) => BuiltinCommand::Rewind(Some(target.trim().to_owned())),
+                None => BuiltinCommand::Unknown(other.to_owned()),
+            },
         });
     }
 

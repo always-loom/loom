@@ -5,7 +5,6 @@ pub mod npx;
 pub mod uninstall;
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use loom_marketplace::{MarketplaceIndex, Source, SourceKind};
 use loom_plugin::Plugin;
@@ -36,36 +35,31 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
         )));
     }
 
-    let temp = home
-        .join(".tmp-install")
-        .join(format!("{}-{}", std::process::id(), timestamp()));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).map_err(|error| {
+    let staging_root = home.join(".tmp-install");
+    std::fs::create_dir_all(&staging_root).map_err(|error| {
         LoomError::Config(format!("could not create install directory: {error}"))
     })?;
-
-    let installed = (|| -> Result<Plugin> {
-        match source.kind {
-            SourceKind::Path => {
-                copy_dir(Path::new(&source.value), &temp)?;
-            }
-            SourceKind::Git => {
-                git::install(&source, &temp)?;
-            }
-            SourceKind::Npx => {
-                npx::install(&source.value, &temp)?;
-            }
+    let staging = tempfile::tempdir_in(staging_root).map_err(|error| {
+        LoomError::Config(format!("could not create staging directory: {error}"))
+    })?;
+    let temp = staging.path().join("plugin");
+    let revision = match source.kind {
+        SourceKind::Path => {
+            copy_dir(Path::new(&source.value), &temp)?;
+            None
         }
-        Plugin::load(&temp)
-    })();
-
-    let plugin = match installed {
-        Ok(plugin) => plugin,
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&temp);
-            return Err(error);
+        SourceKind::Git => Some(git::install(&source, &temp)?),
+        SourceKind::Npx => {
+            let package = match source.rev.as_deref() {
+                Some(version) => format!("{}@{version}", source.value),
+                None => source.value.clone(),
+            };
+            npx::install(&package, &temp)?;
+            None
         }
     };
+    let plugin = Plugin::load(&temp)?;
+    let mut lock = lockfile::Lockfile::load(home)?;
 
     let destination = home.join("plugins").join(&plugin.manifest.name);
     if let Some(parent) = destination.parent() {
@@ -85,19 +79,12 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
         })?;
     }
     std::fs::rename(&temp, &destination).map_err(|error| {
-        let _ = std::fs::remove_dir_all(&temp);
         LoomError::Config(format!(
             "could not move plugin into {}: {error}",
             destination.display()
         ))
     })?;
 
-    let revision = if source.kind == SourceKind::Git {
-        Some(git::revision(&destination)?)
-    } else {
-        None
-    };
-    let mut lock = lockfile::Lockfile::load(home)?;
     lock.insert(lockfile::LockedPlugin {
         name: plugin.manifest.name.clone(),
         version: plugin.manifest.version.clone(),
@@ -152,13 +139,6 @@ fn resolve_source(spec: &str, home: &Path) -> Result<Source> {
         }
     }
     Source::parse(spec)
-}
-
-fn timestamp() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
@@ -248,6 +228,53 @@ mod tests {
         assert!(uninstall::uninstall(&home, "demo").unwrap());
         assert!(!plugin.path.exists());
         assert!(installed(&home).unwrap().is_empty());
+    }
+
+    #[test]
+    fn installs_the_requested_git_revision_instead_of_the_repository_tip() {
+        use std::process::Command;
+
+        let temp = TempDir::new();
+        let source = write_plugin(&temp.0, "demo", "1.0.0");
+        let git = |args: &[&str]| {
+            let result = Command::new("git")
+                .current_dir(&source)
+                .args([
+                    "-c",
+                    "user.name=Loom test",
+                    "-c",
+                    "user.email=loom@example.test",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            String::from_utf8(result.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", "plugin.json"]);
+        git(&["commit", "--quiet", "-m", "first"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        git(&["branch", "fixture-previous"]);
+        write_plugin(&temp.0, "demo", "2.0.0");
+        git(&["commit", "--quiet", "-am", "second"]);
+
+        let spec = format!("git+{}#{first}", source.display());
+        let home = temp.0.join("home");
+        let installed = install(&spec, &home, true).unwrap();
+        assert_eq!(installed.version, "1.0.0");
+        assert_eq!(installed.revision.as_deref(), Some(first.as_str()));
+        let branch_spec = format!("git+{}#fixture-previous", source.display());
+        let branch_install = install(&branch_spec, &home, true).unwrap();
+        assert_eq!(branch_install.revision.as_deref(), Some(first.as_str()));
+        assert!(fs::read_dir(home.join(".tmp-install"))
+            .unwrap()
+            .next()
+            .is_none());
     }
 
     #[test]

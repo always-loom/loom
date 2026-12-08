@@ -37,6 +37,25 @@ pub enum SessionError {
     Budget(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionMode {
+    #[default]
+    Build,
+    Plan,
+    PlanOnly,
+}
+
+impl SessionMode {
+    fn as_db(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Plan => "plan",
+            Self::PlanOnly => "plan-only",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -45,6 +64,8 @@ pub struct Session {
     pub model: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub mode: SessionMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,13 +111,30 @@ impl SessionStore {
     }
 
     pub fn create_session(&mut self, new_session: NewSession) -> Result<Session> {
-        self.create_session_with_parent(new_session, None)
+        self.create_session_in_mode(new_session, SessionMode::Build)
+    }
+
+    pub fn create_session_in_mode(
+        &mut self,
+        new_session: NewSession,
+        mode: SessionMode,
+    ) -> Result<Session> {
+        self.create_session_with_parent(new_session, None, mode)
     }
 
     pub fn create_subagent_session(
         &mut self,
         new_session: NewSession,
         parent: &str,
+    ) -> Result<Session> {
+        self.create_subagent_session_in_mode(new_session, parent, SessionMode::Build)
+    }
+
+    pub fn create_subagent_session_in_mode(
+        &mut self,
+        new_session: NewSession,
+        parent: &str,
+        mode: SessionMode,
     ) -> Result<Session> {
         let owner = self
             .connection
@@ -107,13 +145,14 @@ impl SessionStore {
             )
             .optional()?
             .ok_or_else(|| SessionError::SessionNotFound(parent.to_owned()))?;
-        self.create_session_with_parent(new_session, Some(&owner))
+        self.create_session_with_parent(new_session, Some(&owner), mode)
     }
 
     fn create_session_with_parent(
         &mut self,
         new_session: NewSession,
         parent: Option<&str>,
+        mode: SessionMode,
     ) -> Result<Session> {
         if new_session.id.trim().is_empty() {
             return Err(SessionError::InvalidInput(
@@ -127,8 +166,8 @@ impl SessionStore {
         }
         let now = timestamp_now()?;
         self.connection.execute(
-            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at, parent_session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at, parent_session_id, mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
             params![
                 new_session.id,
                 new_session.title,
@@ -136,6 +175,7 @@ impl SessionStore {
                 new_session.model,
                 now,
                 parent,
+                mode.as_db(),
             ],
         )?;
         self.get_session(&new_session.id)?
@@ -145,7 +185,7 @@ impl SessionStore {
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         self.connection
             .query_row(
-                "SELECT id, title, cwd, model, created_at, updated_at
+                "SELECT id, title, cwd, model, created_at, updated_at, mode
                  FROM sessions WHERE id = ?1",
                 [id],
                 session_from_row,
@@ -156,11 +196,23 @@ impl SessionStore {
 
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, title, cwd, model, created_at, updated_at
+            "SELECT id, title, cwd, model, created_at, updated_at, mode
              FROM sessions ORDER BY updated_at DESC, id ASC",
         )?;
         let sessions = statement
             .query_map([], session_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(sessions)
+    }
+
+    /// List sessions that belong to a workspace, newest first.
+    pub fn list_workspace_sessions(&self, cwd: &str) -> Result<Vec<Session>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, title, cwd, model, created_at, updated_at, mode
+             FROM sessions WHERE cwd = ?1 ORDER BY updated_at DESC, id ASC",
+        )?;
+        let sessions = statement
+            .query_map([cwd], session_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(sessions)
     }
@@ -186,6 +238,14 @@ impl SessionStore {
         Ok(changed != 0)
     }
 
+    /// Update the model without replacing the session's other metadata.
+    pub fn set_session_model(&mut self, id: &str, cwd: &str, model: &str) -> Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE sessions SET model = ?1, updated_at = ?2 WHERE id = ?3 AND cwd = ?4",
+            params![model, timestamp_now()?, id, cwd],
+        )? != 0)
+    }
+
     pub fn delete_session(&mut self, id: &str) -> Result<bool> {
         Ok(self
             .connection
@@ -194,32 +254,30 @@ impl SessionStore {
     }
 
     pub fn append_message(&mut self, session_id: &str, message: Message) -> Result<StoredMessage> {
-        let role = role_to_db(message.role);
-        let content = searchable_text(&message.content);
-        let content_blocks = format!(
-            "{CONTENT_PREFIX}{}",
-            serde_json::to_string(&message.content)?
-        );
+        let mut stored = self.append_messages(session_id, [message])?;
+        stored
+            .pop()
+            .ok_or_else(|| SessionError::InvalidInput("message was not stored".into()))
+    }
+
+    /// Add a batch in one transaction so a tool exchange isn't partially visible.
+    pub fn append_messages(
+        &mut self,
+        session_id: &str,
+        messages: impl IntoIterator<Item = Message>,
+    ) -> Result<Vec<StoredMessage>> {
         let created_at = timestamp_now()?;
         let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![session_id, role, content, content_blocks, created_at],
-        )?;
-        let id = transaction.last_insert_rowid();
+        let stored = messages
+            .into_iter()
+            .map(|message| insert_message(&transaction, session_id, message, created_at))
+            .collect::<Result<Vec<_>>>()?;
         transaction.execute(
             "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
             params![created_at, session_id],
         )?;
         transaction.commit()?;
-
-        Ok(StoredMessage {
-            id,
-            session_id: session_id.into(),
-            message,
-            created_at,
-        })
+        Ok(stored)
     }
 
     pub fn messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
@@ -251,26 +309,10 @@ impl SessionStore {
         }
         transaction.execute("DELETE FROM messages WHERE session_id = ?1", [session_id])?;
 
-        let mut stored = Vec::with_capacity(messages.len());
-        for message in messages {
-            let role = role_to_db(message.role);
-            let content = searchable_text(&message.content);
-            let content_blocks = format!(
-                "{CONTENT_PREFIX}{}",
-                serde_json::to_string(&message.content)?
-            );
-            transaction.execute(
-                "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![session_id, role, content, content_blocks, updated_at],
-            )?;
-            stored.push(StoredMessage {
-                id: transaction.last_insert_rowid(),
-                session_id: session_id.into(),
-                message,
-                created_at: updated_at,
-            });
-        }
+        let stored = messages
+            .into_iter()
+            .map(|message| insert_message(&transaction, session_id, message, updated_at))
+            .collect::<Result<Vec<_>>>()?;
         transaction.execute(
             "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
             params![updated_at, session_id],
@@ -280,12 +322,43 @@ impl SessionStore {
     }
 }
 
+fn insert_message(
+    connection: &Connection,
+    session_id: &str,
+    message: Message,
+    created_at: i64,
+) -> Result<StoredMessage> {
+    let role = role_to_db(message.role);
+    let content = searchable_text(&message.content);
+    let content_blocks = format!(
+        "{CONTENT_PREFIX}{}",
+        serde_json::to_string(&message.content)?
+    );
+    connection.execute(
+        "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![session_id, role, content, content_blocks, created_at],
+    )?;
+    Ok(StoredMessage {
+        id: connection.last_insert_rowid(),
+        session_id: session_id.into(),
+        message,
+        created_at,
+    })
+}
+
 pub(crate) fn timestamp_now() -> Result<i64> {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     i64::try_from(seconds).map_err(|_| SessionError::TimestampOutOfRange)
 }
 
 pub(crate) fn session_from_row(row: &Row<'_>) -> rusqlite::Result<Session> {
+    let mode = match row.get::<_, String>(6)?.as_str() {
+        "build" => SessionMode::Build,
+        "plan" => SessionMode::Plan,
+        "plan-only" => SessionMode::PlanOnly,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
     Ok(Session {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -293,6 +366,7 @@ pub(crate) fn session_from_row(row: &Row<'_>) -> rusqlite::Result<Session> {
         model: row.get(3)?,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
+        mode,
     })
 }
 
@@ -476,6 +550,7 @@ mod tests {
                 model: None,
                 created_at: 0,
                 updated_at: 0,
+                mode: SessionMode::Build,
             })
             .unwrap());
     }

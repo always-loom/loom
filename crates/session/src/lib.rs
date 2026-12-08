@@ -9,4 +9,6 @@ pub mod store;
 pub use cost::{CostReservation, SessionCost};
 pub use export::SessionExport;
 pub use resume::ResumedSession;
-pub use store::{NewSession, Session, SessionError, SessionStore, StoredMessage, UsageRecord};
+pub use store::{
+    NewSession, Session, SessionError, SessionMode, SessionStore, StoredMessage, UsageRecord,
+};

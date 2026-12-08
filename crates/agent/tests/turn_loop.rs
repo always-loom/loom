@@ -1189,3 +1189,122 @@ async fn hooks_receive_session_message_and_tool_events_and_can_deny_a_tool() {
         .iter()
         .any(|content| content.contains("blocked by hook: test deny")));
 }
+
+#[tokio::test]
+async fn interrupt_in_a_tool_batch_leaves_history_usable_for_the_next_turn() {
+    let temp = TestDir::new();
+    let store = shared_store(temp.path());
+    let guard = Arc::new(TestGuard::default());
+    let provider = Arc::new(MockProvider::with_responses([
+        vec![
+            StreamEvent::ToolCallDelta {
+                index: 0,
+                id: Some("first".into()),
+                name: Some("write".into()),
+                arguments_delta: r#"{"path":"first.txt","content":"first"}"#.into(),
+            },
+            StreamEvent::ToolCallDelta {
+                index: 1,
+                id: Some("second".into()),
+                name: Some("write".into()),
+                arguments_delta: r#"{"path":"second.txt","content":"second"}"#.into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Continued.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let session = spawn_session(Arc::new(runner(
+        provider,
+        store.clone(),
+        temp.path(),
+        AgentMode::Build,
+        guard.clone(),
+        tools,
+    )));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Create two files")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let Event::ApprovalRequested { call_id, .. } = next_event(&mut events, |event| {
+            matches!(event, Event::ApprovalRequested { .. })
+        })
+        .await
+        else {
+            unreachable!()
+        };
+        session
+            .submit(Op::ApprovalDecision {
+                call_id,
+                decision: Approval::Allow,
+            })
+            .await
+            .unwrap();
+        next_event(&mut events, |event| {
+            matches!(event, Event::ApprovalRequested { .. })
+        })
+        .await;
+        session.submit(Op::Interrupt).await.unwrap();
+        assert!(matches!(
+            next_event(&mut events, |event| matches!(
+                event,
+                Event::TurnFinished { .. }
+            ))
+            .await,
+            Event::TurnFinished {
+                reason: FinishReason::Interrupted,
+                ..
+            }
+        ));
+        session
+            .submit(Op::UserInput(UserInput::text("Continue")))
+            .await
+            .unwrap();
+        assert!(matches!(
+            next_event(&mut events, |event| matches!(
+                event,
+                Event::TurnFinished { .. }
+            ))
+            .await,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        ));
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("first.txt")).unwrap(),
+        "first"
+    );
+    assert!(!temp.path().join("second.txt").exists());
+    let messages = store.lock().unwrap().messages("session-1").unwrap();
+    let results = messages
+        .iter()
+        .flat_map(|stored| &stored.message.content)
+        .filter_map(|block| match block {
+            loom_protocol::ContentBlock::ToolResult {
+                tool_call_id,
+                is_error,
+                ..
+            } => Some((tool_call_id.as_str(), *is_error)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(results, [("first", false), ("second", true)]);
+    let requests = guard.requests.lock().unwrap();
+    let continued = requests.last().unwrap();
+    assert!(continued.messages.iter().any(|message| message.content.iter().any(|block| {
+        matches!(block, loom_protocol::ContentBlock::ToolResult { tool_call_id, is_error: true, .. } if tool_call_id == "second")
+    })));
+}

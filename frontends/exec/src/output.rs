@@ -1,6 +1,11 @@
 //! Submit session input and display events in CLI formats.
 
 use clap::ValueEnum;
+use crossterm::{
+    event::{Event as TerminalEvent, EventStream, KeyCode, KeyEventKind, KeyModifiers},
+    terminal::{disable_raw_mode, enable_raw_mode},
+};
+use futures_util::StreamExt;
 use loom_core::CoreSession;
 use loom_protocol::{
     event::{Event, FinishReason},
@@ -63,10 +68,7 @@ pub async fn run_turn(
         let event = match next {
             Next::Interrupt(Ok(())) => {
                 interrupt_sent = true;
-                handle.submit(Op::Interrupt).await?;
-                if format == OutputFormat::Text {
-                    eprintln!("\nMembatalkan turn...");
-                }
+                interrupt(handle, format).await?;
                 continue;
             }
             Next::Interrupt(Err(error)) => {
@@ -108,13 +110,22 @@ pub async fn run_turn(
                 summary,
                 diff,
             } => {
-                let decision = request_approval(tool, summary, diff.as_deref()).await?;
-                handle
-                    .submit(Op::ApprovalDecision {
-                        call_id: call_id.clone(),
-                        decision,
-                    })
-                    .await?;
+                let decision = if interrupt_sent {
+                    Some(Approval::Deny)
+                } else {
+                    request_approval(tool, summary, diff.as_deref()).await?
+                };
+                if let Some(decision) = decision {
+                    handle
+                        .submit(Op::ApprovalDecision {
+                            call_id: call_id.clone(),
+                            decision,
+                        })
+                        .await?;
+                } else {
+                    interrupt_sent = true;
+                    interrupt(handle, format).await?;
+                }
             }
             Event::ProviderFallback {
                 from_model,
@@ -169,35 +180,90 @@ enum Next {
     Interrupt(std::io::Result<()>),
 }
 
-async fn request_approval(tool: &str, summary: &str, diff: Option<&str>) -> Result<Approval> {
+async fn interrupt(handle: &loom_runtime::SessionHandle, format: OutputFormat) -> Result<()> {
+    handle.submit(Op::Interrupt).await?;
+    if format == OutputFormat::Text {
+        eprintln!("\nMembatalkan turn...");
+    }
+    Ok(())
+}
+
+struct RawApprovalTerminal;
+
+impl Drop for RawApprovalTerminal {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+    }
+}
+
+async fn request_approval(
+    tool: &str,
+    summary: &str,
+    diff: Option<&str>,
+) -> Result<Option<Approval>> {
     if !io::stdin().is_terminal() {
         eprintln!("Approval for {tool} denied: stdin is not an interactive terminal.");
-        return Ok(Approval::Deny);
+        return Ok(Some(Approval::Deny));
     }
-    let tool = tool.to_owned();
-    let summary = summary.to_owned();
-    let diff = diff.map(str::to_owned);
-    tokio::task::spawn_blocking(move || {
-        eprintln!("{tool}: {summary}");
-        if let Some(diff) = diff {
-            eprintln!("{diff}");
+    eprintln!("{tool}: {summary}");
+    if let Some(diff) = diff {
+        eprintln!("{diff}");
+    }
+
+    enable_raw_mode().map_err(approval_io_error)?;
+    let terminal = RawApprovalTerminal;
+    eprint!("Allow? [y]es / [s]ession / [n]o: ");
+    io::stderr().flush().map_err(approval_io_error)?;
+    let decision = read_approval(&mut EventStream::new()).await;
+    drop(terminal);
+    eprintln!();
+    decision
+}
+
+async fn read_approval(events: &mut EventStream) -> Result<Option<Approval>> {
+    let mut answer = String::new();
+    loop {
+        let event = tokio::select! {
+            signal = tokio::signal::ctrl_c() => {
+                signal.map_err(approval_io_error)?;
+                return Ok(None);
+            }
+            event = events.next() => event.transpose().map_err(approval_io_error)?,
+        };
+        let Some(event) = event else {
+            return Ok(Some(Approval::Deny));
+        };
+        let TerminalEvent::Key(key) = event else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press && key.kind != KeyEventKind::Repeat {
+            continue;
         }
-        eprint!("Allow? [y]es / [s]ession / [n]o: ");
-        io::stderr().flush().map_err(|error| {
-            LoomError::Internal(format!("failed to write approval prompt: {error}"))
-        })?;
-        let mut answer = String::new();
-        io::stdin()
-            .read_line(&mut answer)
-            .map_err(|error| LoomError::Internal(format!("failed to read approval: {error}")))?;
-        Ok(match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => Approval::Allow,
-            "s" | "session" => Approval::AllowForSession,
-            _ => Approval::Deny,
-        })
-    })
-    .await
-    .map_err(|error| LoomError::Internal(format!("approval thread failed: {error}")))?
+        match key.code {
+            KeyCode::Char('c' | 'C') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Ok(None);
+            }
+            KeyCode::Enter => {
+                return Ok(Some(match answer.trim().to_ascii_lowercase().as_str() {
+                    "y" | "yes" => Approval::Allow,
+                    "s" | "session" => Approval::AllowForSession,
+                    _ => Approval::Deny,
+                }));
+            }
+            KeyCode::Esc => return Ok(Some(Approval::Deny)),
+            KeyCode::Backspace if answer.pop().is_some() => eprint!("\x08 \x08"),
+            KeyCode::Char(ch) if (ch.is_ascii_alphabetic() || ch == ' ') && answer.len() < 32 => {
+                answer.push(ch);
+                eprint!("{ch}");
+            }
+            _ => continue,
+        }
+        io::stderr().flush().map_err(approval_io_error)?;
+    }
+}
+
+fn approval_io_error(error: io::Error) -> LoomError {
+    LoomError::Internal(format!("approval terminal: {error}"))
 }
 
 fn write_text(text: &str) -> Result<()> {

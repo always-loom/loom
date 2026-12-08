@@ -455,6 +455,11 @@ impl Core {
         self.new_session_with_mode(None, AgentMode::Plan).await
     }
 
+    /// Create a planning session that completes without transitioning to Build.
+    pub async fn new_plan_only_session(&self) -> Result<CoreSession> {
+        self.new_session_with_mode(None, AgentMode::PlanOnly).await
+    }
+
     async fn new_session_with_mode(
         &self,
         title: Option<String>,
@@ -473,12 +478,15 @@ impl Core {
                 .lock()
                 .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
             store
-                .create_session(NewSession {
-                    id: record_id,
-                    cwd,
-                    model: Some(model_id),
-                    title,
-                })
+                .create_session_in_mode(
+                    NewSession {
+                        id: record_id,
+                        cwd,
+                        model: Some(model_id),
+                        title,
+                    },
+                    mode.into(),
+                )
                 .map_err(session_error)
         })
         .await
@@ -497,14 +505,15 @@ impl Core {
         self.router.model_ids()
     }
 
-    /// List saved sessions, newest first.
+    /// List saved sessions in the current workspace, newest first.
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
         let store = Arc::clone(&self.store);
+        let cwd = self.workspace_root.to_string_lossy().into_owned();
         let sessions = tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
                 .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
-            store.list_sessions().map_err(session_error)
+            store.list_workspace_sessions(&cwd).map_err(session_error)
         })
         .await
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
@@ -533,6 +542,7 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
         let resumed = resumed
             .ok_or_else(|| LoomError::Config(format!("session '{session_id}' was not found")))?;
+        self.require_workspace(&resumed.session)?;
         let model_id = resumed
             .session
             .model
@@ -543,7 +553,7 @@ impl Core {
             .into_iter()
             .map(|stored| stored.message)
             .collect();
-        let session = self.open_session(session_id.to_owned(), &model_id)?;
+        let session = self.open_session(&resumed.session, &model_id)?;
         Ok(ResumedCoreSession {
             session,
             model: model_id,
@@ -557,37 +567,67 @@ impl Core {
         session_id: &str,
         model_id: &str,
     ) -> Result<CoreSession> {
-        let session = self.open_session(session_id.to_owned(), model_id)?;
-        self.record_session_model(session_id, session.model_id())
+        let store = Arc::clone(&self.store);
+        let id = session_id.to_owned();
+        let stored = tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            store
+                .get_session(&id)
+                .map_err(session_error)?
+                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        self.require_workspace(&stored)?;
+        let session = self.open_session(&stored, model_id)?;
+        self.record_session_model(stored, session.model_id())
             .await?;
         Ok(session)
     }
 
-    async fn record_session_model(&self, session_id: &str, model_id: &str) -> Result<()> {
+    fn require_workspace(&self, session: &loom_session::Session) -> Result<()> {
+        if Path::new(&session.cwd) != self.workspace_root {
+            return Err(LoomError::Config(format!(
+                "session '{}' belongs to a different workspace",
+                session.id
+            )));
+        }
+        Ok(())
+    }
+
+    async fn record_session_model(
+        &self,
+        session: loom_session::Session,
+        model_id: &str,
+    ) -> Result<()> {
         let store = Arc::clone(&self.store);
-        let id = session_id.to_owned();
-        let model = model_id.to_owned();
+        let model_id = model_id.to_owned();
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
                 .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
-            let mut session = store
-                .get_session(&id)
+            if !store
+                .set_session_model(&session.id, &session.cwd, &model_id)
                 .map_err(session_error)?
-                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))?;
-            session.model = Some(model);
-            store.update_session(&session).map_err(session_error)?;
+            {
+                return Err(LoomError::Config(format!(
+                    "session '{}' was not found",
+                    session.id
+                )));
+            }
             Ok(())
         })
         .await
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    fn open_session(&self, session_id: String, model_id: &str) -> Result<CoreSession> {
+    fn open_session(&self, session: &loom_session::Session, model_id: &str) -> Result<CoreSession> {
         let route = self.router.route(model_id)?;
-        let runner = self.session_runner(&session_id, &route, AgentMode::Build)?;
+        let runner = self.session_runner(&session.id, &route, session.mode.into())?;
         Ok(CoreSession {
-            session_id,
+            session_id: session.id.clone(),
             route,
             handle: spawn_session(Arc::new(runner)),
         })
@@ -704,6 +744,14 @@ pub struct CoreBuilder {
 }
 
 impl CoreBuilder {
+    /// Lokasi konfigurasi pengguna, termasuk saat proyek belum dikonfigurasi.
+    pub fn global_config_path() -> Result<PathBuf> {
+        let environment: Environment = std::env::vars().collect();
+        ConfigPaths::discover(&environment, None)?
+            .global_config
+            .ok_or_else(|| LoomError::Config("cannot find Loom home; set LOOM_HOME".into()))
+    }
+
     /// Load global and project configuration, `.env`, and the process environment.
     pub fn discover() -> Result<Self> {
         let environment: Environment = std::env::vars().collect();

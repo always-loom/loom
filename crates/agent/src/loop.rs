@@ -192,6 +192,10 @@ impl AgentRunner {
             return Err(LoomError::Cancelled);
         }
 
+        if self.config.mode == AgentMode::PlanOnly {
+            return Ok(());
+        }
+
         match request_plan_approval(context, &response.text).await {
             Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
             Approval::Deny => {
@@ -363,25 +367,46 @@ impl AgentRunner {
 
             let assistant = assistant_message(&response, true);
             let text = message_text(&assistant);
-            self.append_message(assistant.clone()).await?;
-            history.push(assistant);
-            self.dispatch_on_message(context, &text).await?;
+            let mut batch = vec![assistant];
+            let mut failure = self.dispatch_on_message(context, &text).await.err();
 
             for call in &response.tool_calls {
-                if context.cancel.is_cancelled() {
-                    return Err(LoomError::Cancelled);
+                if failure.is_none() {
+                    let result = if context.cancel.is_cancelled() {
+                        Err(LoomError::Cancelled)
+                    } else {
+                        self.run_tool_call(context, call, &definitions).await
+                    };
+                    match result {
+                        Ok((content, is_error)) => {
+                            batch.push(tool_result(call.id.clone(), content, is_error));
+                            continue;
+                        }
+                        Err(error) => {
+                            batch.push(tool_result(
+                                call.id.clone(),
+                                "Tool did not return a result before the turn stopped".into(),
+                                true,
+                            ));
+                            failure = Some(error);
+                            continue;
+                        }
+                    }
                 }
-                let (content, is_error) = self.run_tool_call(context, call, &definitions).await?;
-                let message = Message::with_content(
-                    Role::Tool,
-                    vec![ContentBlock::ToolResult {
-                        tool_call_id: call.id.clone(),
-                        content,
-                        is_error,
-                    }],
-                );
-                self.append_message(message.clone()).await?;
-                history.push(message);
+                batch.push(tool_result(
+                    call.id.clone(),
+                    "Tool was not run".into(),
+                    true,
+                ));
+            }
+
+            let session_id = self.config.session_id.clone();
+            let stored = self
+                .store_call(move |store| store.append_messages(&session_id, batch))
+                .await?;
+            history.extend(stored.into_iter().map(|stored| stored.message));
+            if let Some(error) = failure {
+                return Err(error);
             }
             tool_rounds += 1;
         }
@@ -751,11 +776,12 @@ impl AgentRunner {
                 return Err(SessionError::SessionNotFound(session_id.clone()));
             }
             store.append_message(&session_id, input)?;
-            Ok(store
-                .messages(&session_id)?
-                .into_iter()
-                .map(|stored| stored.message)
-                .collect())
+            Ok(reconcile_tool_history(
+                store
+                    .messages(&session_id)?
+                    .into_iter()
+                    .map(|stored| stored.message),
+            ))
         })
         .await
     }
@@ -962,9 +988,48 @@ impl TurnRunner for AgentRunner {
         let mut history = self.load_history_with_input(message).await?;
         match self.config.mode {
             AgentMode::Build => self.run_build(&context, &mut history).await,
-            AgentMode::Plan => self.run_plan(&context, &mut history).await,
+            AgentMode::Plan | AgentMode::PlanOnly => self.run_plan(&context, &mut history).await,
         }
     }
+}
+
+fn tool_result(id: String, content: String, is_error: bool) -> Message {
+    Message::with_content(
+        Role::Tool,
+        vec![ContentBlock::ToolResult {
+            tool_call_id: id,
+            content,
+            is_error,
+        }],
+    )
+}
+
+fn reconcile_tool_history(messages: impl IntoIterator<Item = Message>) -> Vec<Message> {
+    let mut history = Vec::new();
+    let mut pending = Vec::<String>::new();
+    for message in messages {
+        if message.role != Role::Tool {
+            history.extend(pending.drain(..).map(|id| {
+                tool_result(id, "No result was recorded for this tool call".into(), true)
+            }));
+        }
+        for block in &message.content {
+            match block {
+                ContentBlock::ToolUse { id, .. } => pending.push(id.clone()),
+                ContentBlock::ToolResult { tool_call_id, .. } => {
+                    pending.retain(|id| id != tool_call_id);
+                }
+                _ => {}
+            }
+        }
+        history.push(message);
+    }
+    history.extend(
+        pending
+            .into_iter()
+            .map(|id| tool_result(id, "No result was recorded for this tool call".into(), true)),
+    );
+    history
 }
 
 struct RuntimeToolApproval {
@@ -1257,6 +1322,27 @@ mod tests {
     use super::*;
     use loom_sandbox::SandboxPolicy;
     use std::path::Path;
+
+    #[test]
+    fn legacy_tool_calls_get_a_result_before_the_next_user_message() {
+        let assistant = Message::with_content(
+            Role::Assistant,
+            vec![ContentBlock::ToolUse {
+                id: "missing".into(),
+                name: "write".into(),
+                input: serde_json::json!({}),
+            }],
+        );
+        let user = Message::new(Role::User, "Continue");
+        let history = reconcile_tool_history([assistant.clone(), user.clone()]);
+        assert_eq!(history[0], assistant);
+        assert!(matches!(
+            history[1].content.as_slice(),
+            [ContentBlock::ToolResult { tool_call_id, is_error: true, .. }] if tool_call_id == "missing"
+        ));
+        assert_eq!(history[2], user);
+        assert_eq!(reconcile_tool_history(history.clone()), history);
+    }
 
     #[test]
     fn compaction_moves_an_unmatched_tool_call_into_the_recent_history() {

@@ -1,7 +1,11 @@
 # Dependensi
 
-Kebijakan: **selalu versi stabil terbaru**; jangan pin `=` (lihat `prompt.md` §9). Gunakan `just deps`
-(`scripts/check_deps.sh`) dan `just update` (`cargo update` + tes).
+Gunakan versi stabil terbaru yang kompatibel dengan MSRV workspace. Resolver Cargo 3
+memprioritaskan kompatibilitas dengan `rust-version` saat memperbarui lockfile.
+Jalankan `cargo +1.89.0 test --workspace --locked` setelah memperbarui dependensi.
+`notify-types 2.2.0` mendukung Rust 1.88 dan dapat dipakai dengan `notify 8.2.2`.
+`notify-types 2.3.x` memerlukan Rust 1.91. Gunakan `just deps` untuk meninjau
+pembaruan dan `just update` untuk memperbarui lockfile dan menjalankan tes.
 
 Terverifikasi 6 Des 2026 dengan Rust 1.100.1: tokio 1.54.1, tokio-util 0.7.20, serde 1.0.229,
 serde_json 1.0.154, thiserror 2.0.21, async-trait 0.1.92, rusqlite 0.43 (bundled),
@@ -29,7 +33,7 @@ crate `loom-custom_tools`.
 
 Catatan: dependensi yang dipakai di `Cargo.toml` tiap crate harus lewat `[workspace.dependencies]`.
 Landlock diverifikasi dengan `cargo search`/`cargo info`: versi 0.4.8, lisensi MIT OR Apache-2.0,
-MSRV 1.77; workspace MSRV 1.85. Dependensi hanya diaktifkan untuk target Linux.
+MSRV 1.77; workspace MSRV 1.89. Dependensi hanya diaktifkan untuk target Linux.
 
 Lintas platform (cek pemeliharaan dan versi terbaru dulu): `landlock` (sandbox Linux),
 `home`/`dirs`, crate pembungkus aman untuk process group/Job Object (`unsafe` dilarang di workspace), `keyring`, `arboard`

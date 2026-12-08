@@ -13,50 +13,41 @@ pub fn install(package: &str, dest: &Path) -> Result<()> {
             dest.display()
         )));
     }
-    let work = std::env::temp_dir().join(format!(
-        "loom-npx-{}-{}",
-        package.replace(['/', '@'], "-"),
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(|source| {
-        LoomError::Config(format!("could not create temp directory: {source}"))
+    let staging = tempfile::tempdir().map_err(|error| {
+        LoomError::Config(format!("could not create npm staging directory: {error}"))
     })?;
+    let work = staging.path();
 
-    let result = (|| -> Result<()> {
-        let packed = Command::new("npm")
-            .args(["pack", "--pack-destination"])
-            .arg(&work)
-            .arg(package)
-            .output()
-            .map_err(|source| {
-                LoomError::Config(format!(
-                    "npm is not available; install Node.js/npm first: {source}"
-                ))
-            })?;
-        if !packed.status.success() {
-            return Err(LoomError::Config(format!(
-                "npm pack failed: {}",
-                String::from_utf8_lossy(&packed.stderr).trim()
-            )));
-        }
-        let tarball = find_tarball(&work)?;
-        let extracted = work.join("extracted");
-        std::fs::create_dir_all(&extracted).map_err(|source| {
-            LoomError::Config(format!("could not create extraction directory: {source}"))
+    let packed = Command::new("npm")
+        .args(["pack", "--ignore-scripts", "--pack-destination"])
+        .arg(work)
+        .arg("--")
+        .arg(package)
+        .output()
+        .map_err(|source| {
+            LoomError::Config(format!(
+                "npm is not available; install Node.js/npm first: {source}"
+            ))
         })?;
-        run(
-            &["-xzf", tarball.to_str().unwrap_or("")],
-            &extracted,
-            "extract",
-        )?;
-        let source = find_plugin_root(&extracted)?;
-        copy_dir(&source, dest)?;
-        Ok(())
-    })();
-
-    let _ = std::fs::remove_dir_all(&work);
-    result
+    if !packed.status.success() {
+        return Err(LoomError::Config(format!(
+            "npm pack failed: {}",
+            String::from_utf8_lossy(&packed.stderr).trim()
+        )));
+    }
+    let tarball = find_tarball(work)?;
+    let extracted = work.join("extracted");
+    std::fs::create_dir_all(&extracted).map_err(|source| {
+        LoomError::Config(format!("could not create extraction directory: {source}"))
+    })?;
+    run(
+        &["-xzf", tarball.to_str().unwrap_or("")],
+        &extracted,
+        "extract",
+    )?;
+    let source = find_plugin_root(&extracted)?;
+    copy_dir(&source, dest)?;
+    Ok(())
 }
 
 fn find_tarball(dir: &Path) -> Result<PathBuf> {

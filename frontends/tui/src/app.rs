@@ -499,12 +499,12 @@ impl App {
             "/doctor" => AppAction::Doctor,
             "/undo" => AppAction::CheckpointUndo,
             "/rewind" => AppAction::CheckpointRewind(None),
-            _ if let Some(target) = visible.strip_prefix("/rewind ") => {
-                AppAction::CheckpointRewind(Some(target.trim().to_owned()))
-            }
             "/model" | "/models" => AppAction::OpenModelPicker,
             "/resume" | "/sessions" => AppAction::OpenSessionPicker,
-            _ => AppAction::Submit(self.paste_buffer.expand(&visible)),
+            _ => match visible.strip_prefix("/rewind ") {
+                Some(target) => AppAction::CheckpointRewind(Some(target.trim().to_owned())),
+                None => AppAction::Submit(self.paste_buffer.expand(&visible)),
+            },
         }
     }
 
