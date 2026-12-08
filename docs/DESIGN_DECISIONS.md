@@ -272,3 +272,8 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Firecrawl dengan key tersendiri. Pemilik proses dapat memilih provider secara eksplisit.
     Kueri hanya dikirim ke satu backend, termasuk saat layanan gagal. Kedua key dicakup
     pemindai secret Core.
+
+- **8 Des 2026 — Enter menjadi pintasan kirim bawaan TUI.** Shift+Enter menambah
+  baris. TUI mengaktifkan pelaporan modifier pada terminal yang mendukung
+  protokol Kitty dan menerima Alt+Enter sebagai cadangan pada pengaturan bawaan.
+  Konfigurasi eksplisit `tui.submit_key` tetap menentukan pintasan kirim.

@@ -123,8 +123,8 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 
 | Aksi | Tombol | Catatan |
 |---|---|---|
-| Kirim prompt | `Ctrl+Enter` | dapat diubah melalui `tui.submit_key` |
-| Tambah baris | `Enter` | |
+| Kirim prompt | `Enter` | dapat diubah melalui `tui.submit_key` |
+| Tambah baris | `Shift+Enter` atau `Alt+Enter` | berlaku jika `tui.submit_key = "enter"` |
 | Interupsi / salin | `Ctrl+C` | salin bila ada seleksi; 2x untuk keluar |
 | Paste | `Ctrl+V` + paste bawaan terminal | lihat §4 |
 | Paste gambar | `Alt+V`, `/paste-image` | |
@@ -142,12 +142,13 @@ Ubah pintasan kirim prompt melalui konfigurasi global atau proyek.
 submit_key = "alt+enter"
 ```
 
-Pilihan yang tersedia adalah `ctrl+enter`, `alt+enter`, dan `ctrl+shift+enter`.
-Terminal perlu dapat membedakan kombinasi yang dipilih. Picker tetap memakai
-`Enter` untuk memilih.
+Pilihan yang tersedia adalah `enter` (bawaan), `ctrl+enter`, `alt+enter`, dan
+`ctrl+shift+enter`. Jika pintasan kirim memakai modifier, `Enter` menambah baris.
+Picker memakai `Enter` untuk memilih.
 
-Opsional: bila `supports_keyboard_enhancement` benar, aktifkan protokol keyboard kitty agar `Ctrl+Shift+C/V` dan modifier lain
-terbedakan. **Jangan bergantung padanya.**
+TUI mengaktifkan pelaporan modifier Kitty jika terminal mendukungnya.
+Jika terminal mengirim `Shift+Enter` sebagai `Enter` biasa, gunakan `Alt+Enter`
+untuk menambah baris pada pengaturan bawaan.
 
 ## 9. `/doctor` harus melaporkan
 
@@ -164,6 +165,7 @@ rantai fallback clipboard dengan backend palsu; sanitasi paste; keputusan allowl
 **Manual (manusia, WAJIB sebelum rilis; agent tidak boleh mengklaim lulus):** ulangi di macOS (Terminal.app, iTerm2),
 Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan tmux:
 - [ ] paste teks multi-baris tidak men-submit; paste 1000 baris jadi placeholder
+- [ ] `Shift+Enter` menambah baris, `Enter` mengirim, dan `Alt+Enter` menambah baris pada pengaturan bawaan
 - [ ] `Ctrl+V` teks; `Ctrl+V` gambar; `Alt+V`; `/paste-image`
 - [ ] drag file ke terminal menjadi `@path` (dengan spasi di nama file)
 - [ ] seleksi mouse + `Ctrl+C` menyalin; tanpa seleksi menginterupsi; 2x keluar

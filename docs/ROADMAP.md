@@ -69,8 +69,10 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 ## Fase 2 — TUI
 - [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
       `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`; input satu baris dan pilihan approval tool.
+  - `loom` tanpa subcommand membuka TUI. Subcommand seperti `loom config` tetap tersedia dari binary yang sama.
 - [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
       (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
+  - Bawaan editor memakai `Enter` untuk mengirim dan `Shift+Enter` untuk menambah baris, dengan cadangan `Alt+Enter`.
 - [x] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
   - [x] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
         fallback; `Enter` di dalam burst = newline), sanitasi paste. *Selesai bila*: tes dengan waktu palsu.

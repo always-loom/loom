@@ -2455,6 +2455,7 @@ dependencies = [
  "loom-mcp",
  "loom-protocol",
  "loom-runtime",
+ "loom-tui",
  "reqwest",
  "semver",
  "serde",

@@ -511,7 +511,15 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. Enter adds a line. {} submits. Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.", self.submit_key),
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
+                    self.submit_key,
+                    self.newline_shortcut(),
+                    if self.submit_key == SubmitKey::Enter {
+                        " Alt+Enter also adds a line."
+                    } else {
+                        ""
+                    },
+                ),
             ),
             BuiltinCommand::Clear => {
                 self.messages.clear();
@@ -912,8 +920,9 @@ impl App {
             " Task ".to_owned()
         } else {
             format!(
-                " Task · Enter: newline, {}: submit {attachments} ",
-                self.submit_key
+                " Task · {} submits · {} adds a line {attachments} ",
+                self.submit_key,
+                self.newline_shortcut()
             )
         };
         let input_block = Block::default()
@@ -1119,13 +1128,21 @@ impl App {
         if lines.is_empty() {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "Type a task. Enter adds a line. {} submits.",
-                    self.submit_key
+                    "Type a task. {} submits. {} adds a line.",
+                    self.submit_key,
+                    self.newline_shortcut()
                 ),
                 theme.muted,
             )));
         }
         Text::from(lines)
+    }
+
+    fn newline_shortcut(&self) -> &'static str {
+        match self.submit_key {
+            SubmitKey::Enter => "Shift+Enter",
+            _ => "Enter",
+        }
     }
 
     pub(crate) fn push_notice(&mut self, content: String) {
@@ -1186,7 +1203,7 @@ mod tests {
     }
 
     fn submit_key() -> KeyEvent {
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)
+        key(KeyCode::Enter)
     }
 
     fn type_text(app: &mut App, text: &str) {
@@ -1213,7 +1230,10 @@ mod tests {
     fn supports_multiline_input_and_history_draft_restoration() {
         let mut app = App::new();
         type_text(&mut app, "first");
-        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+            AppAction::None
+        );
         type_text(&mut app, "second");
         assert_eq!(
             app.handle_key(submit_key()),

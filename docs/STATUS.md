@@ -67,9 +67,9 @@ akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
-| CLI | `frontends/cli` | REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 3 |
+| CLI | `frontends/cli` | TUI bawaan, resume sesi di REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 3 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 39 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 40 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
@@ -166,7 +166,7 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - Copy/paste TUI kini diimplementasikan lokal; angka burst (10 ms / 3 karakter) hanya titik awal dan harus diukur di Windows asli.
   Perilaku `Ctrl+V` di Windows Terminal/konsol legacy, OSC 52 di tmux, dan seluruh checklist manual **belum diverifikasi**.
 - Tes otomatis untuk subtugas 2.3a–f tersedia. Uji manual 2.3g masih menunggu.
-- TUI 2.2 menyediakan editor multiline (Enter membuat baris, Ctrl+Enter submit), riwayat, picker fuzzy `@` yang menghormati
+- TUI 2.2 menyediakan editor multiline (Enter mengirim, Shift+Enter atau Alt+Enter menambah baris secara bawaan), riwayat, picker fuzzy `@` yang menghormati
   `.gitignore`, `/help`/`/clear`/`/exit`, dan `!cmd` yang meminta agent menjalankan shell tool melalui approval/sandbox. Parsing
   perintah berada di `commands`, mention/index di `workspace`, dan frontend tidak mengeksekusi proses secara langsung.
   Copy/paste diimplementasikan pada 2.3. Uji interaksi terminal dan clipboard dicatat pada checklist manual.

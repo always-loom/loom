@@ -298,19 +298,16 @@ async fn run() -> Result<ExitCode> {
             plugin_cmd::run(&builder, command)?;
             Ok(ExitCode::SUCCESS)
         }
-        None => run_repl().await,
+        None => {
+            loom_tui::run().await?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
 fn current_dir() -> Result<std::path::PathBuf> {
     std::env::current_dir()
         .map_err(|error| LoomError::Config(format!("working directory is unavailable: {error}")))
-}
-
-async fn run_repl() -> Result<ExitCode> {
-    let core = CoreBuilder::discover()?.build()?;
-    let session = core.new_session(None).await?;
-    run_session(&core, session).await
 }
 
 async fn run_session(

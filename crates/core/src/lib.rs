@@ -277,7 +277,7 @@ impl Core {
         let osc52_available = self.tui_config.osc52_enabled()
             && osc52::is_allowed(&environment, self.tui_config.osc52_always());
         let keyboard_enhancement = match crossterm::terminal::supports_keyboard_enhancement() {
-            Ok(true) => "supported, disabled".to_owned(),
+            Ok(true) => "supported".to_owned(),
             Ok(false) => "unsupported".to_owned(),
             Err(error) => format!("could not be queried ({error})"),
         };

@@ -34,6 +34,13 @@ pub fn map_key(key: KeyEvent, submit_key: SubmitKey) -> Option<KeyAction> {
         }
         (KeyCode::Enter, modifiers) => {
             let submit = match submit_key {
+                SubmitKey::Enter => {
+                    return match modifiers {
+                        KeyModifiers::NONE => Some(KeyAction::Submit),
+                        KeyModifiers::SHIFT | KeyModifiers::ALT => Some(KeyAction::Newline),
+                        _ => None,
+                    };
+                }
                 SubmitKey::Control => modifiers.contains(KeyModifiers::CONTROL),
                 SubmitKey::Alt => modifiers == KeyModifiers::ALT,
                 SubmitKey::ControlShift => {
@@ -80,20 +87,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_multiline_and_submit_keys_separately() {
-        assert_eq!(
-            map_key(
-                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-                SubmitKey::default()
+    fn maps_default_submit_and_newline_shortcuts() {
+        for (modifiers, action) in [
+            (KeyModifiers::NONE, Some(KeyAction::Submit)),
+            (KeyModifiers::SHIFT, Some(KeyAction::Newline)),
+            (KeyModifiers::ALT, Some(KeyAction::Newline)),
+            (KeyModifiers::CONTROL, None),
+        ] {
+            assert_eq!(
+                map_key(
+                    KeyEvent::new(KeyCode::Enter, modifiers),
+                    SubmitKey::default()
+                ),
+                action
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_configured_submit_and_unmodified_newline_shortcuts() {
+        for (submit_key, modifiers) in [
+            (SubmitKey::Control, KeyModifiers::CONTROL),
+            (SubmitKey::Alt, KeyModifiers::ALT),
+            (
+                SubmitKey::ControlShift,
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
             ),
-            Some(KeyAction::Newline)
-        );
-        assert_eq!(
-            map_key(
-                KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
-                SubmitKey::default()
-            ),
-            Some(KeyAction::Submit)
-        );
+        ] {
+            assert_eq!(
+                map_key(KeyEvent::new(KeyCode::Enter, modifiers), submit_key),
+                Some(KeyAction::Submit)
+            );
+            assert_eq!(
+                map_key(
+                    KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    submit_key
+                ),
+                Some(KeyAction::Newline)
+            );
+        }
     }
 }

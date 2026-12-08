@@ -16,6 +16,7 @@ loom-marketplace = { workspace = true }
 loom-mcp = { workspace = true }
 loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
+loom-tui = { path = "../tui" }
 reqwest = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
