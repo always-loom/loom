@@ -273,7 +273,22 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Kueri hanya dikirim ke satu backend, termasuk saat layanan gagal. Kedua key dicakup
     pemindai secret Core.
 
+- **8 Des 2026 — Distribusi binary Loom.** Rilis memakai satu ZIP atau TAR.GZ
+  per target dan satu manifest SHA-256. Installer menyelesaikan versi stabil
+  dari manifest, kemudian mengambil arsip dari URL bertag. Draft diuji dengan
+  aset yang diambil lewat autentikasi GitHub, dan rilis yang diterbitkan diuji
+  lewat URL publik. Website menerima salinan byte dari aset yang sama.
+
+- **8 Des 2026 — Lisensi kode dan installer Loom.** Keduanya memakai Apache 2.0.
+  Setiap paket Cargo mewarisi penetapan lisensi workspace. Arsip binary
+  menyertakan berkas `LICENSE` dari root repositori.
+
 - **8 Des 2026 — Enter menjadi pintasan kirim bawaan TUI.** Shift+Enter menambah
   baris. TUI mengaktifkan pelaporan modifier pada terminal yang mendukung
   protokol Kitty dan menerima Alt+Enter sebagai cadangan pada pengaturan bawaan.
   Konfigurasi eksplisit `tui.submit_key` tetap menentukan pintasan kirim.
+
+- **8 Des 2026 — Setup menyertakan contoh pengaturan opsional.** Contoh TOML
+  tetap berupa komentar agar nilai bawaan, hook, dan server MCP mengikuti
+  konfigurasi aktif. Variabel kosong ditulis ke `.env.example` di proyek.
+  Pengguna provider cloud dapat menunda pengisian API key sampai diperlukan.

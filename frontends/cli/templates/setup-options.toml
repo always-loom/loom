@@ -1,0 +1,62 @@
+# context_window = 128000
+# max_output = 8192
+# supports_images = false
+# supports_pdf = false
+# supports_tools = true
+# fallback_models = []
+# Biaya per satu juta token. Isi sesuai tarif model jika ingin mencatat biaya.
+# input_usd_per_mtok = 0.0
+# output_usd_per_mtok = 0.0
+# cache_read_usd_per_mtok = 0.0
+# cache_write_usd_per_mtok = 0.0
+
+# Tambahkan pasangan provider dan model untuk pilihan lain.
+# [providers.openai-compatible]
+# base_url = "https://api.example.com/v1"
+# api_key_env = "CUSTOM_API_KEY"
+# [models.other-model]
+# provider = "openai-compatible"
+
+# [profiles.work]
+# model = "other-model"
+# provider = "openai-compatible"
+
+# [tui]
+# submit_key = "enter"
+# paste_burst = "auto"
+# osc52 = "auto"
+# copy_on_select = false
+
+# [sandbox]
+# policy = "workspace-write"
+
+# [security]
+# audit_log = true
+# max_session_cost_usd = 5.0
+
+# Untuk MCP pilih satu transport per server.
+# [mcp.servers.local]
+# enabled = true
+# command = "./tools/my-mcp-server"
+# args = []
+# cwd = "."
+# env = { LOG_LEVEL = "warn" }
+
+# [mcp.servers.remote]
+# enabled = true
+# url = "https://mcp.example.com/mcp"
+# headers = { "X-Tenant" = "example" }
+# bearer_token_env = "EXAMPLE_MCP_TOKEN"
+
+# [[tools]]
+# name = "preview"
+# description = "Tampilkan pratinjau"
+# command = "./scripts/preview"
+# input_schema = '{"type":"object","properties":{}}'
+
+# [[hooks]]
+# event = "after_tool"
+# match = "write|edit"
+# command = "./scripts/after-write"
+# enabled = true
+# timeout_ms = 10000

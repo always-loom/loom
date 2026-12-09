@@ -3,12 +3,15 @@ name = "loom-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
 clap = { workspace = true }
+flate2 = { workspace = true }
 loom-core = { workspace = true }
 loom-exec = { path = "../exec" }
 loom-installer = { workspace = true }
@@ -18,9 +21,14 @@ loom-protocol = { workspace = true }
 loom-runtime = { workspace = true }
 loom-tui = { path = "../tui" }
 reqwest = { workspace = true }
+rpassword = { workspace = true }
 semver = { workspace = true }
+sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+zip = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = { workspace = true, features = ["rt"] }
 

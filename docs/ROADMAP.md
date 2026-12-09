@@ -65,6 +65,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       Tes mock mengizinkan tool write lalu memverifikasi file sungguhan end-to-end. Scanner outbound memblokir pola
       umum secara fail-closed, tetapi belum menggantikan pekerjaan security 4.5.
       *Selesai bila*: agent mengerjakan tugas edit file sungguhan end-to-end (manual + tes mock) dan CI native 3 OS hijau.
+  - `loom setup` menyertakan opsi TOML sebagai komentar dan contoh environment kosong. Menunggu verifikasi native tiga OS.
 
 ## Fase 2 — TUI
 - [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
@@ -149,6 +150,9 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 ## Fase 5 — Rilis & kualitas
 - [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`
 - [ ] Selesaikan uji manual lintas OS (`docs/PLATFORMS.md` §4) dan konfirmasi CI tiga OS pada commit rilis
-- [ ] Workflow rilis (binary per OS, Homebrew/AUR), `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`
+- [ ] Workflow rilis Loom dan installer lintas OS
+  - Installer POSIX dan PowerShell, manifest SHA-256, enam arsip, serta draft dan smoke test tersedia. Endpoint produksi sudah diverifikasi. Menunggu CI tiga OS, pra-rilis uji, dan uji manual.
+  - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE). Lengkapi pemberitahuan lisensi dependensi untuk tiap target sebelum rilis binary publik.
+  - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
 - [ ] Harness evaluasi dengan model sungguhan (`evals/`)
 - [ ] JSON Schema untuk config; tes snapshot prompt; peningkatan estimasi token

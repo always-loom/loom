@@ -3,6 +3,10 @@
 Terakhir diperbarui: 8 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
+`loom setup` dan `loom setup --model` menyertakan opsi TOML sebagai komentar dan
+membuat `.env.example` dengan nilai kosong. Wizard cloud dapat dilanjutkan tanpa
+menyimpan API key.
+
 ## Perbaikan major audit deployment
 
 - Resolver Cargo 3 menjaga preferensi MSRV Rust 1.89. Lockfile memakai
@@ -29,6 +33,21 @@ dalam JUnit dan menandai tes Landlock ABI 10 sebagai dilewati jika kernel runner
 tidak mendukung ABI tersebut. Uji manual terminal, clipboard, dan layanan dengan
 akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar-uji-manual-lintas-os-dijalankan-manusia).
 [Workflow CircleCI](https://app.circleci.com/workflow/c5288faf-d708-42e3-a786-2bd2865eacc2)
+
+Installer pengguna `install.sh` dan `install.ps1` memakai enam target rilis
+dan manifest `SHA256SUMS`. Pipeline draft dan job smoke test tersedia di
+GitHub Actions. Build rilis, `just check`, dan tes workspace `--locked` lulus di Linux dengan
+Rust 1.100.1 dan 494 tes. `just platforms` lulus untuk ketiga target yang
+dicakup skrip kompilasi silang.
+Suite installer lulus pada dash dan BusyBox ash di Linux, serta rootfs
+Debian, Ubuntu, Fedora, dan Alpine. Uji pseudo-terminal mencakup prompt
+melalui pipe dan pemulihan setelah Ctrl+C. GitHub Actions menolak memulai runner installer karena akun terkunci
+oleh masalah billing. Uji native dan pra-rilis masih menunggu. Kedua endpoint
+produksi mengembalikan 200 untuk GET dan HEAD, dengan byte yang cocok dengan
+checksum pada halaman Download. One-liner POSIX melaporkan belum ada rilis
+stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
+[Apache 2.0](../LICENSE). Arsip rilis menyertakan salinan lisensi Loom.
+[Panduan instalasi](INSTALL.md) · [Verifikasi GitHub Actions](https://github.com/pandhu-rendra/loom/actions/runs/47969761456)
 
 ## Sudah diimplementasi (dengan tes)
 
@@ -67,7 +86,7 @@ akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
-| CLI | `frontends/cli` | TUI bawaan, resume sesi di REPL, `exec`, `auth`, `config`, `doctor`, `mcp login/logout`, `skills list/load`, `tools list`, `commands list/load`, `plugin install/list/uninstall` dan `plugin marketplace add/list/remove`, format JSON dan stream JSON | 3 |
+| CLI | `frontends/cli` | `loom` membuka TUI, `setup` memilih provider/model dan menyimpan API key di penyimpanan kredensial OS, `resume` membuka sesi tersimpan di REPL, tersedia `exec`, `config`, `auth`, dan subcommand administrasi | 3 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 40 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |

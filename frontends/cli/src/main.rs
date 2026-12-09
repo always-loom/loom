@@ -25,7 +25,15 @@ use std::{
 };
 
 #[derive(Debug, Parser)]
-#[command(name = "loom", version, about = "AI agent for local workspaces")]
+#[command(
+    name = "loom",
+    version,
+    long_version = concat!(
+        env!("CARGO_PKG_VERSION"), " (", env!("LOOM_COMMIT"), " ", env!("LOOM_TARGET"), ")"
+    ),
+    about = "AI agent for local workspaces",
+    after_help = "Run loom without a command to open the interactive TUI."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -35,12 +43,13 @@ struct Cli {
 enum Command {
     /// Run one task and then exit.
     Exec(ExecArgs),
-    /// Create an initial loom.toml for a local Ollama model.
+    /// Choose a provider, model, and credentials interactively.
     Setup {
-        #[arg(long, default_value = "llama3.2")]
-        model: String,
+        /// Create a project loom.toml for this Ollama model without prompting.
+        #[arg(long)]
+        model: Option<String>,
     },
-    /// Check for the latest stable release.
+    /// Install the latest stable release.
     Update,
     /// List saved sessions or resume one by ID.
     Resume { id: Option<String> },
@@ -153,7 +162,14 @@ async fn run() -> Result<ExitCode> {
     match Cli::parse().command {
         Some(Command::Exec(args)) => args.execute().await,
         Some(Command::Setup { model }) => {
-            setup_cmd::run(&current_dir()?, &model)?;
+            let project_root = current_dir()?;
+            if let Some(model) = model {
+                setup_cmd::project_ollama(&project_root, &model)?;
+            } else {
+                tokio::task::spawn_blocking(move || setup_cmd::interactive(&project_root))
+                    .await
+                    .map_err(|_| LoomError::Internal("setup task stopped".into()))??;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Update) => {

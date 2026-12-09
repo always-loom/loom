@@ -2,21 +2,47 @@
 
 Agent AI berbasis CLI/TUI yang ditulis dengan Rust (terinspirasi Codex CLI, Gemini CLI, OpenCode, Hermes Agent, OpenClaw).
 
-**Status**: agent loop, core, dan CLI dasar tersedia. CI native macOS/Windows belum diverifikasi;
+**Status**: agent loop, core, dan CLI dasar tersedia. CI installer native macOS/Windows belum diverifikasi;
 lihat [status](docs/STATUS.md) dan [roadmap](docs/ROADMAP.md).
 
-## Mulai
+## Instalasi
 
-Konfigurasikan provider dan model terlebih dahulu sesuai [panduan konfigurasi](docs/CONFIGURATION.md).
-API key tetap berada di environment atau `.env`; Loom tidak menyimpannya di TOML.
+Linux, macOS, WSL, Git Bash, MSYS2, atau Cygwin:
+
+```sh
+curl -fsSL https://useloom.my.id/install.sh | sh
+```
+
+Windows native melalui PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://useloom.my.id/install.ps1 | iex"
+```
+
+Installer memakai binary rilis GitHub, memverifikasi SHA-256, dan menawarkan
+`loom setup` di terminal interaktif. WSL memasang binary Linux. Git Bash, MSYS2,
+dan Cygwin memasang `loom.exe`. Lihat [status rilis](docs/STATUS.md) untuk
+kesiapan endpoint dan [panduan instalasi](docs/INSTALL.md) untuk opsi, checksum,
+update, dan uninstall.
+
+## Mulai dari checkout lokal
+
+Untuk membangun dan memasang binary dari source dengan Cargo:
+
+```sh
+cargo install --path frontends/cli --locked
+```
+
+Pastikan direktori bin Cargo tersedia di `PATH` (`~/.cargo/bin` secara default), lalu
+jalankan `loom setup`. Lihat [panduan konfigurasi](docs/CONFIGURATION.md) untuk opsi lainnya.
 
 ```
-cargo run -p loom-cli -- --help
-cargo run -p loom-cli -- config
-cargo run -p loom-cli -- auth
-cargo run -p loom-cli -- doctor
-cargo run -p loom-cli -- exec "Perbaiki bug pada file ini" --output-format stream-json
-cargo run -p loom-cli         # REPL sederhana; /exit untuk keluar
+loom                          # buka TUI
+loom --help
+loom config
+loom auth
+loom doctor
+loom exec "Perbaiki bug pada file ini" --output-format stream-json
 ```
 
 `--output-format json` menghasilkan satu objek hasil; `stream-json` menghasilkan satu event JSON per baris.
@@ -45,3 +71,8 @@ just deps
 4. Satu tugas ROADMAP per sesi; di akhir sesi pastikan `docs/STATUS.md` dan `docs/ROADMAP.md` diperbarui.
 
 Perintah berguna: `just check` (fmt + clippy + tes), `just status`, `just deps`, `just update`.
+
+## Lisensi
+
+Kode Loom dan skrip instalasinya berlisensi [Apache License 2.0](LICENSE).
+Dependensi pihak ketiga mengikuti lisensinya masing-masing.

@@ -1,0 +1,181 @@
+name: Release Loom
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loom-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a version tag matching Cargo
+        id: tag
+        env:
+          LOOM_TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          test "$REF_TYPE" = tag
+          version=$(python3 scripts/package_release.py "$LOOM_TAG")
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            runner: windows-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      LOOM_TARGET: ${{ matrix.target }}
+      LOOM_BUILD_COMMIT: ${{ github.sha }}
+      LOOM_TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the target for stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable "$LOOM_TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Configure the native musl C toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          target_env=${LOOM_TARGET//-/_}
+          printf 'CC_%s=musl-gcc\nAR_%s=ar\n' "$target_env" "$target_env" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_%s_LINKER=musl-gcc\n' "${target_env^^}" >> "$GITHUB_ENV"
+      - name: Configure Visual Studio cross-compilation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $arch = if ($env:LOOM_TARGET.StartsWith('aarch64-')) { 'arm64' } else { 'amd64' }
+          $install = & $vswhere -latest -products '*' -property installationPath
+          if (-not $install) { throw 'Visual Studio installation not found' }
+          $vcvars = Join-Path $install "VC/Auxiliary/Build/vcvars$($arch -replace '^arm64$', 'amd64_arm64').bat"
+          if ($arch -eq 'amd64') { $vcvars = Join-Path $install 'VC/Auxiliary/Build/vcvars64.bat' }
+          $variables = & ${env:COMSPEC} /s /c ('""{0}" && set"' -f $vcvars)
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure MSVC $arch" }
+          foreach ($line in $variables) {
+            if ($line -match '^(INCLUDE|LIB|LIBPATH|Path|VCINSTALLDIR|VCToolsInstallDir|WindowsSdkDir|VSCMD_ARG_TGT_ARCH)=(.*)$') {
+              if ($Matches[1] -eq 'Path') {
+                $directories = @($Matches[2] -split ';' | Where-Object { $_ } | Select-Object -Unique)
+                [array]::Reverse($directories)
+                foreach ($directory in $directories) { $directory >> $env:GITHUB_PATH }
+              } else { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_ENV }
+            }
+          }
+      - name: Build and check platform properties
+        run: |
+          if [[ "$LOOM_TARGET" == *windows* ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          if [[ "$RUNNER_OS" != macOS ]]; then export CARGO_PROFILE_RELEASE_STRIP=symbols; fi
+          cargo +stable build --locked --release --target "$LOOM_TARGET" -p loom-cli --bin loom
+          binary="${CARGO_TARGET_DIR:-target}/$LOOM_TARGET/release/loom"
+          case "$LOOM_TARGET" in
+            *linux*)
+              if readelf -l "$binary" | grep -F 'INTERP'; then exit 1; fi
+              "$binary" --version ;;
+            aarch64-apple-darwin) codesign --verify --strict "$binary"; "$binary" --version ;;
+            x86_64-pc-windows-msvc) "$binary.exe" --version ;;
+          esac
+      - name: Package the binary and release information
+        run: python scripts/package_release.py "$LOOM_TAG" --target "$LOOM_TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loom-${{ matrix.target }}
+          path: dist/loom-*
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: loom-*
+          merge-multiple: true
+          path: dist
+      - name: Build the checksum manifest
+        run: |
+          cp install.sh install.ps1 dist/
+          cd dist
+          shopt -s nullglob
+          archives=(loom-*.tar.gz loom-*.zip)
+          test "${#archives[@]}" -eq 6
+          LC_ALL=C sha256sum "${archives[@]}" install.sh install.ps1 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Create the draft, or verify that the existing release is still a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOM_TAG: ${{ github.ref_name }}
+        run: |
+          if draft=$(gh release view "$LOOM_TAG" --json isDraft --jq .isDraft); then
+            test "$draft" = true
+            gh release upload "$LOOM_TAG" dist/* --clobber
+          else
+            flags=()
+            if [[ "$LOOM_TAG" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$LOOM_TAG" dist/* --verify-tag --draft --generate-notes "${flags[@]}"
+          fi
+      - name: Download and validate the draft assets for smoke tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOM_TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$LOOM_TAG" --dir draft-smoke-assets
+          cd draft-smoke-assets
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: draft-smoke-assets
+          path: draft-smoke-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  smoke-draft:
+    needs: draft
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
+      draft: true

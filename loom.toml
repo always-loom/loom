@@ -1,0 +1,7 @@
+version = 1
+default_model = "llama3.2"
+
+[providers.ollama]
+
+[models."llama3.2"]
+provider = "ollama"

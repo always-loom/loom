@@ -4,11 +4,23 @@ Loom memuat konfigurasi global dari `~/.loom/config.toml`, konfigurasi proyek da
 `./loom.toml`, dan environment proyek dari `./.env`. `LOOM_HOME` dapat mengganti direktori
 global di semua OS.
 
-Jalankan `loom setup` untuk membuat `loom.toml` dengan Ollama dan model `llama3.2`,
-atau tentukan ID yang sudah tersedia di Ollama melalui `loom setup --model <id>`.
-Berkas yang sudah ada dipertahankan. `loom resume` menampilkan sesi tersimpan di
-workspace dan `loom resume <id>` membukanya di REPL. `loom update` memeriksa versi
-rilis stabil GitHub dan menampilkan tautan rilis untuk pembaruan manual.
+Jalankan `loom setup` untuk memilih OpenAI, Anthropic, Google Gemini, atau Ollama,
+lalu masukkan ID model. Wizard menulis `~/.loom/config.toml`. Jalankan
+`loom setup --model <id>` untuk membuat `loom.toml` Ollama di proyek tanpa prompt.
+Kedua perintah mengisi model dan provider pilihan serta menyertakan pengaturan
+opsional sebagai komentar. Hapus tanda `#` pada opsi yang ingin diubah.
+
+Setup membuat `.env.example` di proyek jika berkas itu belum ada. Salin ke `.env`
+untuk mengisi variabel yang diperlukan. Nilai kosong memakai pilihan dari TOML
+atau membiarkan kredensial terkait belum diisi. Berkas yang sudah ada dipertahankan.
+Untuk provider cloud, wizard memakai key dari environment proses atau penyimpanan
+kredensial OS bila tersedia. Kamu bisa menyimpan key baru di penyimpanan kredensial
+OS atau menekan Enter untuk mengisi key nanti. Provider cloud yang memerlukan key
+baru bisa dipakai setelah key tersedia.
+
+`loom resume` menampilkan sesi tersimpan di
+workspace dan `loom resume <id>` membukanya di REPL. `loom update` memasang versi
+rilis stabil terbaru setelah memverifikasi checksum dan menampilkan tautan catatan rilis.
 
 ## Presedensi
 
