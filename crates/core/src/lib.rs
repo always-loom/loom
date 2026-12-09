@@ -393,6 +393,21 @@ impl Core {
         self.commands.names().map(str::to_owned).collect()
     }
 
+    /// All slash command names: builtins first, then custom, deduped and sorted.
+    pub fn all_command_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = loom_commands::builtin::BUILTIN_COMMAND_NAMES
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        for name in self.commands.names() {
+            if !names.iter().any(|existing| existing == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort();
+        names
+    }
+
     /// The checkpoint store when this Core was built with a data home.
     pub fn checkpoint(&self) -> Result<&CheckpointStore> {
         self.checkpoint
@@ -430,6 +445,11 @@ impl Core {
 
     pub fn should_open_file_picker(&self, previous: Option<char>) -> bool {
         loom_workspace::mentions::should_open_file_picker(previous)
+    }
+
+    /// Whether to open command autocomplete for slash commands.
+    pub fn should_open_command_picker(&self, previous: Option<char>) -> bool {
+        loom_workspace::mentions::should_open_command_picker(previous)
     }
 
     pub fn format_file_mention(&self, path: &str) -> String {

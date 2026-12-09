@@ -24,6 +24,12 @@ pub enum InputCommand {
     },
 }
 
+/// Names of every built-in slash command the commands crate parses, without
+/// the leading slash.
+pub const BUILTIN_COMMAND_NAMES: &[&str] = &[
+    "clear", "exit", "help", "quit", "rewind", "undo",
+];
+
 pub fn parse_input(input: &str) -> InputCommand {
     let input = input.trim();
     if input.starts_with('/') {

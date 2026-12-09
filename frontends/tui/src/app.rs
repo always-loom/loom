@@ -54,21 +54,25 @@ pub enum AppAction {
     Submit(String),
     SearchFiles(String),
     InsertFileMention(String),
+    SearchCommands(String),
+    InsertCommand(String),
     Interrupt,
     ApprovalDecision { call_id: String, decision: Approval },
-    CopyLast,
     CopyText(String),
-    SaveCopy,
     PasteFromClipboard,
     PasteImage,
-    Doctor,
-    OpenModelPicker,
-    OpenSessionPicker,
     SwitchModel(String),
     ResumeSession(String),
-    CheckpointUndo,
-    CheckpointRewind(Option<String>),
     Quit,
+}
+
+/// Which picker (if any) a key press should trigger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickerTrigger {
+    #[default]
+    None,
+    File,
+    Command,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +94,7 @@ pub struct App {
     history_index: Option<usize>,
     history_draft: Option<String>,
     file_picker: Option<FilePickerState>,
+    command_picker: Option<FilePickerState>,
     model_picker: Option<ModelPickerState>,
     session_picker: Option<SessionPickerState>,
     messages: Vec<ChatMessage>,
@@ -127,6 +132,7 @@ impl App {
             history_index: None,
             history_draft: None,
             file_picker: None,
+            command_picker: None,
             model_picker: None,
             session_picker: None,
             messages: Vec::new(),
@@ -153,13 +159,13 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> AppAction {
-        self.handle_key_with_picker_trigger(key, false)
+        self.handle_key_with_picker_trigger(key, PickerTrigger::None)
     }
 
     pub fn handle_key_with_picker_trigger(
         &mut self,
         key: KeyEvent,
-        file_picker_trigger: bool,
+        trigger: PickerTrigger,
     ) -> AppAction {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return AppAction::None;
@@ -237,7 +243,7 @@ impl App {
             return AppAction::PasteImage;
         }
 
-        let submit_key = if self.file_picker.is_some() {
+        let submit_key = if self.file_picker.is_some() || self.command_picker.is_some() {
             SubmitKey::default()
         } else {
             self.submit_key
@@ -251,6 +257,9 @@ impl App {
         if self.file_picker.is_some() {
             return self.handle_picker_key(action);
         }
+        if self.command_picker.is_some() {
+            return self.handle_command_picker_key(action);
+        }
 
         match action {
             KeyAction::Submit => self.submit_input(),
@@ -259,10 +268,15 @@ impl App {
                 self.reset_history_navigation();
                 AppAction::None
             }
-            KeyAction::Insert('@') if file_picker_trigger => {
+            KeyAction::Insert('@') if trigger == PickerTrigger::File => {
                 self.input.insert_char('@');
                 self.file_picker = Some(FilePickerState::default());
                 AppAction::SearchFiles(String::new())
+            }
+            KeyAction::Insert('/') if trigger == PickerTrigger::Command => {
+                self.input.insert_char('/');
+                self.command_picker = Some(FilePickerState::default());
+                AppAction::SearchCommands(String::new())
             }
             KeyAction::Insert(character) => {
                 self.input.insert_char(character);
@@ -444,6 +458,26 @@ impl App {
         }
     }
 
+    fn handle_command_picker_key(&mut self, action: KeyAction) -> AppAction {
+        let picker_action = self
+            .command_picker
+            .as_mut()
+            .map(|picker| picker.handle_key(action))
+            .unwrap_or(PickerAction::None);
+        match picker_action {
+            PickerAction::None => AppAction::None,
+            PickerAction::Search(query) => AppAction::SearchCommands(query),
+            PickerAction::Select(name) => {
+                self.command_picker = None;
+                AppAction::InsertCommand(name)
+            }
+            PickerAction::Cancel => {
+                self.command_picker = None;
+                AppAction::None
+            }
+        }
+    }
+
     fn handle_model_picker_key(&mut self, action: KeyAction) -> AppAction {
         let outcome = self
             .model_picker
@@ -492,20 +526,7 @@ impl App {
         self.add_history(visible.clone());
         self.input.clear();
         self.reset_history_navigation();
-        match visible.as_str() {
-            "/copy" => AppAction::CopyLast,
-            "/save-copy" => AppAction::SaveCopy,
-            "/paste-image" => AppAction::PasteImage,
-            "/doctor" => AppAction::Doctor,
-            "/undo" => AppAction::CheckpointUndo,
-            "/rewind" => AppAction::CheckpointRewind(None),
-            "/model" | "/models" => AppAction::OpenModelPicker,
-            "/resume" | "/sessions" => AppAction::OpenSessionPicker,
-            _ => match visible.strip_prefix("/rewind ") {
-                Some(target) => AppAction::CheckpointRewind(Some(target.trim().to_owned())),
-                None => AppAction::Submit(self.paste_buffer.expand(&visible)),
-            },
-        }
+        AppAction::Submit(self.paste_buffer.expand(&visible))
     }
 
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
@@ -603,6 +624,12 @@ impl App {
 
     pub fn insert_file_mention(&mut self, mention: &str) {
         if mentions::insert_file_mention(&mut self.input, mention) {
+            self.reset_history_navigation();
+        }
+    }
+
+    pub fn insert_command(&mut self, name: &str) {
+        if self.input.replace_previous_char_with(&format!("/{name} ")) {
             self.reset_history_navigation();
         }
     }
@@ -729,6 +756,12 @@ impl App {
         }
     }
 
+    pub fn set_command_results(&mut self, results: Vec<String>) {
+        if let Some(picker) = self.command_picker.as_mut() {
+            picker.set_results(results);
+        }
+    }
+
     pub fn file_search_failed(&mut self, error: String) {
         self.set_file_results(Vec::new());
         self.push_message(
@@ -847,6 +880,7 @@ impl App {
         let picker_height = self
             .file_picker
             .as_ref()
+            .or(self.command_picker.as_ref())
             .map(|picker| picker.results().len().clamp(1, 5) as u16 + 3)
             .unwrap_or(0);
         let input_height = if self.pending_approval.is_some() || self.busy {
@@ -908,6 +942,8 @@ impl App {
 
         if let Some(picker) = &self.file_picker {
             self.render_file_picker(frame, areas[2], picker, &theme);
+        } else if let Some(picker) = &self.command_picker {
+            self.render_command_picker(frame, areas[2], picker, &theme);
         }
         let attachments = self
             .pending_attachments
@@ -1105,6 +1141,41 @@ impl App {
         );
     }
 
+    fn render_command_picker(
+        &self,
+        frame: &mut Frame,
+        area: ratatui::layout::Rect,
+        picker: &FilePickerState,
+        theme: &Theme,
+    ) {
+        let mut lines = vec![Line::from(vec![
+            Span::styled(format!("/{} ", picker.query()), theme.notice),
+            Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
+        ])];
+        if picker.results().is_empty() {
+            lines.push(Line::from(Span::styled("No matching commands.", theme.muted)));
+        } else {
+            let start = picker.selected().saturating_sub(4);
+            for (index, name) in picker.results().iter().enumerate().skip(start).take(5) {
+                let style = if index == picker.selected() {
+                    theme.user
+                } else {
+                    theme.assistant
+                };
+                lines.push(Line::from(Span::styled(name.clone(), style)));
+            }
+        }
+        frame.render_widget(
+            Paragraph::new(Text::from(lines)).block(
+                Block::default()
+                    .title(" Commands ")
+                    .borders(Borders::ALL)
+                    .border_style(theme.border),
+            ),
+            area,
+        );
+    }
+
     fn transcript(&self, theme: &Theme) -> Text<'static> {
         let mut lines = Vec::new();
         for message in &self.messages {
@@ -1288,7 +1359,7 @@ mod tests {
     fn file_picker_inserts_selected_mention_and_escape_keeps_trigger() {
         let mut app = App::new();
         assert_eq!(
-            app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), true),
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), PickerTrigger::File),
             AppAction::SearchFiles(String::new())
         );
         app.set_file_results(vec!["src/main.rs".into()]);
@@ -1299,7 +1370,7 @@ mod tests {
         app.insert_file_mention("@src/main.rs ");
         assert_eq!(app.input.text(), "@src/main.rs ");
 
-        app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), true);
+        app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), PickerTrigger::File);
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(app.input.text(), "@src/main.rs @");
     }
@@ -1441,15 +1512,66 @@ mod tests {
     #[test]
     fn slash_commands_are_routed_to_copy_save_and_diagnostics_actions() {
         let mut app = App::new();
-        for (command, expected) in [
-            ("/copy", AppAction::CopyLast),
-            ("/save-copy", AppAction::SaveCopy),
-            ("/paste-image", AppAction::PasteImage),
-            ("/doctor", AppAction::Doctor),
+        for (command, expected_submit) in [
+            ("/copy", AppAction::Submit("/copy".into())),
+            ("/save-copy", AppAction::Submit("/save-copy".into())),
+            ("/paste-image", AppAction::Submit("/paste-image".into())),
+            ("/doctor", AppAction::Submit("/doctor".into())),
         ] {
             type_text(&mut app, command);
-            assert_eq!(app.handle_key(submit_key()), expected);
+            assert_eq!(app.handle_key(submit_key()), expected_submit);
         }
+    }
+
+    #[test]
+    fn command_picker_opened_with_slash_and_shows_commands() {
+        let mut app = App::new();
+        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        assert!(matches!(action, AppAction::SearchCommands(_)));
+        assert!(app.command_picker.is_some());
+    }
+
+    #[test]
+    fn command_picker_search_filters_commands() {
+        let mut app = App::new();
+        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        assert!(matches!(action, AppAction::SearchCommands(_)));
+        app.set_command_results(vec![
+            "help".to_string(),
+            "undo".to_string(),
+            "model".to_string(),
+        ]);
+        let action = app.handle_key(key(KeyCode::Char('h')));
+        assert!(matches!(action, AppAction::SearchCommands(_)));
+        let picker = app.command_picker.as_mut().unwrap();
+        assert_eq!(picker.query(), "h");
+    }
+
+    #[test]
+    fn command_picker_selects_command_and_inserts_into_input() {
+        let mut app = App::new();
+        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        assert!(matches!(action, AppAction::SearchCommands(_)));
+        app.set_command_results(vec!["help".to_string(), "undo".to_string()]);
+        app.handle_key(key(KeyCode::Down));
+        let action_enter = app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(action_enter, AppAction::InsertCommand(_)));
+        if let AppAction::InsertCommand(name) = action_enter {
+            app.insert_command(&name);
+        }
+        assert_eq!(app.input.text(), "/undo ");
+    }
+
+    #[test]
+    fn command_picker_escape_closes_and_keeps_slash_in_input() {
+        let mut app = App::new();
+        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        assert!(matches!(action, AppAction::SearchCommands(_)));
+        assert!(app.command_picker.is_some());
+        app.set_command_results(vec!["help".to_string(), "undo".to_string()]);
+        let action_esc = app.handle_key(key(KeyCode::Esc));
+        assert!(matches!(action_esc, AppAction::None));
+        assert_eq!(app.input.text(), "/");
     }
 
     #[test]

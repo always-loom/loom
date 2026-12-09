@@ -6,6 +6,12 @@ pub fn should_open_file_picker(previous: Option<char>) -> bool {
     })
 }
 
+/// A slash command only opens the command picker at the start of the input or
+/// after whitespace, so a slash inside a path or token does not trigger it.
+pub fn should_open_command_picker(previous: Option<char>) -> bool {
+    previous.is_none_or(|character| character.is_whitespace())
+}
+
 pub fn format_file_mention(path: &str) -> String {
     format!("@{path} ")
 }
@@ -20,6 +26,16 @@ mod tests {
         assert!(should_open_file_picker(Some(' ')));
         assert!(should_open_file_picker(Some('(')));
         assert!(!should_open_file_picker(Some('a')));
+    }
+
+    #[test]
+    fn command_picker_only_opens_at_start_or_after_whitespace() {
+        assert!(should_open_command_picker(None));
+        assert!(should_open_command_picker(Some(' ')));
+        assert!(should_open_command_picker(Some('\t')));
+        assert!(!should_open_command_picker(Some('x')));
+        assert!(!should_open_command_picker(Some('.')));
+        assert!(!should_open_command_picker(Some('(')));
     }
 
     #[test]

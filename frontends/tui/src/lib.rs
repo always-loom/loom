@@ -19,7 +19,7 @@ mod spinner;
 mod statusbar;
 mod theme;
 
-use app::{App, AppAction};
+use app::{App, AppAction, PickerTrigger};
 use crossterm::{
     event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -142,10 +142,11 @@ async fn dispatch_input_actions(
     for action in actions {
         match action {
             InputAction::Key(key) => {
-                if key.code == KeyCode::Char('@')
-                    && core.should_open_file_picker(app.char_before_cursor())
-                {
-                    let action = app.handle_key_with_picker_trigger(key, true);
+                if key.code == KeyCode::Char('@') && core.should_open_file_picker(app.char_before_cursor()) {
+                    let action = app.handle_key_with_picker_trigger(key, PickerTrigger::File);
+                    dispatch_action(action, app, core, session, events).await?;
+                } else if key.code == KeyCode::Char('/') && core.should_open_command_picker(app.char_before_cursor()) {
+                    let action = app.handle_key_with_picker_trigger(key, PickerTrigger::Command);
                     dispatch_action(action, app, core, session, events).await?;
                 } else {
                     let action = app.handle_key(key);
@@ -164,6 +165,13 @@ async fn dispatch_input_actions(
     }
     Ok(())
 }
+
+/// Slash commands the TUI resolves on its own (via the `Unknown` builtin arm),
+/// not owned by the commands crate. Shown in the command picker alongside
+/// builtins and custom commands.
+const TUI_COMMAND_NAMES: &[&str] = &[
+    "copy", "doctor", "model", "models", "paste-image", "resume", "save-copy", "sessions",
+];
 
 async fn dispatch_action(
     action: AppAction,
@@ -219,58 +227,88 @@ async fn dispatch_action(
                 loom_core::InputCommand::EmptyShellCommand => {
                     app.input_error("Usage: !<shell command>".into());
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
-                    let custom = core.command_names();
-                    if custom.is_empty() {
-                        if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
-                            == AppAction::Quit
-                        {
-                            app.set_should_quit();
-                        }
-                    } else {
-                        app.input_error(format!(
-                            "Unknown command: {command}. Custom commands: {}. Use /help.",
-                            custom.join(", ")
-                        ));
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Undo) => {
+                    match core.checkpoint_undo() {
+                        Ok(info) => app.push_notice(format!(
+                            "Undo complete: restored to {} ({}).",
+                            info.short_id, info.message
+                        )),
+                        Err(error) => app.input_error(error.to_string()),
                     }
                 }
-                loom_core::InputCommand::Builtin(command) => {
-                    if app.apply_builtin_command(command) == AppAction::Quit {
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Rewind(target)) => {
+                    match target {
+                        Some(target) => match core.checkpoint_rewind(&target) {
+                            Ok(info) => app.push_notice(format!(
+                                "Rewind complete: restored to {} ({}).",
+                                info.short_id, info.message
+                            )),
+                            Err(error) => app.input_error(error.to_string()),
+                        },
+                        None => match core.checkpoints(10) {
+                            Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
+                            Ok(items) => {
+                                let lines = items
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, info)| {
+                                        format!("{}. {} — {}", index + 1, info.short_id, info.message)
+                                    })
+                                    .collect::<Vec<_>>();
+                                app.push_notice(format!("Checkpoints (newest first):\n{}", lines.join("\n")));
+                            }
+                            Err(error) => app.input_error(error.to_string()),
+                        },
+                    }
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
+                    let cmd = command.trim_start_matches('/');
+                    match cmd {
+                        "copy" => clipboard_bridge::copy_last(app, core),
+                        "save-copy" => clipboard_bridge::save(app, core),
+                        "paste-image" => clipboard_bridge::paste(true, app, core, session),
+                        "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
+                        "model" | "models" => {
+                            app.open_model_picker(core.available_models(), session.model_id())
+                        }
+                        "resume" | "sessions" => match core.list_sessions().await {
+                            Ok(sessions) => app.open_session_picker(sessions),
+                            Err(error) => {
+                                app.input_error(format!("Could not list sessions: {error}"))
+                            }
+                        },
+                        _ => {
+                            let custom = core.command_names();
+                            if custom.is_empty() {
+                                if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
+                                    == AppAction::Quit
+                                {
+                                    app.set_should_quit();
+                                }
+                            } else {
+                                app.input_error(format!(
+                                    "Unknown command: {command}. Custom commands: {}. Use /help.",
+                                    custom.join(", ")
+                                ));
+                            }
+                        }
+                    }
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Help) => {
+                    if app.apply_builtin_command(loom_core::BuiltinCommand::Help) == AppAction::Quit {
+                        app.set_should_quit();
+                    }
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Clear) => {
+                    app.apply_builtin_command(loom_core::BuiltinCommand::Clear);
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Exit) => {
+                    if app.apply_builtin_command(loom_core::BuiltinCommand::Exit) == AppAction::Quit {
                         app.set_should_quit();
                     }
                 }
             }
         }
-        AppAction::CheckpointUndo => match core.checkpoint_undo() {
-            Ok(info) => app.push_notice(format!(
-                "Undo complete: restored to {} ({}).",
-                info.short_id, info.message
-            )),
-            Err(error) => app.input_error(error.to_string()),
-        },
-        AppAction::CheckpointRewind(target) => match target {
-            Some(target) => match core.checkpoint_rewind(&target) {
-                Ok(info) => app.push_notice(format!(
-                    "Rewind complete: restored to {} ({}).",
-                    info.short_id, info.message
-                )),
-                Err(error) => app.input_error(error.to_string()),
-            },
-            None => match core.checkpoints(10) {
-                Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
-                Ok(items) => {
-                    let lines = items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, info)| {
-                            format!("{}. {} — {}", index + 1, info.short_id, info.message)
-                        })
-                        .collect::<Vec<_>>();
-                    app.push_notice(format!("Checkpoints (newest first):\n{}", lines.join("\n")));
-                }
-                Err(error) => app.input_error(error.to_string()),
-            },
-        },
         AppAction::SearchFiles(query) => match core.search_workspace_files(query, 100).await {
             Ok(results) => app.set_file_results(results),
             Err(error) => app.file_search_failed(error.to_string()),
@@ -279,6 +317,23 @@ async fn dispatch_action(
             let mention = core.format_file_mention(&path);
             app.insert_file_mention(&mention);
         }
+        AppAction::SearchCommands(query) => {
+            let mut names = core.all_command_names();
+            for name in TUI_COMMAND_NAMES {
+                if !names.iter().any(|existing| existing == name) {
+                    names.push(name.to_string());
+                }
+            }
+            names.sort();
+            let filtered: Vec<String> = names
+                .into_iter()
+                .filter(|name| name.to_lowercase().starts_with(&query.to_lowercase()))
+                .collect();
+            app.set_command_results(filtered);
+        }
+        AppAction::InsertCommand(name) => {
+            app.insert_command(&name);
+        }
         AppAction::Interrupt => session.handle().submit(Op::Interrupt).await?,
         AppAction::ApprovalDecision { call_id, decision } => {
             session
@@ -286,19 +341,9 @@ async fn dispatch_action(
                 .submit(Op::ApprovalDecision { call_id, decision })
                 .await?;
         }
-        AppAction::CopyLast => clipboard_bridge::copy_last(app, core),
         AppAction::CopyText(text) => clipboard_bridge::copy(app, core, &text),
-        AppAction::SaveCopy => clipboard_bridge::save(app, core),
         AppAction::PasteFromClipboard => clipboard_bridge::paste(false, app, core, session),
         AppAction::PasteImage => clipboard_bridge::paste(true, app, core, session),
-        AppAction::Doctor => app.show_doctor_report(core.tui_session_doctor_report(session)),
-        AppAction::OpenModelPicker => {
-            app.open_model_picker(core.available_models(), session.model_id());
-        }
-        AppAction::OpenSessionPicker => match core.list_sessions().await {
-            Ok(sessions) => app.open_session_picker(sessions),
-            Err(error) => app.input_error(format!("Could not list sessions: {error}")),
-        },
         AppAction::SwitchModel(model) => {
             let session_id = session.session_id().to_owned();
             match core.session_with_model(&session_id, &model).await {
