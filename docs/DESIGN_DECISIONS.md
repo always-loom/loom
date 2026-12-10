@@ -273,6 +273,17 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Kueri hanya dikirim ke satu backend, termasuk saat layanan gagal. Kedua key dicakup
     pemindai secret Core.
 
+62. **10 Des 2026 — Picker `/` dan `@` adalah satu katalog invocable, dan tool dipanggil langsung.**
+    `Core::invocables` menggabungkan command kustom, built-in, tool, MCP, dan skill dengan
+    precedence custom → built-in → tool → MCP → skill; TUI menambahkan command khusus TUI di
+    atasnya tanpa mengubah `Core`. Tool dipanggil lewat `Op::RunTool` sehingga permission,
+    sandbox, approval, hook, dan audit tetap berlaku, tanpa meminta model memanggilnya. MCP
+    dinyalakan sekali saat picker `/` pertama dibuka (`Op::StartMcp`) agar daftar tool lengkap.
+    Skill dapat dipanggil lewat `/nama-skill` atau `@skill:nama`; keduanya mengirim body skill
+    sebagai prompt. Hasil tool langsung tidak ditulis ke riwayat percakapan, tetapi tetap masuk
+    audit log. Alternatif "model memanggil tool" ditolak karena picker berisi tool yang belum
+    tentu dipilih model dan pengguna mengharapkan eksekusi langsung.
+
 - **8 Des 2026 — Distribusi binary Loom.** Rilis memakai satu ZIP atau TAR.GZ
   per target dan satu manifest SHA-256. Installer menyelesaikan versi stabil
   dari manifest, kemudian mengambil arsip dari URL bertag. Draft diuji dengan

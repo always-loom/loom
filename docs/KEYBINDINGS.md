@@ -134,6 +134,10 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
 | Picker model | `/model`, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif |
 | Picker sesi / resume | `/resume`, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan |
+| Picker `/` | `/` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | command, tool, MCP, dan skill; `Enter` menyisipkan `/nama ` |
+| Picker `@` | `@` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | file workspace dan skill; skill disisipkan sebagai `@skill:nama ` |
+| Skill lewat `/` | `/nama-skill args` | body skill menjadi prompt; `args` ditambahkan di akhir |
+| Skill lewat `@` | `@skill:nama` | body skill diekspansi sebelum mention file diproses |
 
 Ubah pintasan kirim prompt melalui konfigurasi global atau proyek.
 

@@ -44,6 +44,19 @@ Aturan:
 - Server dan ACP menerjemahkan input menjadi `Op` dan mengalirkan `Event` dari Core. Gateway
   memakai sesi Plan per pesan yang lolos allowlist channel dan pengguna.
 
+Kontrak pemanggilan langsung:
+- `core::invocables` menggabungkan command kustom, built-in, tool, MCP, dan skill menjadi satu
+  katalog (`Invocable`); frontend menambah presentasi sendiri (mis. command khusus TUI) tanpa
+  mengubah katalog. Discovery tetap di Core, sedangkan pemilihan dan penyisipan teks di frontend.
+- `Op::RunTool` menjalankan satu tool tanpa model melalui `AgentRunner::run_tool`, sehingga
+  permission, sandbox, approval, hook, dan audit tetap berlaku; hasilnya keluar sebagai
+  `Event::ToolOutput` lalu `Event::ToolCallEnd`.
+- `Op::StartMcp` menyalakan server MCP yang dikonfigurasi dan diakhiri
+  `Event::McpStartFinished { ok }`; TUI memakainya sekali saat picker `/` pertama dibuka agar
+  daftar tool MCP lengkap.
+- Skill dipanggil lewat `/nama-skill` atau `@skill:nama`; Core mengubahnya menjadi prompt berisi
+  body skill (`expand_skill_mentions`) sebelum mention file diproses.
+
 Kontrak core <-> frontend (crate `runtime`):
 - `spawn_session(runner) -> SessionHandle`
 - `handle.submit(Op)` masuk; `handle.subscribe()` -> aliran `Event` keluar

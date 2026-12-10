@@ -10,6 +10,8 @@
 - Prompt caching: crates/provider/src/{cache,anthropic,openai}.rs
 - Router model & fallback: crates/provider/router.rs, fallback.rs
 - Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
+- Picker `/` dan `@` terpadu (command, tool, MCP, skill, file): `crates/core/src/{invocables,input}.rs`, `frontends/tui/src/{file_picker,app}.rs`; tool/skill dipanggil langsung lewat `Op::RunTool`/`InputCommand::Skill`
+- `@skill:<nama>`: ekspansi body skill di `Core::expand_skill_mentions` sebelum mention file diproses
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)
 - @file / !cmd: frontends/tui/{input,file_picker,mentions}.rs, crates/commands/src/builtin.rs, crates/workspace/src/{file_index,mentions}.rs, crates/core/src/lib.rs
 - Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs

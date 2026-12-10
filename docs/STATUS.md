@@ -37,7 +37,7 @@ akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar
 Installer pengguna `install.sh` dan `install.ps1` memakai enam target rilis
 dan manifest `SHA256SUMS`. Pipeline draft dan job smoke test tersedia di
 GitHub Actions. Build rilis, `just check`, dan tes workspace `--locked` lulus di Linux dengan
-Rust 1.100.1 dan 494 tes. `just platforms` lulus untuk ketiga target yang
+Rust 1.100.1 dan 528 tes. `just platforms` lulus untuk ketiga target yang
 dicakup skrip kompilasi silang.
 Suite installer lulus pada dash dan BusyBox ash di Linux, serta rootfs
 Debian, Ubuntu, Fedora, dan Alpine. Uji pseudo-terminal mencakup prompt
@@ -53,8 +53,8 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 
 | Area | Lokasi | Isi | Tes |
 |---|---|---|---|
-| Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent` | 4 |
-| Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink` | 7 |
+| Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent`, `RunTool`/`StartMcp`/`ToolOutput`/`McpStartFinished` | 4 |
+| Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink`, antrean tool langsung dan start MCP | 9 |
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
 | Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry | 27 |
 | Router model/provider | `crates/provider/src/router.rs`, `crates/config`, `crates/core`, TUI | resolusi ID model, adapter sesuai provider, penggunaan ulang adapter, rute yang konsisten untuk sesi baru, switch, resume, dan lampiran | 4 baru |
@@ -69,26 +69,26 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
-| Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention | 9 |
+| Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention (mengabaikan `@skill:`) | 10 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
-| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 17 |
+| Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; pemanggilan tool langsung dan start MCP lewat picker; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 21 |
 | Subagent paralel | `crates/agent/src/{parallel,subagent}.rs`, `crates/tools/src/task.rs` | helper concurrency terbatas dan order-preserving, `SubagentManager`/`SubagentSpec`/`SubagentResult`, sesi terpisah, build/plan, worktree git opsional (detached, auto-bersih, path bila `keep_worktrees`), tool `task` dengan alias `tasks`/`parallel`/`subagents` dan `max_concurrency`, `AgentRunner::with_subagent_config` | 7 |
 | MCP | `crates/mcp` | klien rmcp stdio + Streamable HTTP (tools/prompts/resources), konektor subprocess di bawah sandbox dan client HTTP in-process, dispatcher `DefaultConnector`, approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas, OAuth interaktif (store, listener loopback, login/logout, refresh) | 51 |
 | Skills | `crates/skills` | frontmatter `SKILL.md` (subset YAML), indeks global/proyek dengan precedence proyek, warning skill rusak, muat isi on-demand, tool `skill`, `loom skills list/load`, batas nonaktif dan ukuran | 14 |
 | Custom tools | `crates/custom_tools` | parser `shlex` + validator subset JSON Schema, substitusi placeholder, runner dengan permission/sandbox/timeout/output/pembatalan, `CoreBuilder::tool_registry`, `loom tools list` | 20 |
 | Hooks | `crates/hooks` | payload event (`session_start`, `before_tool`, `after_tool`, `on_message`), matcher glob/`|`, runner shell dengan process group, batas output, timeout, deny `before_tool`, pelaporan kegagalan; `CoreHookObserver` di core | 10 |
-| Custom commands | `crates/commands` | frontmatter `description`/`argument-hint`, indeks global/proyek dengan precedence, ekspansi `$ARGUMENTS`/`$1`–`$9`/`$0`, `Core::resolve_input`, `loom commands list/load` | 7 |
+| Custom commands | `crates/commands` | frontmatter `description`/`argument-hint`, indeks global/proyek dengan precedence, ekspansi `$ARGUMENTS`/`$1`–`$9`/`$0`, `Core::resolve_input`, varian `InputCommand::Tool`/`Skill`, `loom commands list/load` | 8 |
 | Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian/pencarian nama | 7 |
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, resolusi custom command (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 19 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 29 |
 | Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
 | CLI | `frontends/cli` | `loom` membuka TUI, `setup` memilih provider/model dan menyimpan API key di penyimpanan kredensial OS, `resume` membuka sesi tersimpan di REPL, tersedia `exec`, `config`, `auth`, dan subcommand administrasi | 3 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker file, approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 40 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 44 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
@@ -204,8 +204,9 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - Server MCP dijalankan lazy hanya pada mode Build, dengan approval sekali dan tanpa retry otomatis; `loom doctor`
   memeriksa command/cwd atau URL/header/keberadaan token, bukan handshake protokol.
 - Skill 3.2 hanya membaca direktori lokal global/proyek; tidak ada skill plugin/marketplace, URL jarak jauh,
-  atau install otomatis. Skill proyek dianggap instruksi pengguna dan tetap perlu ditinjau bila berasal dari
-  repo pihak ketiga. Skill rusak dilewati sebagai warning (tidak menggagalkan sesi); `disable-model-invocation`
+  atau install otomatis. Skill dapat dipanggil dari TUI lewat `/nama-skill` atau `@skill:nama`. Skill proyek dianggap
+  instruksi pengguna dan tetap perlu ditinjau bila berasal dari repo pihak ketiga. Skill rusak dilewati sebagai warning
+  (tidak menggagalkan sesi); `disable-model-invocation`
   menyembunyikan skill dari model/tool tetapi masih muncul di `loom skills list`.
 - Pada `sandbox.policy = "workspace-write"` Landlock menolak jaringan, sehingga server berbasis `npx -y` yang perlu
   mengunduh paket memerlukan `policy = "full"` (atau paket yang sudah terpasang).
