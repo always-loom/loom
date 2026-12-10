@@ -5,6 +5,7 @@ pub mod keybinds;
 pub mod migrate;
 pub mod paths;
 pub mod profile;
+pub mod update;
 
 use crate::{
     env::{parse_dotenv, Environment},
@@ -659,14 +660,31 @@ impl ConfigLoader {
     pub fn load_with_env(&self, process_environment: &Environment) -> Result<Config> {
         let global_source = read_optional_file(self.paths.global_config.as_deref())?;
         let project_source = read_optional_file(self.paths.project_config.as_deref())?;
+        self.load_with_overrides(
+            global_source.as_deref(),
+            project_source.as_deref(),
+            process_environment,
+        )
+    }
+
+    /// Read configuration from in-memory sources merged with the project `.env`.
+    ///
+    /// `None` berarti file tidak ada; pemanggil yang merencanakan perubahan file
+    /// mengirim `Some(source)`.
+    pub fn load_with_overrides(
+        &self,
+        global_source: Option<&str>,
+        project_source: Option<&str>,
+        process_environment: &Environment,
+    ) -> Result<Config> {
         let dotenv_source = read_optional_file(self.paths.dotenv.as_deref())?;
 
         let mut merged = toml::Value::Table(toml::Table::new());
         if let Some(source) = global_source {
-            merge_values(&mut merged, parse_config(&source, "global configuration")?);
+            merge_values(&mut merged, parse_config(source, "global configuration")?);
         }
         if let Some(source) = project_source {
-            merge_values(&mut merged, parse_config(&source, "project configuration")?);
+            merge_values(&mut merged, parse_config(source, "project configuration")?);
         }
 
         let dotenv_environment = dotenv_source
@@ -1686,5 +1704,48 @@ enabled = false
         let text = format!("{server:?}");
         assert!(!text.contains("super-secret"), "{text}");
         assert!(text.contains("[REDACTED]"), "{text}");
+    }
+
+    const OVERRIDE_GLOBAL: &str = r#"
+version = 1
+default_model = "m"
+
+[providers.mine]
+
+[models.m]
+provider = "mine"
+"#;
+
+    #[test]
+    fn load_with_overrides_merges_project_over_global() {
+        let project = r#"
+version = 1
+
+[providers.project]
+
+[models.m]
+provider = "project"
+"#;
+        let temp = TempDir::new();
+        let loader =
+            ConfigLoader::new(ConfigPaths::from_roots(None, Some(&temp.0.join("project"))));
+
+        let config = loader
+            .load_with_overrides(Some(OVERRIDE_GLOBAL), Some(project), &Environment::new())
+            .unwrap();
+
+        assert_eq!(config.active_model.as_deref(), Some("m"));
+        assert_eq!(config.active_provider.as_deref(), Some("project"));
+        assert_eq!(config.providers.len(), 2);
+    }
+
+    #[test]
+    fn load_with_overrides_rejects_an_active_provider_mismatch() {
+        let loader = ConfigLoader::new(ConfigPaths::from_roots(None, Some(Path::new("project"))));
+        let environment = Environment::from([("LOOM_PROVIDER".into(), "other".into())]);
+        let error = loader
+            .load_with_overrides(Some(OVERRIDE_GLOBAL), None, &environment)
+            .unwrap_err();
+        assert!(error.to_string().contains("does not match"));
     }
 }

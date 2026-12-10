@@ -46,6 +46,7 @@ serde_json = "1"
 semver = "1"
 thiserror = "2"
 toml = "1.2"
+toml_edit = "0.25.21"
 dotenvy = "0.15"
 rusqlite = { version = "0.43", features = ["bundled"] }
 walkdir = "2"
