@@ -18,6 +18,22 @@ use tokio_util::sync::CancellationToken;
 #[async_trait]
 pub trait TurnRunner: Send + Sync + 'static {
     async fn run_turn(&self, ctx: TurnContext, input: UserInput) -> Result<()>;
+
+    /// Jalankan satu tool secara langsung, tanpa model. Runner yang tidak
+    /// mendukung pemanggilan langsung mengembalikan error.
+    async fn run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()> {
+        let _ = (ctx, name, arguments);
+        Err(LoomError::Internal(
+            "direct tool invocation is not supported".into(),
+        ))
+    }
+
+    /// Nyalakan server MCP yang dikonfigurasi. `Ok(true)` bila tidak ada
+    /// kegagalan, atau bila tidak ada yang perlu dinyalakan.
+    async fn start_mcp(&self, ctx: TurnContext) -> Result<bool> {
+        let _ = ctx;
+        Ok(true)
+    }
 }
 
 /// Context received by the runner for one turn.
@@ -65,11 +81,18 @@ struct Running {
     task: JoinHandle<()>,
 }
 
+/// Pekerjaan yang menunggu giliran setelah turn/tool yang sedang berjalan.
+enum QueuedOp {
+    Input(UserInput),
+    Tool { name: String, arguments: String },
+    StartMcp,
+}
+
 async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, events: EventSink) {
     let approvals = ApprovalBroker::default();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<()>();
     let mut current: Option<Running> = None;
-    let mut queue: VecDeque<UserInput> = VecDeque::new();
+    let mut queue: VecDeque<QueuedOp> = VecDeque::new();
     let mut next_id: u64 = 1;
 
     loop {
@@ -81,7 +104,24 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                         current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
                         next_id += 1;
                     } else {
-                        queue.push_back(input);
+                        queue.push_back(QueuedOp::Input(input));
+                    }
+                }
+                Some(Op::RunTool { name, arguments }) => {
+                    if current.is_none() {
+                        current = Some(start_tool(
+                            &runner, &events, &approvals, &done_tx, next_id, name, arguments,
+                        ));
+                        next_id += 1;
+                    } else {
+                        queue.push_back(QueuedOp::Tool { name, arguments });
+                    }
+                }
+                Some(Op::StartMcp) => {
+                    if current.is_none() {
+                        current = Some(start_mcp(&runner, &events, &approvals, &done_tx));
+                    } else {
+                        queue.push_back(QueuedOp::StartMcp);
                     }
                 }
                 Some(Op::Interrupt) => {
@@ -96,9 +136,21 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
             },
             Some(()) = done_rx.recv() => {
                 current = None;
-                if let Some(input) = queue.pop_front() {
-                    current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
-                    next_id += 1;
+                match queue.pop_front() {
+                    Some(QueuedOp::Input(input)) => {
+                        current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
+                        next_id += 1;
+                    }
+                    Some(QueuedOp::Tool { name, arguments }) => {
+                        current = Some(start_tool(
+                            &runner, &events, &approvals, &done_tx, next_id, name, arguments,
+                        ));
+                        next_id += 1;
+                    }
+                    Some(QueuedOp::StartMcp) => {
+                        current = Some(start_mcp(&runner, &events, &approvals, &done_tx));
+                    }
+                    None => {}
                 }
             }
         }
@@ -134,25 +186,97 @@ fn start_turn<R: TurnRunner>(
     let task = tokio::spawn(async move {
         events.emit(Event::TurnStarted { turn_id });
         let result = runner.run_turn(ctx, input).await;
-        let reason = if token.is_cancelled() {
-            FinishReason::Interrupted
-        } else {
-            match result {
-                Ok(()) => FinishReason::Completed,
-                Err(LoomError::Cancelled) => FinishReason::Interrupted,
-                Err(e) => {
-                    events.emit(Event::Error {
-                        message: e.to_string(),
-                    });
-                    FinishReason::Failed
-                }
-            }
-        };
+        let reason = finish_reason(&events, result, token.is_cancelled());
         events.emit(Event::TurnFinished { turn_id, reason });
         let _ = done.send(());
     });
 
     Running { cancel, task }
+}
+
+fn start_tool<R: TurnRunner>(
+    runner: &Arc<R>,
+    events: &EventSink,
+    approvals: &ApprovalBroker,
+    done: &mpsc::UnboundedSender<()>,
+    turn_id: u64,
+    name: String,
+    arguments: String,
+) -> Running {
+    let cancel = CancellationToken::new();
+    let ctx = TurnContext {
+        turn_id,
+        events: events.clone(),
+        cancel: cancel.clone(),
+        approvals: approvals.clone(),
+    };
+    let runner = Arc::clone(runner);
+    let events = events.clone();
+    let done = done.clone();
+    let token = cancel.clone();
+
+    let task = tokio::spawn(async move {
+        events.emit(Event::TurnStarted { turn_id });
+        let result = runner.run_tool(ctx, name, arguments).await;
+        let reason = finish_reason(&events, result, token.is_cancelled());
+        events.emit(Event::TurnFinished { turn_id, reason });
+        let _ = done.send(());
+    });
+
+    Running { cancel, task }
+}
+
+fn start_mcp<R: TurnRunner>(
+    runner: &Arc<R>,
+    events: &EventSink,
+    approvals: &ApprovalBroker,
+    done: &mpsc::UnboundedSender<()>,
+) -> Running {
+    let cancel = CancellationToken::new();
+    // StartMcp bukan turn; turn_id 0 menandai konteks tanpa turn model.
+    let ctx = TurnContext {
+        turn_id: 0,
+        events: events.clone(),
+        cancel: cancel.clone(),
+        approvals: approvals.clone(),
+    };
+    let runner = Arc::clone(runner);
+    let events = events.clone();
+    let done = done.clone();
+    let token = cancel.clone();
+
+    let task = tokio::spawn(async move {
+        let ok = match runner.start_mcp(ctx).await {
+            Ok(ok) => ok && !token.is_cancelled(),
+            Err(LoomError::Cancelled) => false,
+            Err(error) => {
+                events.emit(Event::Error {
+                    message: error.to_string(),
+                });
+                false
+            }
+        };
+        events.emit(Event::McpStartFinished { ok });
+        let _ = done.send(());
+    });
+
+    Running { cancel, task }
+}
+
+fn finish_reason(events: &EventSink, result: Result<()>, cancelled: bool) -> FinishReason {
+    if cancelled {
+        return FinishReason::Interrupted;
+    }
+    match result {
+        Ok(()) => FinishReason::Completed,
+        Err(LoomError::Cancelled) => FinishReason::Interrupted,
+        Err(error) => {
+            events.emit(Event::Error {
+                message: error.to_string(),
+            });
+            FinishReason::Failed
+        }
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +290,8 @@ mod tests {
         WaitForCancel,
         AskApproval,
         Fail,
+        RunTool,
+        StartMcp,
     }
 
     struct MockRunner(Mode);
@@ -209,7 +335,22 @@ mod tests {
                     Ok(())
                 }
                 Mode::Fail => Err(LoomError::Provider("broken".into())),
+                Mode::RunTool | Mode::StartMcp => Ok(()),
             }
+        }
+
+        async fn run_tool(&self, ctx: TurnContext, name: String, _arguments: String) -> Result<()> {
+            ctx.events.emit(Event::ToolOutput {
+                turn_id: ctx.turn_id,
+                call_id: "direct".into(),
+                text: format!("ran {name}"),
+                truncated: false,
+            });
+            Ok(())
+        }
+
+        async fn start_mcp(&self, _ctx: TurnContext) -> Result<bool> {
+            Ok(true)
         }
     }
 
@@ -323,6 +464,43 @@ mod tests {
         h.submit(Op::UserInput(UserInput::text("x"))).await.unwrap();
         wait_for(&mut rx, |e| matches!(e, Event::Error { .. })).await;
         wait_for(&mut rx, finished(1, FinishReason::Failed)).await;
+    }
+
+    #[tokio::test]
+    async fn direct_tool_op_runs_runner_and_finishes_turn() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::RunTool)));
+        let mut rx = h.subscribe();
+        h.submit(Op::RunTool {
+            name: "read".into(),
+            arguments: "{}".into(),
+        })
+        .await
+        .unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::TurnStarted { .. })).await;
+        let output = wait_for(&mut rx, |e| matches!(e, Event::ToolOutput { .. })).await;
+        assert_eq!(
+            output,
+            Event::ToolOutput {
+                turn_id: 1,
+                call_id: "direct".into(),
+                text: "ran read".into(),
+                truncated: false,
+            }
+        );
+        wait_for(&mut rx, finished(1, FinishReason::Completed)).await;
+    }
+
+    #[tokio::test]
+    async fn start_mcp_emits_only_mcp_finished() {
+        let h = spawn_session(Arc::new(MockRunner(Mode::StartMcp)));
+        let mut rx = h.subscribe();
+        h.submit(Op::StartMcp).await.unwrap();
+        let ev = wait_for(&mut rx, |e| matches!(e, Event::McpStartFinished { .. })).await;
+        assert_eq!(ev, Event::McpStartFinished { ok: true });
+        assert!(
+            rx.try_recv().is_err(),
+            "no turn events expected for MCP startup"
+        );
     }
 
     #[tokio::test]
