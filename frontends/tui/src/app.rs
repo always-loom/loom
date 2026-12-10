@@ -8,8 +8,9 @@ use crate::{
     keymap::{self, KeyAction},
     markdown_render::render_markdown,
     mentions,
-    model_picker::{ModelPickerAction, ModelPickerState},
+    model_picker::{ModelPickerAction, ModelPickerState, ADD_MODEL_ENTRY},
     paste::PasteBuffer,
+    provider_dialog::{ProviderDialog, ProviderDialogAction},
     scroll::ScrollState,
     selection::{ScreenMap, Selection, TextPosition},
     session_picker::{SessionPickerAction, SessionPickerState},
@@ -20,7 +21,10 @@ use crate::{
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use loom_core::{BuiltinCommand, Invocable, InvocableKind, SubmitKey, TuiConfig};
+use loom_core::{
+    BuiltinCommand, DiscoveredModel, Invocable, InvocableKind, ModelMetadata, ProviderChoice,
+    SubmitKey, TuiConfig,
+};
 use loom_protocol::{
     attachment::Attachment,
     event::{Event, FinishReason},
@@ -62,20 +66,26 @@ pub enum AppAction {
     PasteFromClipboard,
     PasteImage,
     SwitchModel(String),
+    AddModel,
+    Provider(ProviderDialogAction),
     ResumeSession(String),
     Quit,
 }
 
 /// Command yang hanya ada di TUI dan tidak melewati `Core`.
 pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
+    ("compact", "Summarize older conversation history"),
     ("copy", "Copy the last assistant response"),
+    ("cost", "Show session token usage and estimated cost"),
     ("doctor", "Show workspace and configuration diagnostics"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
     ("paste-image", "Paste an image from the clipboard"),
+    ("provider", "Add a provider endpoint and detect its models"),
     ("resume", "Resume a saved session"),
     ("save-copy", "Copy the session transcript"),
     ("sessions", "List saved sessions"),
+    ("usage", "Show session token usage and estimated cost"),
 ];
 
 /// Nama command TUI yang harus menang atas builtin/tool/MCP/skill bernama sama.
@@ -185,6 +195,8 @@ pub struct App {
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
     session_picker: Option<SessionPickerState>,
+    provider_dialog: Option<ProviderDialog>,
+    provider_request_id: u64,
     messages: Vec<ChatMessage>,
     status: StatusBar,
     scroll: ScrollState,
@@ -224,6 +236,8 @@ impl App {
             mcp_start_requested: false,
             model_picker: None,
             session_picker: None,
+            provider_dialog: None,
+            provider_request_id: 0,
             messages: Vec::new(),
             status: StatusBar::default(),
             scroll: ScrollState::new(),
@@ -258,6 +272,12 @@ impl App {
     ) -> AppAction {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return AppAction::None;
+        }
+        if self.provider_dialog.is_some() {
+            let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
+                return AppAction::None;
+            };
+            return self.handle_provider_dialog_key(action);
         }
 
         let is_ctrl_c =
@@ -577,7 +597,11 @@ impl App {
             ModelPickerAction::None => AppAction::None,
             ModelPickerAction::Select(model) => {
                 self.model_picker = None;
-                AppAction::SwitchModel(model)
+                if model == ADD_MODEL_ENTRY {
+                    AppAction::AddModel
+                } else {
+                    AppAction::SwitchModel(model)
+                }
             }
             ModelPickerAction::Cancel => {
                 self.model_picker = None;
@@ -672,6 +696,92 @@ impl App {
             return;
         }
         self.session_picker = Some(SessionPickerState::new(sessions));
+    }
+
+    fn handle_provider_dialog_key(&mut self, action: KeyAction) -> AppAction {
+        let Some(dialog) = self.provider_dialog.as_mut() else {
+            return AppAction::None;
+        };
+        let outcome = dialog.handle_key(action);
+        match outcome {
+            ProviderDialogAction::Cancel => {
+                self.provider_dialog = None;
+                AppAction::None
+            }
+            ProviderDialogAction::None => AppAction::None,
+            other => AppAction::Provider(other),
+        }
+    }
+
+    pub fn provider_dialog_active(&self) -> bool {
+        self.provider_dialog.is_some()
+    }
+
+    pub fn provider_dialog_insert_text(&mut self, text: &str) {
+        if let Some(dialog) = self.provider_dialog.as_mut() {
+            dialog.insert_text(text);
+        }
+    }
+
+    pub fn open_add_provider(&mut self) {
+        self.model_picker = None;
+        self.session_picker = None;
+        self.provider_dialog = Some(ProviderDialog::new_add_provider());
+    }
+
+    pub fn open_add_model(&mut self, providers: Vec<ProviderChoice>) {
+        self.model_picker = None;
+        self.session_picker = None;
+        if providers.is_empty() {
+            self.input_error("No providers are configured.".into());
+            return;
+        }
+        self.provider_dialog = Some(ProviderDialog::new_add_model(providers));
+    }
+
+    pub fn provider_detection_started(&mut self) -> u64 {
+        self.provider_request_id = self.provider_request_id.wrapping_add(1);
+        self.provider_request_id
+    }
+
+    pub fn provider_task_finished(
+        &mut self,
+        request_id: u64,
+        result: std::result::Result<Vec<DiscoveredModel>, String>,
+    ) {
+        if request_id != self.provider_request_id {
+            return;
+        }
+        let Some(dialog) = self.provider_dialog.as_mut() else {
+            return;
+        };
+        match result {
+            Ok(models) => dialog.show_discovered_models(models),
+            Err(message) => dialog.show_detection_error(message),
+        }
+    }
+
+    pub fn provider_selected_metadata(&self) -> ModelMetadata {
+        self.provider_dialog
+            .as_ref()
+            .map(ProviderDialog::selected_metadata)
+            .unwrap_or_default()
+    }
+
+    pub fn provider_saved(&mut self, model: &str) {
+        self.provider_dialog = None;
+        self.push_notice(format!("Added model {model}."));
+    }
+
+    pub fn provider_save_failed(&mut self, message: String) {
+        if let Some(dialog) = self.provider_dialog.as_mut() {
+            dialog.save_failed(message);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn close_provider_dialog(&mut self) {
+        self.provider_dialog = None;
     }
 
     pub fn model_switched(&mut self, model: &str) {
@@ -951,6 +1061,15 @@ impl App {
                 self.push_notice(text);
             }
             Event::McpStartFinished { .. } => {}
+            Event::Compacted { before, after } => {
+                if before == after {
+                    self.push_notice(format!("History is already compact ({before} messages)."));
+                } else {
+                    self.push_notice(format!(
+                        "Compacted history from {before} to {after} messages."
+                    ));
+                }
+            }
             Event::Usage { usage, .. } => self.status.add_usage(&usage),
             Event::ProviderFallback {
                 from_model,
@@ -1119,12 +1238,21 @@ impl App {
             );
         }
         if let Some(picker) = &self.model_picker {
+            let visible = picker.visible_models();
+            let hint = if picker.query().is_empty() {
+                "Type to filter · ↑↓ select · Enter switch · Esc cancel".to_owned()
+            } else {
+                format!(
+                    "Filter: {} · ↑↓ select · Enter switch · Esc cancel",
+                    picker.query()
+                )
+            };
             dialogs::render_list(
                 frame,
                 frame.area(),
                 "Model",
-                "↑↓ select · Enter switch · Esc cancel",
-                picker.models(),
+                &hint,
+                &visible,
                 picker.selected(),
                 &theme,
             );
@@ -1140,6 +1268,9 @@ impl App {
                 picker.selected(),
                 &theme,
             );
+        }
+        if let Some(dialog) = &self.provider_dialog {
+            dialog.render(frame, frame.area(), &theme);
         }
     }
 
@@ -1858,7 +1989,7 @@ mod tests {
     fn model_picker_selects_and_cancel_keeps_the_input_untouched() {
         let mut app = App::new();
         app.open_model_picker(vec!["alpha".into(), "beta".into()], "alpha");
-        type_text(&mut app, "ignored");
+        type_text(&mut app, "a");
         assert_eq!(app.input.text(), "");
         assert_eq!(app.handle_key(key(KeyCode::Down)), AppAction::None);
         assert_eq!(
@@ -1982,5 +2113,49 @@ mod tests {
             .collect();
         assert!(displayed.contains("END-OF-NOTE"));
         assert!(app.pending_approval.as_ref().unwrap().scroll > 0);
+    }
+
+    #[test]
+    fn provider_command_opens_the_dialog() {
+        let mut app = App::new();
+        app.open_add_provider();
+        assert!(app.provider_dialog_active());
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), AppAction::None);
+        assert!(!app.provider_dialog_active());
+    }
+
+    #[test]
+    fn model_picker_offers_add_model_and_returns_the_add_action() {
+        let mut app = App::new();
+        app.open_model_picker(vec!["alpha".into(), ADD_MODEL_ENTRY.into()], "alpha");
+        assert_eq!(app.handle_key(key(KeyCode::Down)), AppAction::None);
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), AppAction::AddModel);
+    }
+
+    #[test]
+    fn add_model_dialog_requires_at_least_one_saved_provider() {
+        let mut app = App::new();
+        app.open_add_model(Vec::new());
+        assert!(!app.provider_dialog_active());
+    }
+
+    #[test]
+    fn stale_discovery_results_are_ignored() {
+        let mut app = App::new();
+        app.open_add_provider();
+        let first = app.provider_detection_started();
+        app.close_provider_dialog();
+        app.open_add_provider();
+        let second = app.provider_detection_started();
+        assert_ne!(first, second);
+        app.provider_task_finished(
+            first,
+            Ok(vec![DiscoveredModel {
+                id: "old".into(),
+                ..Default::default()
+            }]),
+        );
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), AppAction::None);
+        assert!(!app.provider_dialog_active());
     }
 }

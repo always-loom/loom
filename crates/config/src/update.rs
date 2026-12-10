@@ -23,6 +23,16 @@ pub enum CredentialFields<'a> {
     Environment(&'a str),
 }
 
+/// Metadata opsional model yang terdeteksi saat setup/tambah model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelMetadata {
+    pub context_window: Option<u32>,
+    pub max_output: Option<u32>,
+    pub supports_images: Option<bool>,
+    pub supports_pdf: Option<bool>,
+    pub supports_tools: Option<bool>,
+}
+
 /// Perubahan provider yang direncanakan untuk satu file config.
 pub struct ProviderUpdate<'a> {
     pub id: &'a str,
@@ -36,6 +46,15 @@ pub struct ProviderUpdate<'a> {
 /// `None` membuat dokumen baru; `Some` mempertahankan komentar, urutan, dan tabel
 /// lain yang sudah ada.
 pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> Result<String> {
+    apply_provider_with_metadata(source, update, &ModelMetadata::default())
+}
+
+/// Varian [`apply_provider`] yang juga mengisi metadata model bila tersedia.
+pub fn apply_provider_with_metadata(
+    source: Option<&str>,
+    update: &ProviderUpdate<'_>,
+    metadata: &ModelMetadata,
+) -> Result<String> {
     let mut document = match source {
         Some(source) => parse(source)?,
         None => {
@@ -86,7 +105,7 @@ pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> Resu
     let models = section_entry(document.as_table_mut(), "models")?;
     match models.get_mut(update.model) {
         Some(item) => require_model_owner(item, update.id, update.model)?,
-        None => insert_model(models, update.id, update.model),
+        None => insert_model(models, update.id, update.model, metadata),
     }
 
     Ok(document.to_string())
@@ -94,6 +113,16 @@ pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> Resu
 
 /// Tambahkan `[models."<model>"]` tanpa mengubah `default_model`.
 pub fn apply_model(source: &str, provider: &str, model: &str) -> Result<String> {
+    apply_model_with_metadata(source, provider, model, &ModelMetadata::default())
+}
+
+/// Varian [`apply_model`] yang juga mengisi metadata model bila tersedia.
+pub fn apply_model_with_metadata(
+    source: &str,
+    provider: &str,
+    model: &str,
+    metadata: &ModelMetadata,
+) -> Result<String> {
     let mut document = parse(source)?;
     if let Some(models) = document.as_table_mut().get_mut("models") {
         let models = models
@@ -108,7 +137,93 @@ pub fn apply_model(source: &str, provider: &str, model: &str) -> Result<String> 
     }
 
     let models = section_entry(document.as_table_mut(), "models")?;
-    insert_model(models, provider, model);
+    insert_model(models, provider, model, metadata);
+    Ok(document.to_string())
+}
+
+/// Hapus `[providers.<provider_id>]` beserta model yang merujuknya dari dokumen.
+pub fn remove_provider(source: &str, provider_id: &str) -> Result<String> {
+    let mut document = parse(source)?;
+    let removed = document
+        .as_table_mut()
+        .get_mut("providers")
+        .and_then(Item::as_table_mut)
+        .and_then(|providers| providers.remove(provider_id))
+        .is_some();
+    if !removed {
+        return Err(LoomError::Config(format!(
+            "provider '{provider_id}' was not found in this configuration file"
+        )));
+    }
+    let mut removed_models = Vec::new();
+    if let Some(models) = document
+        .as_table_mut()
+        .get_mut("models")
+        .and_then(Item::as_table_mut)
+    {
+        let keys: Vec<String> = models
+            .iter()
+            .filter_map(|(key, item)| {
+                let owner = item.as_table()?.get("provider")?.as_str()?;
+                (owner == provider_id).then(|| key.to_owned())
+            })
+            .collect();
+        for key in keys {
+            models.remove(&key);
+            removed_models.push(key);
+        }
+    }
+    if document
+        .as_table()
+        .get("default_model")
+        .and_then(Item::as_str)
+        .is_some_and(|default| removed_models.iter().any(|model| model == default))
+    {
+        document.as_table_mut().remove("default_model");
+    }
+    Ok(document.to_string())
+}
+
+/// Hapus `[models."<model>"]` dari dokumen; kosongkan `default_model` bila menunjuk model itu.
+pub fn remove_model(source: &str, model: &str) -> Result<String> {
+    let mut document = parse(source)?;
+    let removed = document
+        .as_table_mut()
+        .get_mut("models")
+        .and_then(Item::as_table_mut)
+        .and_then(|models| models.remove(model))
+        .is_some();
+    if !removed {
+        return Err(LoomError::Config(format!(
+            "model '{model}' was not found in this configuration file"
+        )));
+    }
+    if document
+        .as_table()
+        .get("default_model")
+        .and_then(Item::as_str)
+        == Some(model)
+    {
+        document.as_table_mut().remove("default_model");
+    }
+    Ok(document.to_string())
+}
+
+/// Atur `default_model` pada dokumen TOML.
+pub fn set_default_model(source: Option<&str>, model: &str) -> Result<String> {
+    let mut document = match source {
+        Some(source) => parse(source)?,
+        None => {
+            let mut document = DocumentMut::new();
+            document
+                .as_table_mut()
+                .insert("version", value(i64::from(CURRENT_CONFIG_VERSION)));
+            document
+        }
+    };
+    document
+        .as_table_mut()
+        .insert("default_model", value(model));
     Ok(document.to_string())
 }
 
@@ -227,9 +342,24 @@ fn require_model_owner(item: &mut Item, provider: &str, model: &str) -> Result<(
     Ok(())
 }
 
-fn insert_model(models: &mut Table, provider: &str, model: &str) {
+fn insert_model(models: &mut Table, provider: &str, model: &str, metadata: &ModelMetadata) {
     let mut entry = Table::new();
     entry.insert("provider", value(provider));
+    if let Some(context_window) = metadata.context_window {
+        entry.insert("context_window", value(i64::from(context_window)));
+    }
+    if let Some(max_output) = metadata.max_output {
+        entry.insert("max_output", value(i64::from(max_output)));
+    }
+    if let Some(supports_images) = metadata.supports_images {
+        entry.insert("supports_images", value(supports_images));
+    }
+    if let Some(supports_pdf) = metadata.supports_pdf {
+        entry.insert("supports_pdf", value(supports_pdf));
+    }
+    if let Some(supports_tools) = metadata.supports_tools {
+        entry.insert("supports_tools", value(supports_tools));
+    }
     models.insert_formatted(&quoted_key(model), Item::Table(entry));
 }
 
@@ -470,5 +600,49 @@ mod tests {
 
         let entries = fs::read_dir(path.parent().unwrap()).unwrap().count();
         assert_eq!(entries, 1);
+    }
+
+    #[test]
+    fn writes_model_metadata_and_handles_remove_and_default() {
+        let metadata = ModelMetadata {
+            context_window: Some(128_000),
+            max_output: Some(8192),
+            supports_images: Some(true),
+            supports_pdf: Some(false),
+            supports_tools: Some(true),
+        };
+        let written = apply_provider_with_metadata(
+            None,
+            &ProviderUpdate {
+                id: "custom-gw",
+                base_url: Some("https://gw.example/v1"),
+                credential: CredentialFields::Keyring,
+                model: "m1",
+            },
+            &metadata,
+        )
+        .unwrap();
+        assert!(written.contains("context_window = 128000"), "{written}");
+        assert!(written.contains("max_output = 8192"), "{written}");
+        assert!(written.contains("supports_images = true"), "{written}");
+
+        let with_second = apply_model(&written, "custom-gw", "m2").unwrap();
+        let switched = set_default_model(Some(&with_second), "m2").unwrap();
+        assert!(switched.contains("default_model = \"m2\""), "{switched}");
+
+        let removed_m2 = remove_model(&switched, "m2").unwrap();
+        assert!(!removed_m2.contains("default_model"), "{removed_m2}");
+        assert!(!removed_m2.contains("[models.\"m2\"]"), "{removed_m2}");
+        assert!(removed_m2.contains("[models.\"m1\"]"), "{removed_m2}");
+
+        let removed_provider = remove_provider(&removed_m2, "custom-gw").unwrap();
+        assert!(
+            !removed_provider.contains("[providers.custom-gw]"),
+            "{removed_provider}"
+        );
+        assert!(
+            !removed_provider.contains("[models.\"m1\"]"),
+            "{removed_provider}"
+        );
     }
 }

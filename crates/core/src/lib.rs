@@ -43,6 +43,8 @@ use loom_workspace::file_index::FileIndex;
 
 mod input;
 mod invocables;
+pub mod provider_setup;
+use provider_setup::{KeyStore, KeyringStore};
 use std::{
     collections::HashMap,
     fs,
@@ -61,11 +63,17 @@ pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
+pub use loom_config::schema::json_schema as config_json_schema;
 pub use loom_config::{keybinds::SubmitKey, TuiConfig};
 pub use loom_git as git;
 pub use loom_lsp as lsp;
 pub use loom_memory::store::MemoryNote;
+pub use loom_session::SessionCost;
 pub use loom_workspace::root::nearest_project as workspace_root_for;
+pub use provider_setup::{
+    AddProviderOutcome, AddProviderRequest, Credential, DiscoveredModel, DiscoveryTarget,
+    KeySource, ModelMetadata, Preset, ProviderChoice, PRESETS,
+};
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
@@ -74,6 +82,11 @@ static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
 pub struct Core {
     workspace_root: PathBuf,
     router: ModelRouter,
+    config: Config,
+    config_paths: ConfigPaths,
+    provider_override: Option<Arc<dyn LlmProvider>>,
+    environment: Environment,
+    key_store: Arc<dyn KeyStore>,
     tools: Arc<ToolRegistry>,
     skills: Arc<SkillIndex>,
     commands: Arc<CommandIndex>,
@@ -657,6 +670,128 @@ impl Core {
         self.router.model_ids()
     }
 
+    /// Provider tersimpan, urut berdasarkan ID, untuk dialog "Add model…".
+    pub fn configured_providers(&self) -> Vec<ProviderChoice> {
+        self.config
+            .providers
+            .iter()
+            .map(|(id, provider)| ProviderChoice {
+                id: id.clone(),
+                base_url: provider.base_url.clone(),
+            })
+            .collect()
+    }
+
+    /// Target deteksi model untuk provider tersimpan, memakai key yang tersimpan.
+    pub fn provider_discovery_target(
+        &self,
+        provider_id: &str,
+    ) -> Result<provider_setup::DiscoveryTarget> {
+        let mut config = self.config.clone();
+        if let Some(provider) = config.providers.get_mut(provider_id) {
+            if provider.api_key_keyring && provider.api_key().is_none() {
+                provider.set_resolved_keyring_key(self.key_store.load(provider_id)?);
+            }
+        }
+        provider_setup::target_for_saved(&config, provider_id)
+    }
+
+    /// Simpan provider baru + model pertama, lalu muat ulang router.
+    pub fn add_provider(
+        &mut self,
+        request: &AddProviderRequest,
+        model: &str,
+    ) -> Result<AddProviderOutcome> {
+        self.add_provider_with_metadata(request, model, &ModelMetadata::default())
+    }
+
+    /// Simpan provider baru + model pertama beserta metadata terdeteksi.
+    pub fn add_provider_with_metadata(
+        &mut self,
+        request: &AddProviderRequest,
+        model: &str,
+        metadata: &ModelMetadata,
+    ) -> Result<AddProviderOutcome> {
+        let outcome = provider_setup::install_provider_with_metadata(
+            &self.config_paths,
+            &self.environment,
+            request,
+            model,
+            metadata,
+            self.key_store.as_ref(),
+        )?;
+        self.reload_config()?;
+        Ok(outcome)
+    }
+
+    /// Tambahkan model ke provider tersimpan tanpa mengubah provider/default.
+    pub fn add_model_from_provider(&mut self, provider_id: &str, model: &str) -> Result<()> {
+        self.add_model_from_provider_with_metadata(provider_id, model, &ModelMetadata::default())
+    }
+
+    /// Tambahkan model ke provider tersimpan beserta metadata terdeteksi.
+    pub fn add_model_from_provider_with_metadata(
+        &mut self,
+        provider_id: &str,
+        model: &str,
+        metadata: &ModelMetadata,
+    ) -> Result<()> {
+        if self.provider_override.is_none()
+            && provider_setup::flavor_for_provider(provider_id)
+                != loom_provider::discovery::Flavor::Ollama
+        {
+            if let Some(provider) = self.config.providers.get(provider_id) {
+                let available = provider.api_key().is_some()
+                    || (provider.api_key_keyring && self.key_store.load(provider_id)?.is_some());
+                if !available {
+                    return Err(LoomError::Config(format!(
+                        "No API key available for provider '{provider_id}'; run `loom auth store {provider_id}` or set api_key_env"
+                    )));
+                }
+            }
+        }
+        provider_setup::install_model_with_metadata(
+            &self.config_paths,
+            &self.environment,
+            provider_id,
+            model,
+            metadata,
+        )?;
+        self.reload_config()
+    }
+
+    /// Ringkasan penggunaan token dan estimasi biaya sesi dari store SQLite.
+    pub async fn session_cost(&self, session_id: &str) -> Result<SessionCost> {
+        let store = Arc::clone(&self.store);
+        let catalog = self.router.catalog();
+        let id = session_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            store.session_cost(&id, &catalog).map_err(session_error)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+    }
+
+    /// Baca ulang config dari disk dan bangun ulang router model.
+    fn reload_config(&mut self) -> Result<()> {
+        let mut config =
+            ConfigLoader::new(self.config_paths.clone()).load_with_env(&self.environment)?;
+        if self.provider_override.is_none() {
+            let key_store = Arc::clone(&self.key_store);
+            loom_auth::api_keys::resolve_with(&mut config, |id| key_store.load(id))?;
+        }
+        let router = ModelRouter::from_config(&config, self.provider_override.clone())?;
+        if let Some(budget) = self.budget.as_mut() {
+            budget.catalog = router.catalog();
+        }
+        self.router = router;
+        self.config = config;
+        Ok(())
+    }
+
     /// List saved sessions in the current workspace, newest first.
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
         let store = Arc::clone(&self.store);
@@ -893,6 +1028,8 @@ pub struct CoreBuilder {
     store_override: Option<SessionStore>,
     sandbox_policy: SandboxPolicy,
     plugins: Vec<loom_plugin::Plugin>,
+    environment: Environment,
+    key_store: Arc<dyn KeyStore>,
 }
 
 impl CoreBuilder {
@@ -927,6 +1064,8 @@ impl CoreBuilder {
             store_override: None,
             sandbox_policy,
             plugins,
+            environment,
+            key_store: Arc::new(KeyringStore),
         })
     }
 
@@ -944,7 +1083,27 @@ impl CoreBuilder {
             store_override: None,
             sandbox_policy,
             plugins: Vec::new(),
+            environment: std::env::vars().collect(),
+            key_store: Arc::new(KeyringStore),
         }
+    }
+
+    /// Ganti lokasi file config (dipakai tes dan instalasi terisolasi).
+    pub fn with_config_paths(mut self, paths: ConfigPaths) -> Self {
+        self.config_paths = paths;
+        self
+    }
+
+    /// Ganti environment yang dipakai saat config dimuat ulang.
+    pub fn with_environment(mut self, environment: Environment) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// Ganti penyimpanan key (default: OS keyring).
+    pub fn with_key_store(mut self, store: Arc<dyn KeyStore>) -> Self {
+        self.key_store = store;
+        self
     }
 
     /// Add plugins to load into skills, commands, hooks, and MCP.
@@ -1363,7 +1522,8 @@ impl CoreBuilder {
 
     pub fn build(mut self) -> Result<Core> {
         if self.provider_override.is_none() {
-            loom_auth::api_keys::resolve_keyring(&mut self.config)?;
+            let key_store = Arc::clone(&self.key_store);
+            loom_auth::api_keys::resolve_with(&mut self.config, |id| key_store.load(id))?;
         }
         self.config.security.validate()?;
         let doctor_report = self.doctor_report();
@@ -1471,6 +1631,11 @@ impl CoreBuilder {
             file_index: Arc::new(FileIndex::new(workspace_root.clone())),
             workspace_root,
             router,
+            config: self.config,
+            config_paths: self.config_paths,
+            provider_override: self.provider_override,
+            environment: self.environment,
+            key_store: self.key_store,
             tools,
             skills,
             commands,
@@ -2078,5 +2243,101 @@ provider = "ollama"
                 && check.status == CheckStatus::Warning
                 && check.detail.contains("plain http")
         }));
+    }
+
+    #[test]
+    fn configured_providers_lists_ids_and_endpoints() {
+        let dir = TestDir::new();
+        let config = ConfigLoader::new(ConfigPaths::default())
+            .load_with_overrides(
+                Some(
+                    "version = 1\ndefault_model = \"m\"\n[providers.zeta]\nbase_url = \"https://zeta.example/v1\"\n[providers.alpha]\n[models.\"m\"]\nprovider = \"alpha\"\n",
+                ),
+                None,
+                &Environment::new(),
+            )
+            .unwrap();
+        let core = CoreBuilder::from_config(config, dir.path())
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+        assert_eq!(
+            core.configured_providers(),
+            vec![
+                ProviderChoice {
+                    id: "alpha".into(),
+                    base_url: None,
+                },
+                ProviderChoice {
+                    id: "zeta".into(),
+                    base_url: Some("https://zeta.example/v1".into()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reload_config_adds_new_models_to_the_router() {
+        let dir = TestDir::new();
+        let home = dir.path().join("home");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        let paths = ConfigPaths::from_roots(Some(&home), Some(&workspace));
+        fs::write(
+            paths.global_config.as_deref().unwrap(),
+            "version = 1\ndefault_model = \"one\"\n[providers.mock]\nbase_url = \"https://mock.example/v1\"\n[models.\"one\"]\nprovider = \"mock\"\n",
+        )
+        .unwrap();
+        let config = ConfigLoader::new(paths.clone())
+            .load_with_env(&Environment::new())
+            .unwrap();
+        let mut core = CoreBuilder::from_config(config, &workspace)
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_config_paths(paths.clone())
+            .with_environment(Environment::new())
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        fs::write(
+            paths.global_config.as_deref().unwrap(),
+            "version = 1\ndefault_model = \"one\"\n[providers.mock]\nbase_url = \"https://mock.example/v1\"\n[models.\"one\"]\nprovider = \"mock\"\n[models.\"two\"]\nprovider = \"mock\"\n",
+        )
+        .unwrap();
+        core.reload_config().unwrap();
+        let models = core.available_models();
+        assert!(models.contains(&"one".to_owned()), "{models:?}");
+        assert!(models.contains(&"two".to_owned()), "{models:?}");
+    }
+
+    #[test]
+    fn add_model_from_provider_writes_the_project_layer_and_reloads() {
+        let dir = TestDir::new();
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let paths = ConfigPaths::from_roots(None, Some(&workspace));
+        fs::write(
+            paths.project_config.as_deref().unwrap(),
+            "version = 1\ndefault_model = \"one\"\n[providers.mock]\nbase_url = \"https://mock.example/v1\"\n[models.\"one\"]\nprovider = \"mock\"\n",
+        )
+        .unwrap();
+        let config = ConfigLoader::new(paths.clone())
+            .load_with_env(&Environment::new())
+            .unwrap();
+        let mut core = CoreBuilder::from_config(config, &workspace)
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_config_paths(paths.clone())
+            .with_environment(Environment::new())
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        core.add_model_from_provider("mock", "two").unwrap();
+        let written = fs::read_to_string(paths.project_config.as_deref().unwrap()).unwrap();
+        assert!(written.contains("[models.\"two\"]"), "{written}");
+        assert!(written.contains("default_model = \"one\""), "{written}");
+        assert!(core.available_models().contains(&"two".to_owned()));
     }
 }

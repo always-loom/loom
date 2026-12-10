@@ -132,7 +132,10 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Salin balasan terakhir | `/copy` | |
 | Pilih kata / baris | klik 2x / 3x | |
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
-| Picker model | `/model`, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif |
+| Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
+| Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
+| Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
+| Pemakaian & biaya | `/usage`, `/cost` | menampilkan jumlah turn, token, cache, dan estimasi USD sesi aktif |
 | Picker sesi / resume | `/resume`, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan |
 | Picker `/` | `/` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | command, tool, MCP, dan skill; `Enter` menyisipkan `/nama ` |
 | Picker `@` | `@` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | file workspace dan skill; skill disisipkan sebagai `@skill:nama ` |

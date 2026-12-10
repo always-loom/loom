@@ -12,6 +12,7 @@ mod markdown_render;
 mod mentions;
 mod model_picker;
 mod paste;
+mod provider_dialog;
 mod scroll;
 mod selection;
 mod session_picker;
@@ -33,22 +34,31 @@ use crossterm::{
     },
 };
 use futures_util::StreamExt;
-use loom_core::{CoreBuilder, InputAction};
+use loom_core::{CoreBuilder, Credential, DiscoveredModel, InputAction};
 use loom_protocol::{
     event::Event,
     op::{Op, UserInput},
     LoomError, Result,
 };
+use provider_dialog::ProviderDialogAction;
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::{
     io::{self, Stdout},
     time::{Duration, Instant},
 };
-use tokio::{sync::broadcast, time::MissedTickBehavior};
+use tokio::{
+    sync::{broadcast, mpsc},
+    time::MissedTickBehavior,
+};
+
+struct ProviderTaskResult {
+    request_id: u64,
+    result: std::result::Result<Vec<DiscoveredModel>, String>,
+}
 
 /// Jalankan antarmuka terminal interaktif pada runtime yang aktif.
 pub async fn run() -> Result<()> {
-    let core = CoreBuilder::discover()?.build()?;
+    let mut core = CoreBuilder::discover()?.build()?;
     let mut session = core.new_session(None).await?;
     let mut events = session.handle().subscribe();
     let bracketed_paste = core.bracketed_paste_supported();
@@ -58,7 +68,7 @@ pub async fn run() -> Result<()> {
     let loop_result = run_loop(
         &mut terminal.terminal,
         &mut app,
-        &core,
+        &mut core,
         &mut session,
         &mut events,
         bracketed_paste,
@@ -76,7 +86,7 @@ pub async fn run() -> Result<()> {
 async fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
-    core: &loom_core::Core,
+    core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     bracketed_paste: bool,
@@ -86,6 +96,7 @@ async fn run_loop(
     let mut input_events = EventStream::new();
     let start_time = Instant::now();
     let mut normalizer = core.input_normalizer(bracketed_paste);
+    let (provider_tx, mut provider_rx) = mpsc::unbounded_channel::<ProviderTaskResult>();
 
     while !app.should_quit() {
         terminal
@@ -93,6 +104,11 @@ async fn run_loop(
             .map_err(|error| LoomError::Internal(format!("failed to draw TUI: {error}")))?;
 
         tokio::select! {
+            result = provider_rx.recv() => {
+                if let Some(result) = result {
+                    app.provider_task_finished(result.request_id, result.result);
+                }
+            }
             event = events.recv() => match event {
                 Ok(event) => {
                     let refresh_commands = matches!(event, Event::McpStartFinished { .. });
@@ -116,7 +132,7 @@ async fn run_loop(
             input = input_events.next() => match input {
                 Some(Ok(event)) => {
                     let actions = normalizer.process(event, start_time.elapsed());
-                    dispatch_input_actions(actions, app, core, session, events).await?;
+                    dispatch_input_actions(actions, app, core, session, events, &provider_tx).await?;
                 }
                 Some(Err(error)) => {
                     return Err(LoomError::Internal(format!(
@@ -132,7 +148,7 @@ async fn run_loop(
             _ = ticker.tick() => {
                 app.tick();
                 let actions = normalizer.flush(start_time.elapsed());
-                dispatch_input_actions(actions, app, core, session, events).await?;
+                dispatch_input_actions(actions, app, core, session, events, &provider_tx).await?;
             }
         }
     }
@@ -142,35 +158,45 @@ async fn run_loop(
 async fn dispatch_input_actions(
     actions: Vec<InputAction>,
     app: &mut App,
-    core: &loom_core::Core,
+    core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
+    provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
 ) -> Result<()> {
     for action in actions {
         match action {
             InputAction::Key(key) => {
-                if key.code == KeyCode::Char('@')
+                if !app.provider_dialog_active()
+                    && key.code == KeyCode::Char('@')
                     && core.should_open_file_picker(app.char_before_cursor())
                 {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::File);
-                    dispatch_action(action, app, core, session, events).await?;
-                } else if key.code == KeyCode::Char('/')
+                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                } else if !app.provider_dialog_active()
+                    && key.code == KeyCode::Char('/')
                     && core.should_open_command_picker(app.char_before_cursor())
                 {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::Command);
-                    dispatch_action(action, app, core, session, events).await?;
+                    dispatch_action(action, app, core, session, events, provider_results).await?;
                 } else {
                     let action = app.handle_key(key);
-                    dispatch_action(action, app, core, session, events).await?;
+                    dispatch_action(action, app, core, session, events, provider_results).await?;
                 }
             }
             InputAction::Paste(text) => {
-                let text = core.resolve_pasted_paths(&text).unwrap_or(text);
-                app.insert_paste(&text);
+                if app.provider_dialog_active() {
+                    let cleaned = text.replace(['\r', '\n'], "");
+                    app.provider_dialog_insert_text(&cleaned);
+                } else {
+                    let text = core.resolve_pasted_paths(&text).unwrap_or(text);
+                    app.insert_paste(&text);
+                }
             }
             InputAction::Mouse(mouse) => {
-                let action = app.handle_mouse(mouse);
-                dispatch_action(action, app, core, session, events).await?;
+                if !app.provider_dialog_active() {
+                    let action = app.handle_mouse(mouse);
+                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                }
             }
         }
     }
@@ -180,9 +206,10 @@ async fn dispatch_input_actions(
 async fn dispatch_action(
     action: AppAction,
     app: &mut App,
-    core: &loom_core::Core,
+    core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
+    provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
 ) -> Result<()> {
     match action {
         AppAction::None => {}
@@ -383,17 +410,70 @@ async fn dispatch_action(
         AppAction::PasteFromClipboard => clipboard_bridge::paste(false, app, core, session),
         AppAction::PasteImage => clipboard_bridge::paste(true, app, core, session),
         AppAction::SwitchModel(model) => {
-            let session_id = session.session_id().to_owned();
-            match core.session_with_model(&session_id, &model).await {
-                Ok(new_session) => {
-                    let _ = session.handle().submit(Op::Shutdown).await;
-                    *session = new_session;
-                    *events = session.handle().subscribe();
-                    app.model_switched(&model);
-                }
-                Err(error) => app.input_error(format!("Could not switch model: {error}")),
-            }
+            switch_model(core, app, session, events, &model).await?;
         }
+        AppAction::AddModel => {
+            app.open_add_model(core.configured_providers());
+        }
+        AppAction::Provider(action) => match action {
+            ProviderDialogAction::DiscoverProvider { request } => {
+                let request_id = app.provider_detection_started();
+                let key = match &request.credential {
+                    Credential::Key(key) => Some(key.clone()),
+                    _ => None,
+                };
+                let target = loom_core::provider_setup::target_for_request(&request, key);
+                let sender = provider_results.clone();
+                tokio::spawn(async move {
+                    let result = loom_core::provider_setup::discover_target_details(target)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = sender.send(ProviderTaskResult { request_id, result });
+                });
+            }
+            ProviderDialogAction::DiscoverSaved { provider_id } => {
+                match core.provider_discovery_target(&provider_id) {
+                    Ok(target) => {
+                        let request_id = app.provider_detection_started();
+                        let sender = provider_results.clone();
+                        tokio::spawn(async move {
+                            let result = loom_core::provider_setup::discover_target_details(target)
+                                .await
+                                .map_err(|error| error.to_string());
+                            let _ = sender.send(ProviderTaskResult { request_id, result });
+                        });
+                    }
+                    Err(error) => {
+                        let request_id = app.provider_detection_started();
+                        app.provider_task_finished(request_id, Err(error.to_string()));
+                    }
+                }
+            }
+            ProviderDialogAction::SaveProvider { request, model } => {
+                let metadata = app.provider_selected_metadata();
+                match core.add_provider_with_metadata(&request, &model, &metadata) {
+                    Ok(outcome) => {
+                        app.provider_saved(&model);
+                        for warning in &outcome.warnings {
+                            app.push_notice(warning.clone());
+                        }
+                        switch_model(core, app, session, events, &model).await?;
+                    }
+                    Err(error) => app.provider_save_failed(error.to_string()),
+                }
+            }
+            ProviderDialogAction::SaveModel { provider_id, model } => {
+                let metadata = app.provider_selected_metadata();
+                match core.add_model_from_provider_with_metadata(&provider_id, &model, &metadata) {
+                    Ok(()) => {
+                        app.provider_saved(&model);
+                        switch_model(core, app, session, events, &model).await?;
+                    }
+                    Err(error) => app.provider_save_failed(error.to_string()),
+                }
+            }
+            ProviderDialogAction::None | ProviderDialogAction::Cancel => {}
+        },
         AppAction::ResumeSession(session_id) => match core.resume_session(&session_id).await {
             Ok(resumed) => {
                 let _ = session.handle().submit(Op::Shutdown).await;
@@ -417,16 +497,61 @@ async fn run_tui_command(
     session: &mut loom_core::CoreSession,
 ) -> Result<()> {
     match command {
+        "compact" => {
+            session.handle().submit(Op::Compact).await?;
+        }
+        "usage" | "cost" => match core.session_cost(session.session_id()).await {
+            Ok(cost) => {
+                let usd = cost
+                    .estimated_usd
+                    .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
+                app.push_notice(format!(
+                    "Session usage ({} turn(s)): in {} / out {} tokens, cache read {} / write {}, estimated cost {}.",
+                    cost.records,
+                    cost.usage.input_tokens,
+                    cost.usage.output_tokens,
+                    cost.usage.cache_read_tokens,
+                    cost.usage.cache_write_tokens,
+                    usd,
+                ));
+            }
+            Err(error) => app.input_error(format!("Could not read session usage: {error}")),
+        },
         "copy" => clipboard_bridge::copy_last(app, core),
         "save-copy" => clipboard_bridge::save(app, core),
         "paste-image" => clipboard_bridge::paste(true, app, core, session),
         "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
-        "model" | "models" => app.open_model_picker(core.available_models(), session.model_id()),
+        "model" | "models" => {
+            let mut models = core.available_models();
+            models.push(model_picker::ADD_MODEL_ENTRY.into());
+            app.open_model_picker(models, session.model_id());
+        }
+        "provider" => app.open_add_provider(),
         "resume" | "sessions" => match core.list_sessions().await {
             Ok(sessions) => app.open_session_picker(sessions),
             Err(error) => app.input_error(format!("Could not list sessions: {error}")),
         },
         _ => {}
+    }
+    Ok(())
+}
+
+async fn switch_model(
+    core: &mut loom_core::Core,
+    app: &mut App,
+    session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+    model: &str,
+) -> Result<()> {
+    let session_id = session.session_id().to_owned();
+    match core.session_with_model(&session_id, model).await {
+        Ok(new_session) => {
+            let _ = session.handle().submit(Op::Shutdown).await;
+            *session = new_session;
+            *events = session.handle().subscribe();
+            app.model_switched(model);
+        }
+        Err(error) => app.input_error(format!("Could not switch model: {error}")),
     }
     Ok(())
 }

@@ -145,8 +145,11 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - Deteksi secret diperluas, audit metadata tool dan anggaran per sesi sudah terhubung. `just check` dan `just platforms` lulus dari Linux. Menunggu CI native tiga OS.
 - [x] 4.6 `lsp`, `git`, `auth` (keyring/OAuth), `logging` (tracing + redaksi), `workspace` (watcher, ignore)
   - CLI LSP dan Git, tool LSP opsional, keyring OS, OAuth device flow, logging dengan redaksi, dan invalidasi indeks workspace sudah tersedia. Uji native macOS/Windows menunggu CI.
-- [x] 4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)
+- [x] **4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)**
   - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
+- [x] **4.8 setup provider & deteksi model (`provider/discovery`, `config/update`, `core/provider_setup`, `loom provider add`, TUI `/provider` & `/model → Add model…`)**
+  - `loom setup`, `loom provider add`, dan perintah TUI `/provider` / `/model → Add model…` mendeteksi daftar model dari endpoint, memvalidasi config gabungan sebelum menulis atomik dengan `toml_edit`, menyimpan API key hanya di keyring atau `api_key_env`, dan memuat ulang router di memori tanpa restart sesi TUI.
+  - Batas: proxy yang hanya berbicara protokol Anthropic tidak didukung alur Custom (tetap manual di TOML), dan paginasi katalog model di atas 1000 entri belum diikuti.
 
 ## Fase 5 — Rilis & kualitas
 - [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`

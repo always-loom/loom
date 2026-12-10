@@ -544,7 +544,7 @@ impl AgentRunner {
         tools: &[ToolDefinition],
     ) -> Result<()> {
         let system_text = message_text(system_message);
-        let Some(mut plan) = plan_compaction(
+        let Some(plan) = plan_compaction(
             &system_text,
             tools,
             history,
@@ -554,6 +554,15 @@ impl AgentRunner {
         ) else {
             return Ok(());
         };
+        self.apply_compaction(context, history, plan).await
+    }
+
+    async fn apply_compaction(
+        &self,
+        context: &TurnContext,
+        history: &mut Vec<Message>,
+        mut plan: CompactionPlan,
+    ) -> Result<()> {
         preserve_tool_call_pairs(&mut plan, history);
         if plan.messages_to_summarize.is_empty() {
             return Ok(());
@@ -1064,6 +1073,27 @@ impl TurnRunner for AgentRunner {
         } else {
             Ok(true)
         }
+    }
+
+    async fn compact(&self, context: TurnContext) -> Result<(usize, usize)> {
+        let session_id = self.config.session_id.clone();
+        let stored = self
+            .store_call(move |store| store.messages(&session_id))
+            .await?;
+        let mut history: Vec<Message> = stored.into_iter().map(|message| message.message).collect();
+        let before = history.len();
+        let Some(plan) = plan_compaction(
+            "",
+            &[],
+            &history,
+            &self.config.model,
+            0.0,
+            self.config.preserve_recent_messages,
+        ) else {
+            return Ok((before, before));
+        };
+        self.apply_compaction(&context, &mut history, plan).await?;
+        Ok((before, history.len()))
     }
 }
 

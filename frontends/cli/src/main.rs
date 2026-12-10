@@ -5,7 +5,9 @@ mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
 mod mcp_cmd;
+mod model_cmd;
 mod plugin_cmd;
+mod provider_cmd;
 mod resume_cmd;
 mod setup_cmd;
 mod skill_cmd;
@@ -49,6 +51,16 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Add, list, test, or remove model providers.
+    Provider {
+        #[command(subcommand)]
+        command: provider_cmd::ProviderCommand,
+    },
+    /// List, set default, or remove configured models.
+    Model {
+        #[command(subcommand)]
+        command: model_cmd::ModelCommand,
+    },
     /// Install the latest stable release.
     Update,
     /// List saved sessions or resume one by ID.
@@ -78,7 +90,11 @@ enum Command {
         server_args: Vec<std::ffi::OsString>,
     },
     /// Show the effective configuration and its file locations.
-    Config,
+    Config {
+        /// Print the JSON Schema for config.toml / loom.toml and exit.
+        #[arg(long)]
+        schema: bool,
+    },
     /// Check configuration and runtime capabilities.
     Doctor,
     /// Sign in to or out of a remote MCP server with OAuth.
@@ -166,10 +182,16 @@ async fn run() -> Result<ExitCode> {
             if let Some(model) = model {
                 setup_cmd::project_ollama(&project_root, &model)?;
             } else {
-                tokio::task::spawn_blocking(move || setup_cmd::interactive(&project_root))
-                    .await
-                    .map_err(|_| LoomError::Internal("setup task stopped".into()))??;
+                provider_cmd::interactive_setup(&project_root).await?;
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Provider { command }) => {
+            provider_cmd::run(command).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Model { command }) => {
+            model_cmd::run(command)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Update) => {
@@ -253,9 +275,15 @@ async fn run() -> Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Config) => {
-            let builder = CoreBuilder::discover()?;
-            config_cmd::run(&builder);
+        Some(Command::Config { schema }) => {
+            if schema {
+                let text = serde_json::to_string_pretty(&loom_core::config_json_schema())
+                    .map_err(|error| LoomError::Internal(format!("schema error: {error}")))?;
+                println!("{text}");
+            } else {
+                let builder = CoreBuilder::discover()?;
+                config_cmd::run(&builder);
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Doctor) => {
@@ -520,5 +548,48 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "login"]).is_err());
+    }
+
+    #[test]
+    fn parses_provider_add_flags() {
+        let cli = Cli::try_parse_from([
+            "loom",
+            "provider",
+            "add",
+            "--provider",
+            "custom",
+            "--endpoint",
+            "https://api.example.com/v1",
+            "--id",
+            "team-gw",
+            "--key-stdin",
+            "--model",
+            "m",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Provider {
+                command: provider_cmd::ProviderCommand::Add(args),
+            }) => {
+                assert_eq!(args.provider.as_deref(), Some("custom"));
+                assert_eq!(args.endpoint.as_deref(), Some("https://api.example.com/v1"));
+                assert_eq!(args.id.as_deref(), Some("team-gw"));
+                assert_eq!(args.model.as_deref(), Some("m"));
+                assert!(args.key_stdin);
+                assert!(args.key_env.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_provider_model_and_config_schema_subcommands() {
+        assert!(Cli::try_parse_from(["loom", "provider", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "provider", "remove", "openai"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "provider", "test", "openai"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "model", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "model", "default", "gpt-4o"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "model", "remove", "gpt-4o"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "config", "--schema"]).is_ok());
     }
 }

@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 pub mod anthropic;
 pub mod cache;
 pub mod capabilities;
+pub mod discovery;
 pub mod fallback;
 pub mod gemini;
 mod http;

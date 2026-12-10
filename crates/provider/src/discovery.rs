@@ -1,0 +1,638 @@
+//! Deteksi daftar model dari endpoint provider.
+//!
+//! Modul ini menormalkan base URL chat per protokol, membangun URL daftar
+//! model, dan mem-parsing responsnya. Hanya satu halaman yang diminta
+//! (`limit`/`pageSize` 1000); paginasi tidak diikuti karena katalog provider
+//! saat ini muat dalam satu halaman.
+
+use crate::http::require_success;
+use crate::map_reqwest_error;
+use loom_protocol::{LoomError, Result};
+use reqwest::Url;
+use serde_json::Value;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// Batas waktu total permintaan daftar model.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
+/// Batas halaman paginasi agar endpoint rusak tidak berputar tanpa henti.
+const MAX_DISCOVERY_PAGES: usize = 10;
+
+/// Metadata model yang terdeteksi dari endpoint provider.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiscoveredModel {
+    pub id: String,
+    pub context_window: Option<u32>,
+    pub max_output: Option<u32>,
+    pub supports_images: Option<bool>,
+    pub supports_pdf: Option<bool>,
+    pub supports_tools: Option<bool>,
+}
+
+/// Protokol daftar model yang didukung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flavor {
+    OpenAi,
+    Anthropic,
+    Gemini,
+    Ollama,
+}
+
+impl Flavor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::Ollama => "ollama",
+        }
+    }
+}
+
+/// Base URL chat bawaan untuk setiap protokol.
+pub fn default_chat_root(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::OpenAi => "https://api.openai.com/v1",
+        Flavor::Anthropic => "https://api.anthropic.com",
+        Flavor::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+        Flavor::Ollama => "http://localhost:11434/v1",
+    }
+}
+
+/// Menormalkan endpoint pengguna menjadi base URL chat yang disimpan sebagai
+/// `base_url`. `None` berarti endpoint bawaan dipakai.
+pub fn chat_root(flavor: Flavor, endpoint: Option<&str>) -> Result<Option<String>> {
+    let Some(endpoint) = endpoint.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let url = validate_endpoint(endpoint)?;
+    let trimmed = endpoint.trim_end_matches('/');
+    let root = match flavor {
+        Flavor::OpenAi | Flavor::Gemini => openai_root(trimmed, &url),
+        Flavor::Anthropic => {
+            let without_messages = strip_suffix(trimmed, "/v1/messages");
+            strip_suffix(without_messages, "/v1").to_owned()
+        }
+        Flavor::Ollama => {
+            let base = strip_suffix(trimmed, "/chat/completions");
+            if base.ends_with("/v1") {
+                base.to_owned()
+            } else {
+                format!("{base}/v1")
+            }
+        }
+    };
+    Ok(Some(root))
+}
+
+/// URL daftar model untuk base URL chat (atau bawaan bila `None`).
+pub fn models_url(flavor: Flavor, chat_root: Option<&str>) -> Result<String> {
+    let root = chat_root.map(|root| root.trim_end_matches('/'));
+    if let Some(root) = root {
+        validate_endpoint(root)?;
+    }
+    Ok(match flavor {
+        Flavor::OpenAi => format!("{}/models", root.unwrap_or(default_chat_root(flavor))),
+        Flavor::Anthropic => format!(
+            "{}/v1/models?limit=1000",
+            root.unwrap_or(default_chat_root(flavor))
+        ),
+        Flavor::Gemini => match root {
+            Some(root) => format!("{root}/models"),
+            None => "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000".into(),
+        },
+        Flavor::Ollama => {
+            let root = root.unwrap_or("http://localhost:11434");
+            format!("{}/api/tags", strip_suffix(root, "/v1"))
+        }
+    })
+}
+
+/// Header autentikasi untuk permintaan daftar model; kosong bila tanpa key.
+pub fn auth_headers(
+    flavor: Flavor,
+    chat_root: Option<&str>,
+    key: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let Some(key) = key.filter(|key| !key.is_empty()) else {
+        return Vec::new();
+    };
+    match flavor {
+        Flavor::Anthropic => vec![
+            ("x-api-key", key.to_owned()),
+            ("anthropic-version", "2023-06-01".to_owned()),
+        ],
+        Flavor::Gemini if chat_root.is_none() => vec![("x-goog-api-key", key.to_owned())],
+        Flavor::OpenAi | Flavor::Gemini | Flavor::Ollama => {
+            vec![("authorization", format!("Bearer {key}"))]
+        }
+    }
+}
+
+/// Mem-parsing body daftar model dan menyaring model non-chat.
+pub fn parse_models(flavor: Flavor, body: &str) -> Result<Vec<String>> {
+    let (models, _) = parse_model_page(flavor, body)?;
+    Ok(models.into_iter().map(|model| model.id).collect())
+}
+
+/// Mem-parsing satu halaman daftar model beserta metadata dan kursor halaman berikutnya.
+pub fn parse_model_page(
+    flavor: Flavor,
+    body: &str,
+) -> Result<(Vec<DiscoveredModel>, Option<String>)> {
+    let value: Value = serde_json::from_str(body).map_err(|_| {
+        LoomError::Provider(
+            "the model list response is not valid JSON; the endpoint may not support model listing"
+                .into(),
+        )
+    })?;
+    let (items, next_cursor): (Vec<DiscoveredModel>, Option<String>) = match flavor {
+        Flavor::OpenAi | Flavor::Anthropic => {
+            let parsed = array(&value, "data")?
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_str)?;
+                    if flavor == Flavor::OpenAi && !is_chat_model(id) {
+                        return None;
+                    }
+                    Some(parse_openai_item(id, item))
+                })
+                .collect();
+            let cursor = if flavor == Flavor::Anthropic
+                && value.get("has_more").and_then(Value::as_bool) == Some(true)
+            {
+                value
+                    .get("last_id")
+                    .and_then(Value::as_str)
+                    .filter(|cursor| !cursor.is_empty())
+                    .map(str::to_owned)
+            } else {
+                None
+            };
+            (parsed, cursor)
+        }
+        Flavor::Gemini => {
+            let parsed = array(&value, "models")?
+                .iter()
+                .filter(|item| {
+                    item.get("supportedGenerationMethods")
+                        .and_then(Value::as_array)
+                        .is_some_and(|methods| {
+                            methods
+                                .iter()
+                                .any(|method| method.as_str() == Some("generateContent"))
+                        })
+                })
+                .filter_map(|item| {
+                    let name = item.get("name").and_then(Value::as_str)?;
+                    let id = name.strip_prefix("models/").unwrap_or(name).to_owned();
+                    Some(DiscoveredModel {
+                        id,
+                        context_window: item
+                            .get("inputTokenLimit")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| u32::try_from(value).ok())
+                            .filter(|value| *value > 0),
+                        max_output: item
+                            .get("outputTokenLimit")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| u32::try_from(value).ok())
+                            .filter(|value| *value > 0),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let cursor = value
+                .get("nextPageToken")
+                .and_then(Value::as_str)
+                .filter(|cursor| !cursor.is_empty())
+                .map(str::to_owned);
+            (parsed, cursor)
+        }
+        Flavor::Ollama => {
+            let parsed = array(&value, "models")?
+                .iter()
+                .filter_map(|item| {
+                    item.get("name")
+                        .or_else(|| item.get("model"))
+                        .and_then(Value::as_str)
+                        .map(|id| DiscoveredModel {
+                            id: id.to_owned(),
+                            ..Default::default()
+                        })
+                })
+                .collect();
+            (parsed, None)
+        }
+    };
+    let mut unique: Vec<DiscoveredModel> = Vec::with_capacity(items.len());
+    for item in items {
+        if !item.id.is_empty() && !unique.iter().any(|existing| existing.id == item.id) {
+            unique.push(item);
+        }
+    }
+    Ok((unique, next_cursor))
+}
+
+/// Meminta daftar model dari endpoint provider.
+pub async fn discover_models(
+    flavor: Flavor,
+    endpoint: Option<&str>,
+    key: Option<&str>,
+) -> Result<Vec<String>> {
+    Ok(discover_model_details(flavor, endpoint, key)
+        .await?
+        .into_iter()
+        .map(|model| model.id)
+        .collect())
+}
+
+/// Meminta daftar model beserta metadata dan mengikuti paginasi bila tersedia.
+pub async fn discover_model_details(
+    flavor: Flavor,
+    endpoint: Option<&str>,
+    key: Option<&str>,
+) -> Result<Vec<DiscoveredModel>> {
+    let root = chat_root(flavor, endpoint)?;
+    let base_url = models_url(flavor, root.as_deref())?;
+    let client = reqwest::Client::builder()
+        .timeout(DISCOVERY_TIMEOUT)
+        .build()
+        .map_err(map_reqwest_error)?;
+    let headers = auth_headers(flavor, root.as_deref(), key);
+
+    let mut all = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_DISCOVERY_PAGES {
+        let url = paginated_url(flavor, &base_url, cursor.as_deref())?;
+        let mut request = client.get(&url);
+        for (name, value) in &headers {
+            request = request.header(*name, value);
+        }
+        let response = request.send().await.map_err(map_reqwest_error)?;
+        let response = require_success(response, &CancellationToken::new()).await?;
+        let body = response.text().await.map_err(map_reqwest_error)?;
+        let (page, next) = parse_model_page(flavor, &body)?;
+        for model in page {
+            if !all
+                .iter()
+                .any(|existing: &DiscoveredModel| existing.id == model.id)
+            {
+                all.push(model);
+            }
+        }
+        if next.is_none() || next == cursor {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(all)
+}
+
+fn paginated_url(flavor: Flavor, base_url: &str, cursor: Option<&str>) -> Result<String> {
+    let Some(cursor) = cursor else {
+        return Ok(base_url.to_owned());
+    };
+    let mut url = Url::parse(base_url)
+        .map_err(|error| LoomError::Config(format!("invalid discovery URL: {error}")))?;
+    match flavor {
+        Flavor::Anthropic => {
+            url.query_pairs_mut().append_pair("after_id", cursor);
+        }
+        Flavor::Gemini => {
+            url.query_pairs_mut().append_pair("pageToken", cursor);
+        }
+        Flavor::OpenAi | Flavor::Ollama => {}
+    }
+    Ok(url.into())
+}
+
+fn parse_openai_item(id: &str, item: &Value) -> DiscoveredModel {
+    let context_window = item
+        .get("context_length")
+        .or_else(|| item.get("context_window"))
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0);
+    let max_output = item
+        .get("top_provider")
+        .and_then(|provider| provider.get("max_completion_tokens"))
+        .or_else(|| item.get("max_output_tokens"))
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0);
+    let modalities = item
+        .get("architecture")
+        .and_then(|arch| arch.get("input_modalities"))
+        .and_then(Value::as_array);
+    let supports_images =
+        modalities.map(|list| list.iter().any(|entry| entry.as_str() == Some("image")));
+    let supports_pdf = modalities.map(|list| {
+        list.iter()
+            .any(|entry| entry.as_str() == Some("file") || entry.as_str() == Some("pdf"))
+    });
+    let supports_tools = item
+        .get("supported_parameters")
+        .and_then(Value::as_array)
+        .map(|params| params.iter().any(|entry| entry.as_str() == Some("tools")));
+    DiscoveredModel {
+        id: id.to_owned(),
+        context_window,
+        max_output,
+        supports_images,
+        supports_pdf,
+        supports_tools,
+    }
+}
+
+fn validate_endpoint(endpoint: &str) -> Result<Url> {
+    let invalid = || {
+        LoomError::Config(format!(
+            "invalid endpoint '{endpoint}': expected an http(s) URL such as https://api.example.com/v1"
+        ))
+    };
+    let url = Url::parse(endpoint).map_err(|_| invalid())?;
+    // `Url` menormalkan `https:///v1` menjadi host `v1`; tolak authority kosong.
+    let authority_present = endpoint
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.is_empty() && !rest.starts_with('/'));
+    if !authority_present
+        || !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none_or(str::is_empty)
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
+fn openai_root(trimmed: &str, url: &Url) -> String {
+    let base = strip_suffix(trimmed, "/chat/completions");
+    let path_empty = url.path().trim_matches('/').is_empty();
+    if url.host_str() == Some("api.openai.com") && path_empty {
+        format!("{base}/v1")
+    } else {
+        base.to_owned()
+    }
+}
+
+fn strip_suffix<'a>(value: &'a str, suffix: &str) -> &'a str {
+    value
+        .strip_suffix(suffix)
+        .unwrap_or(value)
+        .trim_end_matches('/')
+}
+
+fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
+    value.get(field).and_then(Value::as_array).ok_or_else(|| {
+        LoomError::Provider(format!(
+            "the model list response has no '{field}' array; the endpoint may not support model listing"
+        ))
+    })
+}
+
+fn is_chat_model(id: &str) -> bool {
+    const NON_CHAT: [&str; 9] = [
+        "embedding",
+        "tts",
+        "whisper",
+        "transcribe",
+        "dall-e",
+        "moderation",
+        "image",
+        "audio",
+        "realtime",
+    ];
+    let id = id.to_ascii_lowercase();
+    !NON_CHAT.iter().any(|marker| id.contains(marker))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn chat_root_normalizes_openai_and_anthropic_roots() {
+        assert_eq!(
+            chat_root(Flavor::OpenAi, Some("https://api.openai.com/")).unwrap(),
+            Some("https://api.openai.com/v1".into())
+        );
+        assert_eq!(
+            chat_root(
+                Flavor::OpenAi,
+                Some("https://openrouter.ai/api/v1/chat/completions")
+            )
+            .unwrap(),
+            Some("https://openrouter.ai/api/v1".into())
+        );
+        assert_eq!(
+            chat_root(
+                Flavor::Anthropic,
+                Some("https://proxy.example/v1/messages/")
+            )
+            .unwrap(),
+            Some("https://proxy.example".into())
+        );
+        assert_eq!(chat_root(Flavor::Anthropic, None).unwrap(), None);
+    }
+
+    #[test]
+    fn chat_root_adds_v1_for_ollama_and_gemini_custom_endpoints() {
+        assert_eq!(
+            chat_root(Flavor::Ollama, Some("http://192.168.1.5:11434")).unwrap(),
+            Some("http://192.168.1.5:11434/v1".into())
+        );
+        assert_eq!(chat_root(Flavor::Ollama, None).unwrap(), None);
+        assert_eq!(
+            chat_root(Flavor::Gemini, Some("https://gateway.example/v1")).unwrap(),
+            Some("https://gateway.example/v1".into())
+        );
+        assert_eq!(chat_root(Flavor::Gemini, None).unwrap(), None);
+    }
+
+    #[test]
+    fn models_url_uses_each_protocol_without_double_slashes() {
+        assert_eq!(
+            models_url(Flavor::OpenAi, None).unwrap(),
+            "https://api.openai.com/v1/models"
+        );
+        assert_eq!(
+            models_url(Flavor::Anthropic, Some("https://api.anthropic.com/")).unwrap(),
+            "https://api.anthropic.com/v1/models?limit=1000"
+        );
+        assert_eq!(
+            models_url(Flavor::Gemini, None).unwrap(),
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
+        );
+        assert_eq!(
+            models_url(Flavor::Ollama, Some("http://localhost:11434/v1")).unwrap(),
+            "http://localhost:11434/api/tags"
+        );
+        assert_eq!(
+            models_url(Flavor::Ollama, None).unwrap(),
+            "http://localhost:11434/api/tags"
+        );
+        assert_eq!(
+            models_url(Flavor::OpenAi, Some("http://127.0.0.1:8080/v1/")).unwrap(),
+            "http://127.0.0.1:8080/v1/models"
+        );
+    }
+
+    #[test]
+    fn rejects_endpoints_without_http_scheme_or_host() {
+        assert!(chat_root(Flavor::OpenAi, Some("api.example.com/v1")).is_err());
+        assert!(chat_root(Flavor::OpenAi, Some("ftp://example.com")).is_err());
+        assert!(chat_root(Flavor::OpenAi, Some("https:///v1")).is_err());
+        assert!(chat_root(Flavor::OpenAi, Some("https://example.com/v1?x=1")).is_err());
+    }
+
+    #[test]
+    fn auth_headers_follow_each_protocol() {
+        assert_eq!(
+            auth_headers(Flavor::OpenAi, None, Some("k")),
+            [("authorization", "Bearer k".to_owned())]
+        );
+        assert_eq!(
+            auth_headers(Flavor::Ollama, None, Some("k")),
+            [("authorization", "Bearer k".to_owned())]
+        );
+        assert_eq!(
+            auth_headers(Flavor::Anthropic, None, Some("k")),
+            [
+                ("x-api-key", "k".to_owned()),
+                ("anthropic-version", "2023-06-01".to_owned())
+            ]
+        );
+        assert_eq!(
+            auth_headers(Flavor::Gemini, None, Some("k")),
+            [("x-goog-api-key", "k".to_owned())]
+        );
+        assert_eq!(
+            auth_headers(Flavor::Gemini, Some("https://gw.example/v1"), Some("k")),
+            [("authorization", "Bearer k".to_owned())]
+        );
+        assert!(auth_headers(Flavor::OpenAi, None, None).is_empty());
+    }
+
+    #[test]
+    fn parse_openai_filters_non_chat_models() {
+        let body = r#"{"data":[{"id":"gpt-4o"},{"id":"text-embedding-3-small"},{"id":"whisper-1"},{"id":"dall-e-3"},{"id":"gpt-4o-mini"},{"id":"gpt-4o"}]}"#;
+        assert_eq!(
+            parse_models(Flavor::OpenAi, body).unwrap(),
+            ["gpt-4o", "gpt-4o-mini"]
+        );
+    }
+
+    #[test]
+    fn parse_anthropic_reads_data_ids() {
+        let body = r#"{"data":[{"id":"claude-sonnet-4-5","type":"model"}],"has_more":false}"#;
+        assert_eq!(
+            parse_models(Flavor::Anthropic, body).unwrap(),
+            ["claude-sonnet-4-5"]
+        );
+    }
+
+    #[test]
+    fn parse_gemini_keeps_generate_content_and_strips_prefix() {
+        let body = r#"{"models":[{"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}"#;
+        assert_eq!(
+            parse_models(Flavor::Gemini, body).unwrap(),
+            ["gemini-2.5-pro"]
+        );
+    }
+
+    #[test]
+    fn parse_ollama_reads_model_names() {
+        let body = r#"{"models":[{"name":"llama3.2:latest","model":"llama3.2:latest"}]}"#;
+        assert_eq!(
+            parse_models(Flavor::Ollama, body).unwrap(),
+            ["llama3.2:latest"]
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_json() {
+        assert!(parse_models(Flavor::OpenAi, "<html>blocked</html>").is_err());
+        assert!(parse_models(Flavor::OpenAi, r#"{"error":"nope"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn discovers_models_over_http_with_bearer_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let body = r#"{"data":[{"id":"tiny-model"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            String::from_utf8_lossy(&request).into_owned()
+        });
+
+        let endpoint = format!("http://127.0.0.1:{port}/v1");
+        let models = discover_models(Flavor::OpenAi, Some(&endpoint), Some("test-key"))
+            .await
+            .unwrap();
+        let request = server.join().unwrap();
+
+        assert_eq!(models, ["tiny-model"]);
+        assert!(request.starts_with("GET /v1/models HTTP/1.1"), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-key"),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn parses_openrouter_and_gemini_metadata_and_pagination_cursors() {
+        let openrouter = r#"{"data":[{"id":"anthropic/claude-sonnet-4","context_length":200000,"top_provider":{"max_completion_tokens":16384},"architecture":{"input_modalities":["text","image","file"]},"supported_parameters":["tools","temperature"]}]}"#;
+        let (models, cursor) = parse_model_page(Flavor::OpenAi, openrouter).unwrap();
+        assert!(cursor.is_none());
+        assert_eq!(
+            models,
+            vec![DiscoveredModel {
+                id: "anthropic/claude-sonnet-4".into(),
+                context_window: Some(200_000),
+                max_output: Some(16_384),
+                supports_images: Some(true),
+                supports_pdf: Some(true),
+                supports_tools: Some(true),
+            }]
+        );
+
+        let gemini = r#"{"models":[{"name":"models/gemini-2.5-pro","inputTokenLimit":1048576,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]}],"nextPageToken":"tok2"}"#;
+        let (models, cursor) = parse_model_page(Flavor::Gemini, gemini).unwrap();
+        assert_eq!(cursor.as_deref(), Some("tok2"));
+        assert_eq!(models[0].context_window, Some(1_048_576));
+        assert_eq!(models[0].max_output, Some(65_536));
+
+        let anthropic = r#"{"data":[{"id":"claude-1"}],"has_more":true,"last_id":"claude-1"}"#;
+        let (_, cursor) = parse_model_page(Flavor::Anthropic, anthropic).unwrap();
+        assert_eq!(cursor.as_deref(), Some("claude-1"));
+        assert_eq!(
+            paginated_url(
+                Flavor::Anthropic,
+                "https://api.anthropic.com/v1/models?limit=1000",
+                Some("claude-1")
+            )
+            .unwrap(),
+            "https://api.anthropic.com/v1/models?limit=1000&after_id=claude-1"
+        );
+    }
+}

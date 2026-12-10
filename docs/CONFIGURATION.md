@@ -4,11 +4,55 @@ Loom memuat konfigurasi global dari `~/.loom/config.toml`, konfigurasi proyek da
 `./loom.toml`, dan environment proyek dari `./.env`. `LOOM_HOME` dapat mengganti direktori
 global di semua OS.
 
-Jalankan `loom setup` untuk memilih OpenAI, Anthropic, Google Gemini, atau Ollama,
-lalu masukkan ID model. Wizard menulis `~/.loom/config.toml`. Jalankan
+Jalankan `loom setup` untuk memilih preset provider (OpenAI, Anthropic, Google Gemini, Ollama,
+atau endpoint Custom kompatibel OpenAI), memasukkan endpoint kustom bila perlu dan API key
+(kecuali Ollama), lalu memilih model dari daftar yang terdeteksi otomatis. Wizard menulis
+`~/.loom/config.toml` beserta pengaturan opsional sebagai komentar. Jalankan
 `loom setup --model <id>` untuk membuat `loom.toml` Ollama di proyek tanpa prompt.
-Kedua perintah mengisi model dan provider pilihan serta menyertakan pengaturan
-opsional sebagai komentar. Hapus tanda `#` pada opsi yang ingin diubah.
+
+Gunakan `loom provider` untuk mengelola provider pada konfigurasi yang sudah ada:
+
+- `loom provider add` (interaktif atau non-interaktif dengan `--provider`, `--endpoint`, `--id`,
+  `--model`, `--key-stdin`, `--key-env`):
+  ```bash
+  loom provider add --provider custom --endpoint https://router.example/v1 --key-stdin --model <id>
+  ```
+- `loom provider list`: daftar provider tersimpan beserta endpoint dan sumber autentikasi.
+- `loom provider test <id>`: cek konektivitas dan autentikasi ke endpoint daftar model provider.
+- `loom provider remove <id>`: hapus provider beserta model miliknya.
+
+Gunakan `loom model` untuk mengelola model yang terdaftar:
+
+- `loom model list`: daftar model tersimpan beserta penanda `*` pada model aktif.
+- `loom model default <id>`: tetapkan `default_model` di konfigurasi.
+- `loom model remove <id>`: hapus entri model dari konfigurasi.
+
+Gunakan `loom config --schema` untuk mencetak JSON Schema Draft-07 (`config.toml` / `loom.toml`)
+untuk autocomplete dan validasi editor.
+
+Endpoint daftar model per protokol:
+
+| Protokol | Endpoint daftar model |
+|---|---|
+| OpenAI / Custom | `GET {base}/models` |
+| Anthropic | `GET {base}/v1/models?limit=1000` |
+| Google Gemini | `GET .../v1beta/models?pageSize=1000` (atau `{base}/models` untuk endpoint kustom) |
+| Ollama | `GET {base}/api/tags` |
+
+Aturan normalisasi base URL dan model:
+- Endpoint default (OpenAI `https://api.openai.com/v1`, Anthropic `https://api.anthropic.com`,
+  Ollama `http://localhost:11434/v1`) tidak ditulis ke `base_url` saat memakai nilai bawaan.
+- Endpoint Gemini yang diisi pengguna harus endpoint kompatibel OpenAI (mis.
+  `https://gateway.example/v1`); endpoint native `.../v1beta` tidak dipakai adapter chat.
+- Model non-chat (`embedding`, `tts`, `whisper`, `transcribe`, `dall-e`, `moderation`, `image`,
+  `audio`, `realtime`) disaring dari daftar OpenAI; Gemini hanya mengambil `generateContent`.
+- Provider Custom memakai slug host sebagai ID (mis. `custom-api-example-com`), kecuali
+  ditentukan lewat `--id`; konflik endpoint berbeda pada ID yang sama ditolak.
+- Key disimpan di OS keyring secara default atau memakai `api_key_env` bila memilih env; key
+  tidak pernah ditulis ke TOML, dan `--key-env` menghapus `api_key_keyring`.
+- Perintah gagal sebelum menulis bila model/provider bertabrakan atau `LOOM_PROVIDER`/profil
+  memaku provider lain; `LOOM_MODEL`/`default_model` proyek yang menunjuk model lain memberi
+  peringatan.
 
 Setup membuat `.env.example` di proyek jika berkas itu belum ada. Salin ke `.env`
 untuk mengisi variabel yang diperlukan. Nilai kosong memakai pilihan dari TOML

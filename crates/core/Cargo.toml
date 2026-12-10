@@ -44,6 +44,7 @@ loom-platform = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 crossterm = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
 tracing = "0.1"
 
 [dev-dependencies]

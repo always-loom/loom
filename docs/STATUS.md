@@ -1,11 +1,13 @@
 # Status proyek
 
-Terakhir diperbarui: 8 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 10 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
-`loom setup` dan `loom setup --model` menyertakan opsi TOML sebagai komentar dan
-membuat `.env.example` dengan nilai kosong. Wizard cloud dapat dilanjutkan tanpa
-menyimpan API key.
+`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
+`loom config --schema`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`,
+`/usage`, dan `/cost` sudah tersedia. Discovery mendeteksi metadata model (context window,
+max output, kapabilitas) dan mengikuti paginasi; picker TUI mendukung filter ketik langsung.
+Verifikasi manual dengan key asli OpenAI/Anthropic/Gemini belum dijalankan di CI.
 
 ## Perbaikan major audit deployment
 
@@ -56,7 +58,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent`, `RunTool`/`StartMcp`/`ToolOutput`/`McpStartFinished` | 4 |
 | Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink`, antrean tool langsung dan start MCP | 9 |
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
-| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry | 27 |
+| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry, discovery daftar model + metadata & paginasi | 51 |
 | Router model/provider | `crates/provider/src/router.rs`, `crates/config`, `crates/core`, TUI | resolusi ID model, adapter sesuai provider, penggunaan ulang adapter, rute yang konsisten untuk sesi baru, switch, resume, dan lampiran | 4 baru |
 | Fallback provider | `crates/provider/src/fallback.rs`, `crates/config`, `crates/agent`, `crates/core`, CLI/TUI | daftar model cadangan, fallback sebelum event pertama, guard per tujuan, laporan perpindahan, dan usage per model | 7 baru |
 | Prompt caching | `crates/provider/src/cache.rs`, adapter Anthropic dan OpenAI, `crates/config`, TUI | pengaturan per provider, cache otomatis Anthropic, statistik cache streaming, serta penghitung baca dan tulis di TUI | 5 baru |
@@ -65,7 +67,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.loomignore` | 6 |
-| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth | 29 |
+| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`) | 51 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
@@ -81,14 +83,14 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian/pencarian nama | 7 |
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook | 29 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook, orkestrasi setup provider (`provider_setup`) & reload router | 63 |
 | Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
-| CLI | `frontends/cli` | `loom` membuka TUI, `setup` memilih provider/model dan menyimpan API key di penyimpanan kredensial OS, `resume` membuka sesi tersimpan di REPL, tersedia `exec`, `config`, `auth`, dan subcommand administrasi | 3 |
+| CLI | `frontends/cli` | `loom` membuka TUI, `setup` dan `provider add|list|test|remove`, `model list|default|remove`, `config --schema`, `resume` membuka sesi tersimpan di REPL, tersedia `exec`, `config`, `auth`, dan subcommand administrasi | 21 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 49 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi dengan filter, dialog `/provider` & `/model → Add model…`, `/compact`, `/usage`/`/cost`, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 65 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |

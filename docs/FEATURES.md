@@ -17,6 +17,8 @@
 - Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
+- Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model → Add model…`): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
+- Compaction manual & ringkasan pemakaian sesi (`/compact`, `/usage`, `/cost`): `crates/protocol/src/{op,event}.rs`, `crates/runtime/src/session.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, `frontends/tui/src/{app,lib}.rs`
 - Exec dengan argumen atau stdin dan keluaran JSON/stream-JSON: `frontends/exec`, dipakai oleh `loom exec` dan `loom-exec`
 - Pintasan kirim prompt TUI: `crates/config/src/keybinds.rs` dan `frontends/tui/src/keymap.rs`
 - LSP: `loom lsp diagnostics|symbols`, `crates/lsp`, tool opsional `lsp_diagnostics`

@@ -34,6 +34,11 @@ pub trait TurnRunner: Send + Sync + 'static {
         let _ = ctx;
         Ok(true)
     }
+
+    async fn compact(&self, ctx: TurnContext) -> Result<(usize, usize)> {
+        let _ = ctx;
+        Ok((0, 0))
+    }
 }
 
 /// Context received by the runner for one turn.
@@ -86,6 +91,7 @@ enum QueuedOp {
     Input(UserInput),
     Tool { name: String, arguments: String },
     StartMcp,
+    Compact,
 }
 
 async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, events: EventSink) {
@@ -124,6 +130,13 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                         queue.push_back(QueuedOp::StartMcp);
                     }
                 }
+                Some(Op::Compact) => {
+                    if current.is_none() {
+                        current = Some(start_compact(&runner, &events, &approvals, &done_tx));
+                    } else {
+                        queue.push_back(QueuedOp::Compact);
+                    }
+                }
                 Some(Op::Interrupt) => {
                     queue.clear();
                     if let Some(r) = &current {
@@ -149,6 +162,9 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                     }
                     Some(QueuedOp::StartMcp) => {
                         current = Some(start_mcp(&runner, &events, &approvals, &done_tx));
+                    }
+                    Some(QueuedOp::Compact) => {
+                        current = Some(start_compact(&runner, &events, &approvals, &done_tx));
                     }
                     None => {}
                 }
@@ -257,6 +273,37 @@ fn start_mcp<R: TurnRunner>(
             }
         };
         events.emit(Event::McpStartFinished { ok });
+        let _ = done.send(());
+    });
+
+    Running { cancel, task }
+}
+
+fn start_compact<R: TurnRunner>(
+    runner: &Arc<R>,
+    events: &EventSink,
+    approvals: &ApprovalBroker,
+    done: &mpsc::UnboundedSender<()>,
+) -> Running {
+    let cancel = CancellationToken::new();
+    let ctx = TurnContext {
+        turn_id: 0,
+        events: events.clone(),
+        cancel: cancel.clone(),
+        approvals: approvals.clone(),
+    };
+    let runner = Arc::clone(runner);
+    let events = events.clone();
+    let done = done.clone();
+
+    let task = tokio::spawn(async move {
+        match runner.compact(ctx).await {
+            Ok((before, after)) => events.emit(Event::Compacted { before, after }),
+            Err(LoomError::Cancelled) => {}
+            Err(error) => events.emit(Event::Error {
+                message: error.to_string(),
+            }),
+        }
         let _ = done.send(());
     });
 

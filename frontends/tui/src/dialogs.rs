@@ -66,8 +66,24 @@ pub fn render_list(
     selected: usize,
     theme: &Theme,
 ) {
+    render_list_with_error(frame, area, title, hint, items, selected, None, theme);
+}
+
+/// Draw a centered, selectable list with an optional error line at the bottom.
+#[allow(clippy::too_many_arguments)]
+pub fn render_list_with_error(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    hint: &str,
+    items: &[String],
+    selected: usize,
+    error: Option<&str>,
+    theme: &Theme,
+) {
     let visible = items.len().clamp(1, MAX_VISIBLE_ITEMS);
-    let height = (visible as u16 + 3).min(area.height);
+    let error_lines = u16::from(error.is_some());
+    let height = (visible as u16 + 3 + error_lines).min(area.height);
     let rect = centered(area, 72, height);
     frame.render_widget(Clear, rect);
 
@@ -85,8 +101,50 @@ pub fn render_list(
             lines.push(Line::from(Span::styled(format!("{prefix}{item}"), style)));
         }
     }
+    if let Some(error) = error {
+        lines.push(Line::from(Span::styled(error.to_owned(), theme.notice)));
+    }
     frame.render_widget(
         Paragraph::new(lines).block(
+            Block::default()
+                .title(format!(" {title} "))
+                .borders(Borders::ALL)
+                .border_style(theme.border),
+        ),
+        rect,
+    );
+}
+
+/// Draw a centered single-line input prompt with optional masking and error.
+#[allow(clippy::too_many_arguments)]
+pub fn render_prompt(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    hint: &str,
+    value: &str,
+    masked: bool,
+    error: Option<&str>,
+    theme: &Theme,
+) {
+    let height = (5 + u16::from(error.is_some())).min(area.height);
+    let rect = centered(area, 72, height);
+    frame.render_widget(Clear, rect);
+
+    let shown = if masked {
+        "•".repeat(value.chars().count())
+    } else {
+        value.to_owned()
+    };
+    let mut lines = vec![
+        Line::from(Span::styled(hint.to_owned(), theme.muted)),
+        Line::from(Span::styled(format!("{shown}▏"), theme.user)),
+    ];
+    if let Some(error) = error {
+        lines.push(Line::from(Span::styled(error.to_owned(), theme.notice)));
+    }
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
             Block::default()
                 .title(format!(" {title} "))
                 .borders(Borders::ALL)

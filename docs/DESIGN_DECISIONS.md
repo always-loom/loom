@@ -284,6 +284,13 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     audit log. Alternatif "model memanggil tool" ditolak karena picker berisi tool yang belum
     tentu dipilih model dan pengguna mengharapkan eksekusi langsung.
 
+63. **10 Des 2026 — Setup provider mendeteksi model lewat endpoint, bukan input manual.**
+    Endpoint Custom selalu kompatibel OpenAI; Anthropic/Gemini/Ollama memakai preset. Penulisan config
+    memakai `toml_edit` + preflight config gabungan, key hanya di keyring/env, dan `Core` memuat ulang
+    router setelah penyimpanan supaya sesi TUI tidak perlu restart. Deteksi TUI berjalan di task terpisah
+    agar Esc tetap responsif. Alternatif ditolak: field flavor baru di config (memperluas skema/router
+    untuk kasus jarang) dan menulis ulang seluruh TOML (menghapus komentar pengguna).
+
 - **8 Des 2026 — Distribusi binary Loom.** Rilis memakai satu ZIP atau TAR.GZ
   per target dan satu manifest SHA-256. Installer menyelesaikan versi stabil
   dari manifest, kemudian mengambil arsip dari URL bertag. Draft diuji dengan

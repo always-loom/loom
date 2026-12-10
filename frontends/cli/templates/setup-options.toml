@@ -10,12 +10,12 @@
 # cache_read_usd_per_mtok = 0.0
 # cache_write_usd_per_mtok = 0.0
 
-# Tambahkan pasangan provider dan model untuk pilihan lain.
-# [providers.openai-compatible]
+# Tambahkan pasangan provider dan model untuk pilihan lain (atau lewat `/model` di TUI).
+# [providers.custom]
 # base_url = "https://api.example.com/v1"
 # api_key_env = "CUSTOM_API_KEY"
-# [models.other-model]
-# provider = "openai-compatible"
+# [models."other-model"]
+# provider = "custom"
 
 # [profiles.work]
 # model = "other-model"

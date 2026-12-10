@@ -5,6 +5,7 @@ pub mod keybinds;
 pub mod migrate;
 pub mod paths;
 pub mod profile;
+pub mod schema;
 pub mod update;
 
 use crate::{

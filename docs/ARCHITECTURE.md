@@ -33,6 +33,14 @@ Aturan:
 - `provider/fallback` memilih rute cadangan yang dikonfigurasi untuk setiap request. `agent` memberikan
   guard outbound, mencatat penggunaan berdasarkan model yang merespons, dan memancarkan
   `Event::ProviderFallback` untuk frontend.
+- `provider/discovery` hanya membaca endpoint daftar model bergaya `GET /models`, tidak menyimpan state,
+  dan membaca satu halaman (1000 entri).
+- `config/update` merencanakan perubahan TOML secara in-memory dengan `toml_edit`, memvalidasi lewat
+  `ConfigLoader::load_with_overrides`, lalu menulis secara atomik (`write_atomic`).
+- `Core::add_provider` dan `Core::add_model_from_provider` memuat ulang config dan `ModelRouter` di
+  memori; komponen lain (tools, MCP, hooks) tidak dirakit ulang.
+- Deteksi model di TUI berjalan di `tokio::spawn` dan mengirim hasilnya lewat channel dengan `request_id`;
+  hasil dari permintaan yang sudah usang diabaikan.
 - `security` menjalankan pemindaian request dan menyediakan audit tool berbasis metadata.
   `agent` memicu audit dan memeriksa anggaran sebelum setiap pengiriman ke adapter.
   `session` mencadangkan perkiraan biaya dalam transaksi SQLite dan memasukkan subagent

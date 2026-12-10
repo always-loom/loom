@@ -93,5 +93,10 @@ pub enum Event {
     McpStartFinished {
         ok: bool,
     },
+    /// Hasil satu permintaan `Op::Compact`.
+    Compacted {
+        before: usize,
+        after: usize,
+    },
     ShutdownComplete,
 }

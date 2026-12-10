@@ -44,5 +44,7 @@ pub enum Op {
     },
     /// Nyalakan server MCP yang dikonfigurasi tanpa memulai turn model.
     StartMcp,
+    /// Ringkas riwayat percakapan secara manual dan simpan hasilnya ke store.
+    Compact,
     Shutdown,
 }

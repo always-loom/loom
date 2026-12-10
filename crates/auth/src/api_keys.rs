@@ -3,10 +3,17 @@ use loom_config::Config;
 use loom_protocol::Result;
 
 pub fn resolve_keyring(config: &mut Config) -> Result<()> {
-    resolve(config, super::keyring::load)
+    resolve_with(config, super::keyring::load)
 }
 
-fn resolve(config: &mut Config, load: impl Fn(&str) -> Result<Option<String>>) -> Result<()> {
+/// Isi key provider ber-`api_key_keyring` memakai loader yang disuntikkan.
+///
+/// Kegagalan loader hanya dilaporkan untuk provider aktif; provider lain
+/// dibiarkan tanpa key.
+pub fn resolve_with(
+    config: &mut Config,
+    load: impl Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
     for (id, provider) in &mut config.providers {
         if provider.api_key_keyring && provider.api_key().is_none() {
             match load(id) {
@@ -39,7 +46,7 @@ mod tests {
         enabled.api_key_keyring = true;
         config.providers.insert("enabled".into(), enabled);
 
-        resolve(&mut config, |name| {
+        resolve_with(&mut config, |name| {
             assert_eq!(name, "enabled");
             Ok(Some("from-keyring".into()))
         })
@@ -61,8 +68,8 @@ mod tests {
         fn offline(_: &str) -> Result<Option<String>> {
             Err(LoomError::Config("keyring offline".into()))
         }
-        assert!(resolve(&mut config, offline).is_ok());
+        assert!(resolve_with(&mut config, offline).is_ok());
         config.active_provider = Some("configured".into());
-        assert!(resolve(&mut config, offline).is_err());
+        assert!(resolve_with(&mut config, offline).is_err());
     }
 }
