@@ -57,6 +57,13 @@ pub enum Event {
         call_id: String,
         ok: bool,
     },
+    /// Output tool yang dipanggil langsung dari slash command (bukan lewat model).
+    ToolOutput {
+        turn_id: u64,
+        call_id: String,
+        text: String,
+        truncated: bool,
+    },
     ApprovalRequested {
         call_id: String,
         tool: String,
@@ -81,6 +88,10 @@ pub enum Event {
     TurnFinished {
         turn_id: u64,
         reason: FinishReason,
+    },
+    /// Hasil satu permintaan `Op::StartMcp`; bukan bagian dari turn model.
+    McpStartFinished {
+        ok: bool,
     },
     ShutdownComplete,
 }

@@ -36,5 +36,13 @@ pub enum Op {
         call_id: String,
         decision: Approval,
     },
+    /// Jalankan satu tool secara langsung tanpa melewati model. `arguments`
+    /// adalah JSON object yang sudah di-encode agar `Op` tetap `Eq`.
+    RunTool {
+        name: String,
+        arguments: String,
+    },
+    /// Nyalakan server MCP yang dikonfigurasi tanpa memulai turn model.
+    StartMcp,
     Shutdown,
 }

@@ -62,6 +62,18 @@ mod tests {
         };
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+
+        let op = Op::RunTool {
+            name: "read".into(),
+            arguments: r#"{"path":"Cargo.toml"}"#.into(),
+        };
+        let json = serde_json::to_string(&op).unwrap();
+        assert!(json.contains("\"type\":\"run_tool\""));
+        assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
+        assert_eq!(
+            serde_json::from_str::<Op>(r#"{"type":"start_mcp"}"#).unwrap(),
+            Op::StartMcp
+        );
     }
 
     #[test]
@@ -72,6 +84,21 @@ mod tests {
         };
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), ev);
+
+        let ev = Event::ToolOutput {
+            turn_id: 4,
+            call_id: "direct-4".into(),
+            text: "ok".into(),
+            truncated: false,
+        };
+        assert_eq!(
+            serde_json::from_str::<Event>(&serde_json::to_string(&ev).unwrap()).unwrap(),
+            ev
+        );
+        assert_eq!(
+            serde_json::from_str::<Event>(r#"{"type":"mcp_start_finished","ok":true}"#).unwrap(),
+            Event::McpStartFinished { ok: true }
+        );
     }
 
     #[test]

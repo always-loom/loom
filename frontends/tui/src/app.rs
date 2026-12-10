@@ -833,6 +833,8 @@ impl App {
                 self.status.set_activity(Activity::WaitingForApproval);
                 self.push_notice(format!("Approval requested for {tool}: {summary}"));
             }
+            Event::ToolOutput { .. } => {}
+            Event::McpStartFinished { .. } => {}
             Event::Usage { usage, .. } => self.status.add_usage(&usage),
             Event::ProviderFallback {
                 from_model,
