@@ -148,10 +148,10 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] **4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)**
   - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
 - [x] **4.8 setup provider, deteksi model, & parity perintah (`provider/discovery`, `config/{update,schema}`, `core/provider_setup`, CLI/TUI/Server/ACP/Gateway)**
-  - `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`, dan `/cost` sudah tersedia.
+  - `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `loom export`, `loom resume --search`, `loom diff`, `loom usage`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`, `/cost`, `/export`, dan `/diff` sudah tersedia.
   - Discovery mendukung auto-isi metadata model (`context_window`, `max_output`, `supports_images`, `supports_pdf`, `supports_tools`), paginasi (`after_id`/`nextPageToken`), dan preset `custom-anthropic` (`protocol = "anthropic"`).
-  - Parity `/provider`, `/model`, `/compact` tersedia di `frontends/server` (`ClientOp`), `crates/acp`, dan `frontends/gateway`.
-  - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar dan transport WebSocket/ACP/bot penuh belum dijalankan.
+  - Judul sesi otomatis diisi dari pesan pertama; `loom usage` dan `/usage` merinci pemakaian per model; parity `/provider`, `/model`, `/compact` tersedia di `frontends/server` (`ClientOp`), `crates/acp`, dan `frontends/gateway`.
+  - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar (selain 9router lokal) dan transport bot penuh belum dijalankan.
 
 ## Fase 5 — Rilis & kualitas
 - [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`
@@ -160,6 +160,6 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - Installer POSIX dan PowerShell, manifest SHA-256, enam arsip, serta draft dan smoke test tersedia. Endpoint produksi sudah diverifikasi. Menunggu CI tiga OS, pra-rilis uji, dan uji manual.
   - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE). Lengkapi pemberitahuan lisensi dependensi untuk tiap target sebelum rilis binary publik.
   - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
-- [ ] Harness evaluasi dengan model sungguhan (`evals/`)
+- [x] Harness evaluasi dengan model sungguhan (`evals/`, `crates/core/tests/live_evals.rs`)
 - [x] JSON Schema Draft-07 untuk config (`loom config --schema`, `crates/config/src/schema.rs`)
 - [ ] Tes snapshot prompt; peningkatan estimasi token

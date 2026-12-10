@@ -236,18 +236,7 @@ async fn run() -> Result<ExitCode> {
         Some(Command::Usage) => {
             let core = CoreBuilder::discover()?.build()?;
             let cost = core.workspace_cost().await?;
-            let usd = cost
-                .estimated_usd
-                .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
-            println!(
-                "Workspace usage ({} turn(s)): in {} / out {} tokens, cache read {} / write {}, estimated cost {}.",
-                cost.records,
-                cost.usage.input_tokens,
-                cost.usage.output_tokens,
-                cost.usage.cache_read_tokens,
-                cost.usage.cache_write_tokens,
-                usd,
-            );
+            println!("{}", cost.format_report("Workspace usage"));
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Export { id, output }) => {

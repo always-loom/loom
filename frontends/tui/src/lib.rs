@@ -501,20 +501,7 @@ async fn run_tui_command(
             session.handle().submit(Op::Compact).await?;
         }
         "usage" | "cost" => match core.session_cost(session.session_id()).await {
-            Ok(cost) => {
-                let usd = cost
-                    .estimated_usd
-                    .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
-                app.push_notice(format!(
-                    "Session usage ({} turn(s)): in {} / out {} tokens, cache read {} / write {}, estimated cost {}.",
-                    cost.records,
-                    cost.usage.input_tokens,
-                    cost.usage.output_tokens,
-                    cost.usage.cache_read_tokens,
-                    cost.usage.cache_write_tokens,
-                    usd,
-                ));
-            }
+            Ok(cost) => app.push_notice(cost.format_report("Session usage")),
             Err(error) => app.input_error(format!("Could not read session usage: {error}")),
         },
         "copy" => clipboard_bridge::copy_last(app, core),

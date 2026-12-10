@@ -135,8 +135,10 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
 | Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
-| Pemakaian & biaya | `/usage`, `/cost` | menampilkan jumlah turn, token, cache, dan estimasi USD sesi aktif |
-| Picker sesi / resume | `/resume`, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan |
+| Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |
+| Picker sesi / resume | `/resume`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan (auto-judul dari pesan pertama) |
+| Ekspor sesi | `/export` | menulis JSON sesi aktif ke `loom-export-<id>.json` di workspace |
+| Diff workspace | `/diff` | menampilkan `git status` dan `git diff` workspace |
 | Picker `/` | `/` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | command, tool, MCP, dan skill; `Enter` menyisipkan `/nama ` |
 | Picker `@` | `@` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | file workspace dan skill; skill disisipkan sebagai `@skill:nama ` |
 | Skill lewat `/` | `/nama-skill args` | body skill menjadi prompt; `args` ditambahkan di akhir |

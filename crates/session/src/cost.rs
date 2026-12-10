@@ -6,12 +6,56 @@ use loom_protocol::TokenUsage;
 use loom_security::budget::CostLimit;
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelCost {
+    pub model: String,
+    pub usage: TokenUsage,
+    pub records: usize,
+    pub estimated_usd: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionCost {
     pub usage: TokenUsage,
     pub records: usize,
     /// `None` if the price of any model is unknown.
     pub estimated_usd: Option<f64>,
+    pub by_model: Vec<ModelCost>,
+}
+
+impl SessionCost {
+    pub fn format_report(&self, label: &str) -> String {
+        let usd = self
+            .estimated_usd
+            .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
+        let mut lines = vec![format!(
+            "{label} ({} turn(s)): in {} / out {} tokens, cache read {} / write {}, estimated cost {}.",
+            self.records,
+            self.usage.input_tokens,
+            self.usage.output_tokens,
+            self.usage.cache_read_tokens,
+            self.usage.cache_write_tokens,
+            usd,
+        )];
+        for model in &self.by_model {
+            let model_usd = model
+                .estimated_usd
+                .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
+            lines.push(format!(
+                "  - {} ({} turn(s)): in {} / out {} tokens, cache {}/{}, {}",
+                model.model,
+                model.records,
+                model.usage.input_tokens,
+                model.usage.output_tokens,
+                model.usage.cache_read_tokens,
+                model.usage.cache_write_tokens,
+                model_usd,
+            ));
+        }
+        lines.join("\n")
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -176,43 +220,64 @@ impl SessionStore {
             return Err(SessionError::SessionNotFound(session_id.into()));
         }
         let records = self.usage_records(session_id)?;
-        let mut usage = TokenUsage::default();
-        let mut estimated_usd = Some(0.0);
-        for record in &records {
-            usage.merge(&record.usage);
-            let record_cost = usage_cost(record, catalog);
-            estimated_usd = match (estimated_usd, record_cost) {
-                (Some(total), Some(cost)) if (total + cost).is_finite() => Some(total + cost),
-                _ => None,
-            };
-        }
-
-        Ok(SessionCost {
-            usage,
-            records: records.len(),
-            estimated_usd,
-        })
+        Ok(summarize_records(&records, catalog))
     }
 
     pub fn workspace_cost(&self, cwd: &str, catalog: &Catalog) -> Result<SessionCost> {
         let sessions = self.list_workspace_sessions(cwd)?;
-        let mut usage = TokenUsage::default();
-        let mut records = 0usize;
-        let mut estimated_usd = Some(0.0);
+        let mut all_records = Vec::new();
         for session in sessions {
-            let cost = self.session_cost(&session.id, catalog)?;
-            usage.merge(&cost.usage);
-            records = records.saturating_add(cost.records);
-            estimated_usd = match (estimated_usd, cost.estimated_usd) {
-                (Some(total), Some(part)) => Some(total + part),
-                _ => None,
-            };
+            all_records.extend(self.usage_records(&session.id)?);
         }
-        Ok(SessionCost {
+        Ok(summarize_records(&all_records, catalog))
+    }
+}
+
+fn summarize_records(records: &[UsageRecord], catalog: &Catalog) -> SessionCost {
+    let mut usage = TokenUsage::default();
+    let mut estimated_usd = Some(0.0);
+    let mut models: BTreeMap<String, (TokenUsage, usize, Option<f64>)> = BTreeMap::new();
+
+    for record in records {
+        usage.merge(&record.usage);
+        let record_cost = usage_cost(record, catalog);
+        estimated_usd = add_cost(estimated_usd, record_cost);
+
+        let key = record
+            .model
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "unknown".into());
+        let entry = models
+            .entry(key)
+            .or_insert_with(|| (TokenUsage::default(), 0, Some(0.0)));
+        entry.0.merge(&record.usage);
+        entry.1 += 1;
+        entry.2 = add_cost(entry.2, record_cost);
+    }
+
+    let by_model = models
+        .into_iter()
+        .map(|(model, (usage, records, estimated_usd))| ModelCost {
+            model,
             usage,
             records,
             estimated_usd,
         })
+        .collect();
+
+    SessionCost {
+        usage,
+        records: records.len(),
+        estimated_usd,
+        by_model,
+    }
+}
+
+fn add_cost(total: Option<f64>, part: Option<f64>) -> Option<f64> {
+    match (total, part) {
+        (Some(total), Some(part)) if (total + part).is_finite() => Some(total + part),
+        _ => None,
     }
 }
 
@@ -444,5 +509,8 @@ mod tests {
         assert_eq!(total.records, 2);
         assert_eq!(total.usage.input_tokens, 300);
         assert_eq!(total.usage.output_tokens, 75);
+        assert_eq!(total.by_model.len(), 1);
+        assert_eq!(total.by_model[0].model, "unknown");
+        assert!(total.format_report("Workspace usage").contains("unknown"));
     }
 }

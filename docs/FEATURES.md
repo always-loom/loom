@@ -14,7 +14,8 @@
 - `@skill:<nama>`: ekspansi body skill di `Core::expand_skill_mentions` sebelum mention file diproses
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)
 - @file / !cmd: frontends/tui/{input,file_picker,mentions}.rs, crates/commands/src/builtin.rs, crates/workspace/src/{file_index,mentions}.rs, crates/core/src/lib.rs
-- Resume sesi: crates/session/resume.rs, frontends/cli/resume_cmd.rs
+- Resume sesi, pencarian FTS5, auto-judul, ekspor JSON, & rekap biaya per model: `crates/session/{resume,history,export,cost,store}.rs`, `frontends/cli/src/resume_cmd.rs`, `frontends/cli/src/main.rs` (`loom resume --search`, `loom export`, `loom usage`)
+- Diff workspace (`loom diff`, `/diff`): `crates/git/src/lib.rs`, `frontends/cli/src/main.rs`, `frontends/tui/src/{app,lib}.rs`
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
 - Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model → Add model…`): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
