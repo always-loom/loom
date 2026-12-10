@@ -193,6 +193,27 @@ impl SessionStore {
             estimated_usd,
         })
     }
+
+    pub fn workspace_cost(&self, cwd: &str, catalog: &Catalog) -> Result<SessionCost> {
+        let sessions = self.list_workspace_sessions(cwd)?;
+        let mut usage = TokenUsage::default();
+        let mut records = 0usize;
+        let mut estimated_usd = Some(0.0);
+        for session in sessions {
+            let cost = self.session_cost(&session.id, catalog)?;
+            usage.merge(&cost.usage);
+            records = records.saturating_add(cost.records);
+            estimated_usd = match (estimated_usd, cost.estimated_usd) {
+                (Some(total), Some(part)) => Some(total + part),
+                _ => None,
+            };
+        }
+        Ok(SessionCost {
+            usage,
+            records,
+            estimated_usd,
+        })
+    }
 }
 
 fn usage_cost(record: &UsageRecord, catalog: &Catalog) -> Option<f64> {
@@ -357,5 +378,71 @@ mod tests {
         assert!(store
             .reserve_budget_cost("s1", &catalog, limit, 0.75)
             .is_ok());
+    }
+
+    #[test]
+    fn workspace_cost_aggregates_sessions_in_cwd_only() {
+        let mut store = SessionStore::in_memory().unwrap();
+        let catalog = Catalog::default();
+        store
+            .create_session(NewSession {
+                id: "w1".into(),
+                cwd: "/ws-a".into(),
+                model: None,
+                title: None,
+            })
+            .unwrap();
+        store
+            .create_session(NewSession {
+                id: "w2".into(),
+                cwd: "/ws-a".into(),
+                model: None,
+                title: None,
+            })
+            .unwrap();
+        store
+            .create_session(NewSession {
+                id: "other".into(),
+                cwd: "/ws-b".into(),
+                model: None,
+                title: None,
+            })
+            .unwrap();
+        store
+            .record_usage(
+                "w1",
+                None,
+                TokenUsage {
+                    input_tokens: 100,
+                    output_tokens: 50,
+                    ..TokenUsage::default()
+                },
+            )
+            .unwrap();
+        store
+            .record_usage(
+                "w2",
+                None,
+                TokenUsage {
+                    input_tokens: 200,
+                    output_tokens: 25,
+                    ..TokenUsage::default()
+                },
+            )
+            .unwrap();
+        store
+            .record_usage(
+                "other",
+                None,
+                TokenUsage {
+                    input_tokens: 999,
+                    ..TokenUsage::default()
+                },
+            )
+            .unwrap();
+        let total = store.workspace_cost("/ws-a", &catalog).unwrap();
+        assert_eq!(total.records, 2);
+        assert_eq!(total.usage.input_tokens, 300);
+        assert_eq!(total.usage.output_tokens, 75);
     }
 }

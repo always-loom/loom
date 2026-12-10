@@ -64,7 +64,16 @@ enum Command {
     /// Install the latest stable release.
     Update,
     /// List saved sessions or resume one by ID.
-    Resume { id: Option<String> },
+    Resume {
+        id: Option<String>,
+        /// Search session messages using SQLite FTS5.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// Show uncommitted git changes in the workspace.
+    Diff,
+    /// Show total token usage and estimated cost across workspace sessions.
+    Usage,
     /// Export a saved session as JSON.
     Export {
         /// Session ID to export.
@@ -206,12 +215,40 @@ async fn run() -> Result<ExitCode> {
             update_cmd::run().await?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Resume { id }) => {
+        Some(Command::Resume { id, search }) => {
             let core = CoreBuilder::discover()?.build()?;
-            match resume_cmd::select(&core, id.as_deref()).await? {
+            match resume_cmd::select(&core, id.as_deref(), search.as_deref()).await? {
                 Some(session) => run_session(&core, session).await,
                 None => Ok(ExitCode::SUCCESS),
             }
+        }
+        Some(Command::Diff) => {
+            let root = loom_core::workspace_root_for(&current_dir()?)?;
+            let status = loom_core::git::status(&root).await?;
+            let diff = loom_core::git::diff(&root).await?;
+            if diff.trim().is_empty() {
+                print!("{status}");
+            } else {
+                print!("{status}\n{diff}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Usage) => {
+            let core = CoreBuilder::discover()?.build()?;
+            let cost = core.workspace_cost().await?;
+            let usd = cost
+                .estimated_usd
+                .map_or_else(|| "unknown".into(), |value| format!("${value:.4}"));
+            println!(
+                "Workspace usage ({} turn(s)): in {} / out {} tokens, cache read {} / write {}, estimated cost {}.",
+                cost.records,
+                cost.usage.input_tokens,
+                cost.usage.output_tokens,
+                cost.usage.cache_read_tokens,
+                cost.usage.cache_write_tokens,
+                usd,
+            );
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Export { id, output }) => {
             let core = CoreBuilder::discover()?.build()?;
@@ -615,5 +652,8 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "config", "--schema"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "export", "sess-1"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "export", "sess-1", "--output", "out.json"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "resume", "--search", "login"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "diff"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "usage"]).is_ok());
     }
 }

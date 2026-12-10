@@ -77,6 +77,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("compact", "Summarize older conversation history"),
     ("copy", "Copy the last assistant response"),
     ("cost", "Show session token usage and estimated cost"),
+    ("diff", "Show uncommitted git changes in the workspace"),
     ("doctor", "Show workspace and configuration diagnostics"),
     ("export", "Export the current session to JSON"),
     ("model", "Choose the active model"),
@@ -1260,11 +1261,19 @@ impl App {
         }
         if let Some(picker) = &self.session_picker {
             let labels = picker.labels();
+            let hint = if picker.query().is_empty() {
+                "Type to filter · ↑↓ select · Enter resume · Esc cancel".to_owned()
+            } else {
+                format!(
+                    "Filter: {} · ↑↓ select · Enter resume · Esc cancel",
+                    picker.query()
+                )
+            };
             dialogs::render_list(
                 frame,
                 frame.area(),
                 "Sessions",
-                "↑↓ select · Enter resume · Esc cancel",
+                &hint,
                 &labels,
                 picker.selected(),
                 &theme,

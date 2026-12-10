@@ -15,19 +15,31 @@ pub enum SessionPickerAction {
 
 pub struct SessionPickerState {
     sessions: Vec<SessionSummary>,
+    query: String,
+    filtered: Vec<usize>,
     dialog: DialogState,
 }
 
 impl SessionPickerState {
     pub fn new(sessions: Vec<SessionSummary>) -> Self {
+        let filtered: Vec<usize> = (0..sessions.len()).collect();
         Self {
-            dialog: DialogState::new(sessions.len(), 0),
+            dialog: DialogState::new(filtered.len(), 0),
             sessions,
+            query: String::new(),
+            filtered,
         }
     }
 
     pub fn labels(&self) -> Vec<String> {
-        self.sessions.iter().map(label).collect()
+        self.filtered
+            .iter()
+            .filter_map(|&index| self.sessions.get(index).map(label))
+            .collect()
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     pub fn selected(&self) -> usize {
@@ -35,15 +47,44 @@ impl SessionPickerState {
     }
 
     pub fn handle_key(&mut self, action: KeyAction) -> SessionPickerAction {
+        match action {
+            KeyAction::Insert(character) => {
+                self.query.push(character);
+                self.refilter();
+                return SessionPickerAction::None;
+            }
+            KeyAction::Backspace => {
+                if self.query.pop().is_some() {
+                    self.refilter();
+                }
+                return SessionPickerAction::None;
+            }
+            _ => {}
+        }
         match self.dialog.handle_key(action) {
             DialogAction::Select => self
-                .sessions
+                .filtered
                 .get(self.dialog.selected())
+                .and_then(|&index| self.sessions.get(index))
                 .map(|session| SessionPickerAction::Select(session.id.clone()))
                 .unwrap_or(SessionPickerAction::None),
             DialogAction::Cancel => SessionPickerAction::Cancel,
             DialogAction::None => SessionPickerAction::None,
         }
+    }
+
+    fn refilter(&mut self) {
+        let needle = self.query.to_ascii_lowercase();
+        self.filtered = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, session)| {
+                needle.is_empty() || label(session).to_ascii_lowercase().contains(&needle)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.dialog = DialogState::new(self.filtered.len(), 0);
     }
 }
 
@@ -94,6 +135,25 @@ mod tests {
         assert_eq!(
             picker.handle_key(KeyAction::Escape),
             SessionPickerAction::Cancel
+        );
+    }
+
+    #[test]
+    fn filters_sessions_by_substring() {
+        let mut picker = SessionPickerState::new(vec![
+            session("11111111-aaaa", "Fix login", Some("gpt-4o"), 2),
+            session("22222222-bbbb", "Add tests", Some("claude"), 1),
+        ]);
+        for c in "tests".chars() {
+            assert_eq!(
+                picker.handle_key(KeyAction::Insert(c)),
+                SessionPickerAction::None
+            );
+        }
+        assert_eq!(picker.labels().len(), 1);
+        assert_eq!(
+            picker.handle_key(KeyAction::Newline),
+            SessionPickerAction::Select("22222222-bbbb".into())
         );
     }
 }

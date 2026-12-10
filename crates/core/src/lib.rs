@@ -781,6 +781,21 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
+    /// Ringkasan penggunaan token dan estimasi biaya lintas sesi untuk workspace ini.
+    pub async fn workspace_cost(&self) -> Result<SessionCost> {
+        let store = Arc::clone(&self.store);
+        let catalog = self.router.catalog();
+        let cwd = self.workspace_root.to_string_lossy().into_owned();
+        tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            store.workspace_cost(&cwd, &catalog).map_err(session_error)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+    }
+
     /// Ekspor satu sesi workspace sebagai JSON portabel.
     pub async fn export_session(&self, session_id: &str) -> Result<String> {
         let store = Arc::clone(&self.store);
@@ -844,6 +859,39 @@ impl Core {
                 updated_at: session.updated_at,
             })
             .collect())
+    }
+
+    /// Cari sesi di workspace berdasarkan isi pesan (SQLite FTS5).
+    pub async fn search_sessions(&self, query: &str) -> Result<Vec<SessionSummary>> {
+        let store = Arc::clone(&self.store);
+        let cwd = self.workspace_root.to_string_lossy().into_owned();
+        let query = query.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            let hits = store.search_messages(&query, 50).map_err(session_error)?;
+            let mut seen = std::collections::BTreeSet::new();
+            let mut matched = Vec::new();
+            for hit in hits {
+                if !seen.insert(hit.session_id.clone()) {
+                    continue;
+                }
+                if let Some(session) = store.get_session(&hit.session_id).map_err(session_error)? {
+                    if session.cwd == cwd {
+                        matched.push(SessionSummary {
+                            id: session.id,
+                            title: session.title.unwrap_or_else(|| "Untitled session".into()),
+                            model: session.model,
+                            updated_at: session.updated_at,
+                        });
+                    }
+                }
+            }
+            Ok(matched)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
     /// Resume a stored session with its recorded model and repaintable history.

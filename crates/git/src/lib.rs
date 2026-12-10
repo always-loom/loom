@@ -11,6 +11,10 @@ pub async fn status(root: &Path) -> Result<String> {
     run(root, "git", &["status", "--short", "--branch"]).await
 }
 
+pub async fn diff(root: &Path) -> Result<String> {
+    run(root, "git", &["diff"]).await
+}
+
 async fn run(root: &Path, program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new(program)
         .args(args)
