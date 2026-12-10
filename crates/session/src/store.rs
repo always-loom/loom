@@ -339,12 +339,34 @@ fn insert_message(
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![session_id, role, content, content_blocks, created_at],
     )?;
+    if message.role == Role::User {
+        if let Some(title) = auto_title(&content) {
+            connection.execute(
+                "UPDATE sessions SET title = ?1 WHERE id = ?2 AND (title IS NULL OR title = '')",
+                params![title, session_id],
+            )?;
+        }
+    }
     Ok(StoredMessage {
         id: connection.last_insert_rowid(),
         session_id: session_id.into(),
         message,
         created_at,
     })
+}
+
+fn auto_title(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    const MAX_CHARS: usize = 60;
+    if collapsed.chars().count() <= MAX_CHARS {
+        return Some(collapsed);
+    }
+    let truncated: String = collapsed.chars().take(MAX_CHARS - 1).collect();
+    Some(format!("{}…", truncated.trim_end()))
 }
 
 pub(crate) fn timestamp_now() -> Result<i64> {
@@ -630,5 +652,44 @@ mod tests {
             store.replace_messages("missing", vec![Message::new(Role::Assistant, "summary")]),
             Err(SessionError::SessionNotFound(id)) if id == "missing"
         ));
+    }
+
+    #[test]
+    fn auto_names_session_title_from_first_user_message() {
+        let mut store = SessionStore::in_memory().unwrap();
+        store
+            .create_session(NewSession {
+                id: "s1".into(),
+                cwd: "/workspace".into(),
+                model: None,
+                title: None,
+            })
+            .unwrap();
+        store
+            .append_message("s1", Message::new(Role::User, "  fix   login bug\nmore"))
+            .unwrap();
+        store
+            .append_message("s1", Message::new(Role::User, "second message"))
+            .unwrap();
+        assert_eq!(
+            store.get_session("s1").unwrap().unwrap().title.as_deref(),
+            Some("fix login bug")
+        );
+
+        store
+            .create_session(NewSession {
+                id: "s2".into(),
+                cwd: "/workspace".into(),
+                model: None,
+                title: Some("Custom".into()),
+            })
+            .unwrap();
+        store
+            .append_message("s2", Message::new(Role::User, "should not overwrite"))
+            .unwrap();
+        assert_eq!(
+            store.get_session("s2").unwrap().unwrap().title.as_deref(),
+            Some("Custom")
+        );
     }
 }

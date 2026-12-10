@@ -78,6 +78,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("copy", "Copy the last assistant response"),
     ("cost", "Show session token usage and estimated cost"),
     ("doctor", "Show workspace and configuration diagnostics"),
+    ("export", "Export the current session to JSON"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
     ("paste-image", "Paste an image from the clipboard"),

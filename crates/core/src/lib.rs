@@ -781,6 +781,31 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
+    /// Ekspor satu sesi workspace sebagai JSON portabel.
+    pub async fn export_session(&self, session_id: &str) -> Result<String> {
+        let store = Arc::clone(&self.store);
+        let id = session_id.to_owned();
+        let workspace = self.workspace_root.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = store
+                .lock()
+                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+            let stored = store
+                .get_session(&id)
+                .map_err(session_error)?
+                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))?;
+            if Path::new(&stored.cwd) != workspace {
+                return Err(LoomError::Config(format!(
+                    "session '{}' belongs to a different workspace",
+                    stored.id
+                )));
+            }
+            store.export_json(&id).map_err(session_error)
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+    }
+
     /// Baca ulang config dari disk dan bangun ulang router model.
     fn reload_config(&mut self) -> Result<()> {
         let mut config =

@@ -521,6 +521,21 @@ async fn run_tui_command(
         "save-copy" => clipboard_bridge::save(app, core),
         "paste-image" => clipboard_bridge::paste(true, app, core, session),
         "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
+        "export" => match core.export_session(session.session_id()).await {
+            Ok(json) => {
+                let short: String = session.session_id().chars().take(8).collect();
+                let path = core
+                    .workspace_root()
+                    .join(format!("loom-export-{short}.json"));
+                match std::fs::write(&path, json) {
+                    Ok(()) => app.push_notice(format!("Exported session to {}.", path.display())),
+                    Err(error) => {
+                        app.input_error(format!("Could not write {}: {error}", path.display()))
+                    }
+                }
+            }
+            Err(error) => app.input_error(format!("Could not export session: {error}")),
+        },
         "model" | "models" => {
             let mut models = core.available_models();
             models.push(model_picker::ADD_MODEL_ENTRY.into());

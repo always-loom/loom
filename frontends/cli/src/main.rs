@@ -65,6 +65,14 @@ enum Command {
     Update,
     /// List saved sessions or resume one by ID.
     Resume { id: Option<String> },
+    /// Export a saved session as JSON.
+    Export {
+        /// Session ID to export.
+        id: String,
+        /// Write JSON to this file instead of standard output.
+        #[arg(long)]
+        output: Option<std::path::PathBuf>,
+    },
     /// Show credential status without printing values.
     Auth {
         #[command(subcommand)]
@@ -204,6 +212,20 @@ async fn run() -> Result<ExitCode> {
                 Some(session) => run_session(&core, session).await,
                 None => Ok(ExitCode::SUCCESS),
             }
+        }
+        Some(Command::Export { id, output }) => {
+            let core = CoreBuilder::discover()?.build()?;
+            let json = core.export_session(&id).await?;
+            match output {
+                Some(path) => {
+                    std::fs::write(&path, &json).map_err(|error| {
+                        LoomError::Config(format!("failed to write {}: {error}", path.display()))
+                    })?;
+                    println!("Exported session to {}.", path.display());
+                }
+                None => println!("{json}"),
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Auth { command }) => {
             if let Some(command) = command {
@@ -591,5 +613,7 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "model", "default", "gpt-4o"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "model", "remove", "gpt-4o"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "config", "--schema"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "export", "sess-1"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "export", "sess-1", "--output", "out.json"]).is_ok());
     }
 }
