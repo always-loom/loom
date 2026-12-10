@@ -40,6 +40,8 @@ use loom_tools::{
     registry::ToolRegistry,
 };
 use loom_workspace::file_index::FileIndex;
+
+mod invocables;
 use std::{
     collections::HashMap,
     fs,
@@ -56,6 +58,7 @@ pub use loom_auth::{keyring as credentials, oauth as device_oauth};
 pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
+pub use invocables::{Invocable, InvocableKind};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
 pub use loom_config::{keybinds::SubmitKey, TuiConfig};
 pub use loom_git as git;
@@ -367,6 +370,81 @@ impl Core {
     }
 
     /// Resolve input, expanding a custom slash command into its prompt.
+    /// Katalog semua item yang bisa dipanggil lewat slash picker. Urutan
+    /// kemunculan mencerminkan presedensi pemanggilan: custom, builtin, tool,
+    /// MCP, lalu skill; nama yang sama hanya muncul sekali.
+    pub fn invocables(&self) -> Vec<Invocable> {
+        use InvocableKind::{Builtin, Custom, Mcp, Skill, Tool};
+
+        let mut items = Vec::new();
+        for name in self.commands.names() {
+            if let Some(command) = self.commands.get(name) {
+                items.push(Invocable {
+                    name: command.name.clone(),
+                    description: command.description.clone(),
+                    argument_hint: command.argument_hint.clone(),
+                    kind: Custom,
+                });
+            }
+        }
+        for (name, description) in loom_commands::builtin::BUILTIN_COMMANDS {
+            items.push(Invocable {
+                name: (*name).to_owned(),
+                description: (*description).to_owned(),
+                argument_hint: None,
+                kind: Builtin,
+            });
+        }
+        for tool in self.tools.definitions() {
+            items.push(Invocable {
+                name: tool.name,
+                description: tool.description,
+                argument_hint: Some(invocables::argument_hint(&tool.input_schema)),
+                kind: Tool,
+            });
+        }
+        for tool in self.mcp.definitions() {
+            items.push(Invocable {
+                name: tool.name,
+                description: tool.description,
+                argument_hint: Some(invocables::argument_hint(&tool.input_schema)),
+                kind: Mcp,
+            });
+        }
+        for skill in self.skills.available() {
+            items.push(Invocable {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+                argument_hint: None,
+                kind: Skill,
+            });
+        }
+        invocables::dedupe(items)
+    }
+
+    /// Cari skill yang tersedia berdasarkan nama. Prefiks `skill:` diterima
+    /// agar query dari picker `@` tidak perlu dibersihkan pemanggil.
+    pub fn search_skills(&self, query: &str, limit: usize) -> Vec<Invocable> {
+        let query = query.strip_prefix("skill:").unwrap_or(query).to_lowercase();
+        let mut items: Vec<Invocable> = self
+            .skills
+            .available()
+            .filter(|skill| {
+                let name = skill.name.to_lowercase();
+                name.contains(&query)
+            })
+            .map(|skill| Invocable {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+                argument_hint: None,
+                kind: InvocableKind::Skill,
+            })
+            .collect();
+        items.sort_by(|left, right| left.name.cmp(&right.name));
+        items.truncate(limit);
+        items
+    }
+
     pub fn resolve_input(&self, input: &str) -> Result<InputCommand> {
         if let Some(invocation) = parse_invocation(input) {
             if let Some(command) = self.commands.get(&invocation.name) {
