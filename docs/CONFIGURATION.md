@@ -5,9 +5,9 @@ Loom memuat konfigurasi global dari `~/.loom/config.toml`, konfigurasi proyek da
 global di semua OS.
 
 Jalankan `loom setup` untuk memilih preset provider (OpenAI, Anthropic, Google Gemini, Ollama,
-atau endpoint Custom kompatibel OpenAI), memasukkan endpoint kustom bila perlu dan API key
-(kecuali Ollama), lalu memilih model dari daftar yang terdeteksi otomatis. Wizard menulis
-`~/.loom/config.toml` beserta pengaturan opsional sebagai komentar. Jalankan
+endpoint Custom kompatibel OpenAI, atau `custom-anthropic` untuk proxy kompatibel Anthropic),
+memasukkan endpoint kustom bila perlu dan API key (kecuali Ollama), lalu memilih model dari
+daftar yang terdeteksi otomatis. Wizard menulis `~/.loom/config.toml` beserta pengaturan opsional sebagai komentar. Jalankan
 `loom setup --model <id>` untuk membuat `loom.toml` Ollama di proyek tanpa prompt.
 
 Gunakan `loom provider` untuk mengelola provider pada konfigurasi yang sudah ada:

@@ -6,8 +6,10 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
 `loom config --schema`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`,
 `/usage`, dan `/cost` sudah tersedia. Discovery mendeteksi metadata model (context window,
-max output, kapabilitas) dan mengikuti paginasi; picker TUI mendukung filter ketik langsung.
-Verifikasi manual dengan key asli OpenAI/Anthropic/Gemini belum dijalankan di CI.
+max output, kapabilitas), mengikuti paginasi, dan mendukung preset `custom-anthropic`
+(`protocol = "anthropic"`). Parity `/provider`, `/model`, `/compact` tersedia di `server`,
+`acp`, dan `gateway`; picker TUI mendukung filter ketik langsung. Verifikasi manual dengan
+key asli OpenAI/Anthropic/Gemini belum dijalankan di CI.
 
 ## Perbaikan major audit deployment
 
@@ -83,7 +85,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian/pencarian nama | 7 |
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
-| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook, orkestrasi setup provider (`provider_setup`) & reload router | 63 |
+| Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook, orkestrasi setup provider (`provider_setup`) & reload router | 64 |
 | Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
@@ -93,8 +95,8 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi dengan filter, dialog `/provider` & `/model → Add model…`, `/compact`, `/usage`/`/cost`, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 65 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
-| Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |
-| Gateway | `frontends/gateway` | Telegram Bot API dan Discord REST, allowlist, mode Plan | 4 |
+| Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval, serta parity `/provider`, `/model`, `/compact` | 4 |
+| Gateway | `frontends/gateway` | Telegram Bot API dan Discord REST, allowlist, mode Plan, serta parity `/provider`, `/model`, `/compact` | 5 |
 | Wiring | root `Cargo.toml`, tiap `Cargo.toml` | workspace deps, lint, dependensi antar-lapisan | — |
 | Infrastruktur | `.circleci/config.yml`, `.circleci/test-suites.yml`, `.github/workflows/ci.yml`, `justfile`, `scripts/` | CircleCI Linux, macOS, dan Windows, serta cek kompilasi lintas target | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |

@@ -147,9 +147,11 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - CLI LSP dan Git, tool LSP opsional, keyring OS, OAuth device flow, logging dengan redaksi, dan invalidasi indeks workspace sudah tersedia. Uji native macOS/Windows menunggu CI.
 - [x] **4.7 `server` (axum, WebSocket), `acp` (IDE), `gateway` (Telegram/Discord)**
   - Server WebSocket terautentikasi, ACP v1 stdio, dan gateway Telegram/Discord mode Plan sudah tersedia. Uji layanan bot dengan akun sungguhan dan CI native macOS/Windows masih menunggu.
-- [x] **4.8 setup provider & deteksi model (`provider/discovery`, `config/update`, `core/provider_setup`, `loom provider add`, TUI `/provider` & `/model → Add model…`)**
-  - `loom setup`, `loom provider add`, dan perintah TUI `/provider` / `/model → Add model…` mendeteksi daftar model dari endpoint, memvalidasi config gabungan sebelum menulis atomik dengan `toml_edit`, menyimpan API key hanya di keyring atau `api_key_env`, dan memuat ulang router di memori tanpa restart sesi TUI.
-  - Batas: proxy yang hanya berbicara protokol Anthropic tidak didukung alur Custom (tetap manual di TOML), dan paginasi katalog model di atas 1000 entri belum diikuti.
+- [x] **4.8 setup provider, deteksi model, & parity perintah (`provider/discovery`, `config/{update,schema}`, `core/provider_setup`, CLI/TUI/Server/ACP/Gateway)**
+  - `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`, dan `/cost` sudah tersedia.
+  - Discovery mendukung auto-isi metadata model (`context_window`, `max_output`, `supports_images`, `supports_pdf`, `supports_tools`), paginasi (`after_id`/`nextPageToken`), dan preset `custom-anthropic` (`protocol = "anthropic"`).
+  - Parity `/provider`, `/model`, `/compact` tersedia di `frontends/server` (`ClientOp`), `crates/acp`, dan `frontends/gateway`.
+  - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar dan transport WebSocket/ACP/bot penuh belum dijalankan.
 
 ## Fase 5 — Rilis & kualitas
 - [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`
@@ -159,4 +161,5 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE). Lengkapi pemberitahuan lisensi dependensi untuk tiap target sebelum rilis binary publik.
   - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
 - [ ] Harness evaluasi dengan model sungguhan (`evals/`)
-- [ ] JSON Schema untuk config; tes snapshot prompt; peningkatan estimasi token
+- [x] JSON Schema Draft-07 untuk config (`loom config --schema`, `crates/config/src/schema.rs`)
+- [ ] Tes snapshot prompt; peningkatan estimasi token
