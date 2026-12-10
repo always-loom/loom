@@ -18,3 +18,10 @@ serde_json = { workspace = true }
 subtle = "2"
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+futures-util = { workspace = true }
+loom-config = { workspace = true }
+loom-provider = { workspace = true }
+loom-session = { workspace = true }
+tokio-tungstenite = "0.29"

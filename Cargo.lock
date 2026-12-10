@@ -2828,13 +2828,18 @@ name = "loom-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
+ "loom-config",
  "loom-core",
  "loom-protocol",
+ "loom-provider",
  "loom-runtime",
+ "loom-session",
  "serde",
  "serde_json",
  "subtle",
  "tokio",
+ "tokio-tungstenite",
  "tokio-util",
 ]
 

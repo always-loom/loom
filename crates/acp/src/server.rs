@@ -512,6 +512,38 @@ mod tests {
             let runner = Arc::new(WaitingTurn(self.started.clone()));
             Ok(("test-session".into(), loom_runtime::spawn_session(runner)))
         }
+
+        async fn models(&self) -> Vec<String> {
+            vec!["alpha".into(), "beta".into()]
+        }
+
+        async fn switch_model(
+            &self,
+            _session_id: &str,
+            model_id: &str,
+        ) -> loom_protocol::Result<SessionHandle> {
+            if model_id != "beta" {
+                return Err(LoomError::Config("unknown model".into()));
+            }
+            let runner = Arc::new(WaitingTurn(self.started.clone()));
+            Ok(loom_runtime::spawn_session(runner))
+        }
+
+        async fn providers(&self) -> Vec<String> {
+            vec!["openai".into()]
+        }
+
+        async fn add_provider(
+            &self,
+            preset: &str,
+            model: &str,
+            _endpoint: Option<&str>,
+            _key_env: Option<&str>,
+        ) -> loom_protocol::Result<String> {
+            Ok(format!(
+                "Configured provider '{preset}' with model '{model}'."
+            ))
+        }
     }
 
     #[tokio::test]
@@ -556,5 +588,56 @@ mod tests {
         })
         .await
         .expect("ACP must accept cancellation during an active turn");
+    }
+
+    #[tokio::test]
+    async fn handles_compact_model_and_provider_slash_commands() {
+        use agent_client_protocol::Channel;
+        use std::time::Duration;
+
+        let (agent_transport, client_transport) = Channel::duplex();
+        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let factory = Arc::new(TestFactory {
+            root: root.clone(),
+            started: Arc::new(tokio::sync::Notify::new()),
+        });
+        let agent = tokio::spawn(serve_on(factory, agent_transport));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            Client
+                .v1()
+                .connect_with(client_transport, async move |connection| {
+                    connection
+                        .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    let session = connection
+                        .send_request(NewSessionRequest::new(root))
+                        .block_task()
+                        .await?;
+                    let session_id = session.session_id;
+                    for command in [
+                        "/compact",
+                        "/model",
+                        "/model beta",
+                        "/provider",
+                        "/provider add ollama llama3.2",
+                    ] {
+                        let response = connection
+                            .send_request(PromptRequest::new(
+                                session_id.clone(),
+                                vec![ContentBlock::Text(TextContent::new(command))],
+                            ))
+                            .block_task()
+                            .await?;
+                        assert_eq!(response.stop_reason, StopReason::EndTurn);
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            agent.await.unwrap().unwrap();
+        })
+        .await
+        .expect("ACP slash commands must complete");
     }
 }

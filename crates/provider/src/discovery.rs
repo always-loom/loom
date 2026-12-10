@@ -317,6 +317,7 @@ fn parse_openai_item(id: &str, item: &Value) -> DiscoveredModel {
     let max_output = item
         .get("top_provider")
         .and_then(|provider| provider.get("max_completion_tokens"))
+        .or_else(|| item.get("max_completion_tokens"))
         .or_else(|| item.get("max_output_tokens"))
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
@@ -325,16 +326,33 @@ fn parse_openai_item(id: &str, item: &Value) -> DiscoveredModel {
         .get("architecture")
         .and_then(|arch| arch.get("input_modalities"))
         .and_then(Value::as_array);
-    let supports_images =
-        modalities.map(|list| list.iter().any(|entry| entry.as_str() == Some("image")));
-    let supports_pdf = modalities.map(|list| {
-        list.iter()
-            .any(|entry| entry.as_str() == Some("file") || entry.as_str() == Some("pdf"))
-    });
+    let capabilities = item.get("capabilities");
+    let supports_images = modalities
+        .map(|list| list.iter().any(|entry| entry.as_str() == Some("image")))
+        .or_else(|| {
+            capabilities
+                .and_then(|caps| caps.get("vision"))
+                .and_then(Value::as_bool)
+        });
+    let supports_pdf = modalities
+        .map(|list| {
+            list.iter()
+                .any(|entry| entry.as_str() == Some("file") || entry.as_str() == Some("pdf"))
+        })
+        .or_else(|| {
+            capabilities
+                .and_then(|caps| caps.get("pdf"))
+                .and_then(Value::as_bool)
+        });
     let supports_tools = item
         .get("supported_parameters")
         .and_then(Value::as_array)
-        .map(|params| params.iter().any(|entry| entry.as_str() == Some("tools")));
+        .map(|params| params.iter().any(|entry| entry.as_str() == Some("tools")))
+        .or_else(|| {
+            capabilities
+                .and_then(|caps| caps.get("tools"))
+                .and_then(Value::as_bool)
+        });
     DiscoveredModel {
         id: id.to_owned(),
         context_window,
@@ -633,6 +651,56 @@ mod tests {
             )
             .unwrap(),
             "https://api.anthropic.com/v1/models?limit=1000&after_id=claude-1"
+        );
+    }
+
+    #[tokio::test]
+    async fn follows_multi_page_pagination_over_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            for page in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let req_text = String::from_utf8_lossy(&request);
+                paths.push(req_text.lines().next().unwrap_or_default().to_owned());
+                let body = if page == 0 {
+                    r#"{"data":[{"id":"claude-1"}],"has_more":true,"last_id":"claude-1"}"#
+                } else {
+                    r#"{"data":[{"id":"claude-2"}],"has_more":false}"#
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+            paths
+        });
+
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let models = discover_models(Flavor::Anthropic, Some(&endpoint), Some("ant-key"))
+            .await
+            .unwrap();
+        let paths = server.join().unwrap();
+
+        assert_eq!(models, ["claude-1", "claude-2"]);
+        assert!(
+            paths[0].starts_with("GET /v1/models?limit=1000 HTTP/1.1"),
+            "{paths:?}"
+        );
+        assert!(
+            paths[1].starts_with("GET /v1/models?limit=1000&after_id=claude-1 HTTP/1.1"),
+            "{paths:?}"
         );
     }
 }
