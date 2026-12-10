@@ -1309,9 +1309,7 @@ async fn interrupt_in_a_tool_batch_leaves_history_usable_for_the_next_turn() {
     })));
 }
 
-async fn collect_direct_events(
-    events: &mut tokio::sync::broadcast::Receiver<Event>,
-) -> Vec<Event> {
+async fn collect_direct_events(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
     let mut collected = Vec::new();
     loop {
         let event = next_event(events, |event| {
@@ -1409,10 +1407,9 @@ async fn direct_tool_call_unknown_tool_is_a_failed_output() {
         event,
         Event::ToolOutput { text, .. } if text.contains("not registered")
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        Event::ToolCallEnd { ok: false, .. }
-    )));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::ToolCallEnd { ok: false, .. })));
 }
 
 #[tokio::test]

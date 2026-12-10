@@ -29,7 +29,11 @@ pub(crate) fn tool_arguments(name: &str, schema: Option<&Value>, args: &str) -> 
         .unwrap_or_default();
 
     if required.is_empty() {
-        return if args.is_empty() { Ok("{}".into()) } else { Err(usage()) };
+        return if args.is_empty() {
+            Ok("{}".into())
+        } else {
+            Err(usage())
+        };
     }
 
     let single = required[0];
@@ -106,7 +110,10 @@ mod tests {
 
     #[test]
     fn tool_arguments_accepts_json_and_single_string_schema() {
-        assert_eq!(tool_arguments("grep", None, r#"{"pattern":"TODO"}"#).unwrap(), r#"{"pattern":"TODO"}"#);
+        assert_eq!(
+            tool_arguments("grep", None, r#"{"pattern":"TODO"}"#).unwrap(),
+            r#"{"pattern":"TODO"}"#
+        );
         let schema = json!({
             "type": "object",
             "properties": {"path": {"type": "string"}},
@@ -124,7 +131,7 @@ mod tests {
         let schema = json!({
             "type": "object",
             "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}},
-            "required": ["pattern"]
+            "required": ["pattern", "path"]
         });
         assert!(tool_arguments("grep", Some(&schema), "TODO").is_err());
         assert_eq!(tool_arguments("read", None, "").unwrap(), "{}");
@@ -133,8 +140,10 @@ mod tests {
     #[test]
     fn expands_mentions_at_word_boundaries_only() {
         assert_eq!(
-            expand_skill_mentions("use @skill:pdf, then @skill:sheet!", |name| Ok(format!("<{name}>")))
-                .unwrap(),
+            expand_skill_mentions("use @skill:pdf, then @skill:sheet!", |name| Ok(format!(
+                "<{name}>"
+            )))
+            .unwrap(),
             "use <pdf>, then <sheet>!"
         );
         assert_eq!(

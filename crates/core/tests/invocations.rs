@@ -113,10 +113,7 @@ fn unknown_mcp_tool_is_accepted_before_server_starts() {
     let command = core
         .resolve_input(r#"/mcp__github__create_issue {"title":"x"}"#)
         .unwrap();
-    assert!(matches!(
-        command,
-        loom_core::InputCommand::Tool { .. }
-    ));
+    assert!(matches!(command, loom_core::InputCommand::Tool { .. }));
 }
 
 #[test]

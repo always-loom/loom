@@ -55,11 +55,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use invocables::{Invocable, InvocableKind};
 pub use loom_auth::{keyring as credentials, oauth as device_oauth};
 pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
 pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
-pub use invocables::{Invocable, InvocableKind};
 pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
 pub use loom_config::{keybinds::SubmitKey, TuiConfig};
 pub use loom_git as git;

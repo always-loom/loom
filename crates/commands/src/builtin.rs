@@ -23,7 +23,10 @@ pub enum InputCommand {
         prompt: String,
     },
     /// A registered tool invoked directly; `arguments` is an encoded JSON object.
-    Tool { name: String, arguments: String },
+    Tool {
+        name: String,
+        arguments: String,
+    },
     /// A skill invoked directly; `prompt` is the skill body plus optional args.
     Skill {
         name: String,
@@ -34,9 +37,7 @@ pub enum InputCommand {
 
 /// Names of every built-in slash command the commands crate parses, without
 /// the leading slash.
-pub const BUILTIN_COMMAND_NAMES: &[&str] = &[
-    "clear", "exit", "help", "quit", "rewind", "undo",
-];
+pub const BUILTIN_COMMAND_NAMES: &[&str] = &["clear", "exit", "help", "quit", "rewind", "undo"];
 
 /// Nama dan deskripsi setiap command built-in, tanpa garis miring.
 pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
