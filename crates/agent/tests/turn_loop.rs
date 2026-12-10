@@ -1308,3 +1308,173 @@ async fn interrupt_in_a_tool_batch_leaves_history_usable_for_the_next_turn() {
         matches!(block, loom_protocol::ContentBlock::ToolResult { tool_call_id, is_error: true, .. } if tool_call_id == "second")
     })));
 }
+
+async fn collect_direct_events(
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+) -> Vec<Event> {
+    let mut collected = Vec::new();
+    loop {
+        let event = next_event(events, |event| {
+            matches!(
+                event,
+                Event::ToolCallBegin { .. }
+                    | Event::ToolOutput { .. }
+                    | Event::ToolCallEnd { .. }
+                    | Event::Error { .. }
+                    | Event::TurnFinished { .. }
+            )
+        })
+        .await;
+        let finished = matches!(&event, Event::TurnFinished { .. });
+        collected.push(event);
+        if finished {
+            return collected;
+        }
+    }
+}
+
+fn direct_reason(events: &[Event]) -> FinishReason {
+    events
+        .iter()
+        .find_map(|event| match event {
+            Event::TurnFinished { reason, .. } => Some(*reason),
+            _ => None,
+        })
+        .expect("turn finished")
+}
+
+#[tokio::test]
+async fn direct_tool_call_emits_output_between_begin_and_end() {
+    let temp = TestDir::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(NamedTool("echo")).unwrap();
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    );
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::RunTool {
+            name: "echo".into(),
+            arguments: "{}".into(),
+        })
+        .await
+        .unwrap();
+    let events = collect_direct_events(&mut events).await;
+    assert_eq!(direct_reason(&events), FinishReason::Completed);
+    let kinds: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolCallBegin { .. } => Some("begin"),
+            Event::ToolOutput { .. } => Some("output"),
+            Event::ToolCallEnd { .. } => Some("end"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["begin", "output", "end"]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolOutput { text, truncated: false, .. } if text == "registry"
+    )));
+}
+
+#[tokio::test]
+async fn direct_tool_call_unknown_tool_is_a_failed_output() {
+    let temp = TestDir::new();
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    );
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::RunTool {
+            name: "missing".into(),
+            arguments: "{}".into(),
+        })
+        .await
+        .unwrap();
+    let events = collect_direct_events(&mut events).await;
+    assert_eq!(direct_reason(&events), FinishReason::Completed);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolOutput { text, .. } if text.contains("not registered")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolCallEnd { ok: false, .. }
+    )));
+}
+
+#[tokio::test]
+async fn direct_tool_call_is_rejected_in_plan_mode() {
+    let temp = TestDir::new();
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Plan,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    );
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::RunTool {
+            name: "echo".into(),
+            arguments: "{}".into(),
+        })
+        .await
+        .unwrap();
+    let events = collect_direct_events(&mut events).await;
+    assert_eq!(direct_reason(&events), FinishReason::Failed);
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::Error { .. })));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, Event::ToolCallBegin { .. })));
+}
+
+#[tokio::test]
+async fn direct_mcp_tool_starts_server_then_executes() {
+    let temp = TestDir::new();
+    let mcp = Arc::new(FakeMcp::with_tools(vec![definition("mcp__mock__echo")]));
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    )
+    .with_mcp(mcp.clone());
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::RunTool {
+            name: "mcp__mock__echo".into(),
+            arguments: "{}".into(),
+        })
+        .await
+        .unwrap();
+    let events = collect_direct_events(&mut events).await;
+    assert_eq!(direct_reason(&events), FinishReason::Completed);
+    assert_eq!(mcp.starts(), 1);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolOutput { text, .. } if text == "fake:{}"
+    )));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::ToolCallEnd { ok: true, .. })));
+}

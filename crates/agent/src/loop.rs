@@ -283,26 +283,34 @@ impl AgentRunner {
         }
     }
 
+    /// Nyalakan server MCP yang dikonfigurasi. `Ok(false)` berarti ada server
+    /// yang gagal; kegagalannya sudah dilaporkan sebagai `Event::Error`.
+    async fn ensure_mcp(&self, context: &TurnContext) -> Result<bool> {
+        let Some(mcp) = &self.mcp else {
+            return Ok(true);
+        };
+        let approval = RuntimeMcpApproval {
+            turn_id: context.turn_id,
+            events: context.events.clone(),
+            broker: context.approvals.clone(),
+            cancellation: context.cancel.clone(),
+        };
+        let report = tokio::select! {
+            biased;
+            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            report = mcp.ensure_started(&approval, &context.cancel) => report?,
+        };
+        for (name, message) in &report.failed {
+            context.events.emit(Event::Error {
+                message: format!("MCP server '{name}' failed to start: {message}"),
+            });
+        }
+        Ok(report.failed.is_empty())
+    }
+
     async fn run_build(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
         self.dispatch_session_start(context).await?;
-        if let Some(mcp) = &self.mcp {
-            let approval = RuntimeMcpApproval {
-                turn_id: context.turn_id,
-                events: context.events.clone(),
-                broker: context.approvals.clone(),
-                cancellation: context.cancel.clone(),
-            };
-            let report = tokio::select! {
-                biased;
-                _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
-                report = mcp.ensure_started(&approval, &context.cancel) => report?,
-            };
-            for (name, message) in report.failed {
-                context.events.emit(Event::Error {
-                    message: format!("MCP server '{name}' failed to start: {message}"),
-                });
-            }
-        }
+        self.ensure_mcp(context).await?;
         let definitions = self.tool_definitions();
         if !definitions.is_empty()
             && (!self.config.model.supports_tools || !self.provider.capabilities().tools)
@@ -375,7 +383,8 @@ impl AgentRunner {
                     let result = if context.cancel.is_cancelled() {
                         Err(LoomError::Cancelled)
                     } else {
-                        self.run_tool_call(context, call, &definitions).await
+                        self.run_tool_call(context, call, &definitions, false)
+                            .await
                     };
                     match result {
                         Ok((content, is_error)) => {
@@ -417,6 +426,7 @@ impl AgentRunner {
         context: &TurnContext,
         call: &ToolCall,
         definitions: &[ToolDefinition],
+        emit_output: bool,
     ) -> Result<(String, bool)> {
         let audit = if let Some(log) = &self.config.audit_log {
             let tool = definitions
@@ -438,11 +448,23 @@ impl AgentRunner {
         });
         let result = self.run_tool_with_hooks(context, call).await;
         let outcome = match &result {
-            Ok((_, outcome)) => *outcome,
+            Ok((_, outcome, _)) => *outcome,
             Err(LoomError::Cancelled) => ToolOutcome::Cancelled,
             Err(_) => ToolOutcome::Failed,
         };
         let ok = matches!(outcome, ToolOutcome::Succeeded);
+        if emit_output {
+            let (text, truncated) = match &result {
+                Ok((raw, _, truncated)) => (raw.clone(), *truncated),
+                Err(error) => (error.to_string(), false),
+            };
+            context.events.emit(Event::ToolOutput {
+                turn_id: context.turn_id,
+                call_id: call.id.clone(),
+                text,
+                truncated,
+            });
+        }
         context.events.emit(Event::ToolCallEnd {
             turn_id: context.turn_id,
             call_id: call.id.clone(),
@@ -451,14 +473,21 @@ impl AgentRunner {
         if let Some((log, entry)) = audit {
             log.finish(entry, outcome).await?;
         }
-        result.map(|(content, _)| (content, !ok))
+        result.map(|(content, _, truncated)| {
+            let content = if truncated {
+                format!("{content}\n[output truncated]")
+            } else {
+                content
+            };
+            (content, !ok)
+        })
     }
 
     async fn run_tool_with_hooks(
         &self,
         context: &TurnContext,
         call: &ToolCall,
-    ) -> Result<(String, ToolOutcome)> {
+    ) -> Result<(String, ToolOutcome, bool)> {
         if context.cancel.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
@@ -472,7 +501,11 @@ impl AgentRunner {
             )
             .await?;
         if let Some(reason) = denial {
-            return Ok((format!("blocked by hook: {reason}"), ToolOutcome::Blocked));
+            return Ok((
+                format!("blocked by hook: {reason}"),
+                ToolOutcome::Blocked,
+                false,
+            ));
         }
 
         let tool_context = self.tool_context(context)?;
@@ -482,25 +515,26 @@ impl AgentRunner {
         if context.cancel.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
-        let (content, outcome) = match result {
-            Ok(output) if output.truncated => (
-                format!("{}\n[output truncated]", output.text),
-                ToolOutcome::Succeeded,
-            ),
-            Ok(output) => (output.text, ToolOutcome::Succeeded),
+        let (content, outcome, truncated) = match result {
+            Ok(output) => (output.text, ToolOutcome::Succeeded, output.truncated),
             Err(LoomError::Cancelled) => return Err(LoomError::Cancelled),
-            Err(error) => (error.to_string(), ToolOutcome::Failed),
+            Err(error) => (error.to_string(), ToolOutcome::Failed, false),
+        };
+        let result_text = if truncated {
+            format!("{content}\n[output truncated]")
+        } else {
+            content.clone()
         };
         self.dispatch_hooks(
             context,
             HookRequest::new("after_tool", &self.config.session_id, context.turn_id)
                 .tool(&call.name)
                 .input(&call.input)
-                .result(&content, !matches!(outcome, ToolOutcome::Succeeded)),
+                .result(&result_text, !matches!(outcome, ToolOutcome::Succeeded)),
             false,
         )
         .await?;
-        Ok((content, outcome))
+        Ok((content, outcome, truncated))
     }
 
     async fn compact_if_needed(
@@ -989,6 +1023,47 @@ impl TurnRunner for AgentRunner {
         match self.config.mode {
             AgentMode::Build => self.run_build(&context, &mut history).await,
             AgentMode::Plan | AgentMode::PlanOnly => self.run_plan(&context, &mut history).await,
+        }
+    }
+
+    async fn run_tool(&self, context: TurnContext, name: String, arguments: String) -> Result<()> {
+        if self.config.mode != AgentMode::Build {
+            return Err(LoomError::Config(
+                "direct tool invocation requires Build mode".into(),
+            ));
+        }
+        let input: Value = serde_json::from_str(&arguments).map_err(|error| LoomError::Tool {
+            name: name.clone(),
+            message: format!("arguments must be a JSON object: {error}"),
+        })?;
+        if !input.is_object() {
+            return Err(LoomError::Tool {
+                name: name.clone(),
+                message: "arguments must be a JSON object".into(),
+            });
+        }
+        if self.tools.get(&name).is_none()
+            && name.starts_with(loom_mcp::TOOL_PREFIX)
+            && self.mcp.is_some()
+        {
+            self.ensure_mcp(&context).await?;
+        }
+        let call = ToolCall {
+            id: format!("direct-{}", context.turn_id),
+            name,
+            input,
+        };
+        let definitions = self.tool_definitions();
+        self.run_tool_call(&context, &call, &definitions, true)
+            .await?;
+        Ok(())
+    }
+
+    async fn start_mcp(&self, context: TurnContext) -> Result<bool> {
+        if self.config.mode == AgentMode::Build {
+            self.ensure_mcp(&context).await
+        } else {
+            Ok(true)
         }
     }
 }

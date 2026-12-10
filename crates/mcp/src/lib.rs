@@ -10,6 +10,7 @@ pub mod transport;
 pub use manager::{
     McpApprovalHandler, McpConnector, McpManager, McpProvider, McpStartReport, ServerStatus,
 };
+pub use tool::TOOL_PREFIX;
 pub use transport::{describe_server, DefaultConnector};
 
 #[cfg(test)]

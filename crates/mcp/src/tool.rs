@@ -5,8 +5,9 @@ use std::collections::HashSet;
 
 /// Maximum tool name length accepted by the Loom registry.
 const MAX_TOOL_NAME: usize = 64;
-/// The prefix for qualified MCP tool names.
-const PREFIX: &str = "mcp__";
+/// Prefiks nama tool MCP yang dipetakan ke registry.
+pub const TOOL_PREFIX: &str = "mcp__";
+const PREFIX: &str = TOOL_PREFIX;
 
 /// Map an original MCP tool name to a name safe for Loom.
 #[derive(Clone, Debug, Eq, PartialEq)]
