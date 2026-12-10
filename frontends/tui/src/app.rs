@@ -78,6 +78,20 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("sessions", "List saved sessions"),
 ];
 
+/// Nama command TUI yang harus menang atas builtin/tool/MCP/skill bernama sama.
+/// Custom command tetap di atasnya, jadi `None` bila nama itu custom.
+pub(crate) fn tui_command_name(input: &str, custom: &[String]) -> Option<&'static str> {
+    let command = input.strip_prefix('/')?;
+    let name = command.split_whitespace().next()?;
+    if custom.iter().any(|existing| existing == name) {
+        return None;
+    }
+    TUI_COMMANDS
+        .iter()
+        .find(|(candidate, _)| *candidate == name)
+        .map(|(candidate, _)| *candidate)
+}
+
 /// Gabungkan invocable dari `Core` dengan command TUI. Custom command selalu
 /// menang; command TUI mengalahkan builtin/tool/MCP/skill bernama sama.
 pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<PickerItem> {
@@ -1418,6 +1432,15 @@ mod tests {
         assert_eq!(items[0].detail, "Read a file");
         assert_eq!(items[0].hint, "<path>");
         assert_eq!(items[0].insert, "/read ");
+    }
+
+    #[test]
+    fn tui_command_beats_tool_but_custom_wins() {
+        assert_eq!(tui_command_name("/model", &[]), Some("model"));
+        assert_eq!(tui_command_name("/model gpt-5", &[]), Some("model"));
+        assert_eq!(tui_command_name("/model gpt-5", &["model".into()]), None);
+        assert_eq!(tui_command_name("/read Cargo.toml", &[]), None);
+        assert_eq!(tui_command_name("model", &[]), None);
     }
 
     #[test]

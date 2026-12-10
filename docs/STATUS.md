@@ -37,7 +37,7 @@ akun sungguhan tetap tercatat di [panduan lintas platform](PLATFORMS.md#4-daftar
 Installer pengguna `install.sh` dan `install.ps1` memakai enam target rilis
 dan manifest `SHA256SUMS`. Pipeline draft dan job smoke test tersedia di
 GitHub Actions. Build rilis, `just check`, dan tes workspace `--locked` lulus di Linux dengan
-Rust 1.100.1 dan 528 tes. `just platforms` lulus untuk ketiga target yang
+Rust 1.100.1 dan 530 tes. `just platforms` lulus untuk ketiga target yang
 dicakup skrip kompilasi silang.
 Suite installer lulus pada dash dan BusyBox ash di Linux, serta rootfs
 Debian, Ubuntu, Fedora, dan Alpine. Uji pseudo-terminal mencakup prompt
@@ -88,7 +88,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
 | CLI | `frontends/cli` | `loom` membuka TUI, `setup` memilih provider/model dan menyimpan API key di penyimpanan kredensial OS, `resume` membuka sesi tersimpan di REPL, tersedia `exec`, `config`, `auth`, dan subcommand administrasi | 3 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 44 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 49 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth, stream Op/Event, ACP stdio dengan pembatalan dan approval | 4 |

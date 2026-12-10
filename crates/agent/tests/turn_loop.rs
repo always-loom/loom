@@ -1413,6 +1413,57 @@ async fn direct_tool_call_unknown_tool_is_a_failed_output() {
 }
 
 #[tokio::test]
+async fn direct_tool_denial_marks_failed_without_writing() {
+    let temp = TestDir::new();
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    );
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::RunTool {
+            name: "write".into(),
+            arguments: r#"{"path":"blocked.txt","content":"no"}"#.into(),
+        })
+        .await
+        .unwrap();
+
+    let approval = next_event(
+        &mut events,
+        |event| matches!(event, Event::ApprovalRequested { tool, .. } if tool == "write"),
+    )
+    .await;
+    let Event::ApprovalRequested { call_id, .. } = approval else {
+        unreachable!()
+    };
+    session
+        .submit(Op::ApprovalDecision {
+            call_id,
+            decision: Approval::Deny,
+        })
+        .await
+        .unwrap();
+
+    let events = collect_direct_events(&mut events).await;
+    assert_eq!(direct_reason(&events), FinishReason::Completed);
+    assert!(!temp.path().join("blocked.txt").exists());
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolOutput { text, .. } if text.contains("denied")
+    )));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, Event::ToolCallEnd { ok: false, .. })));
+}
+
+#[tokio::test]
 async fn direct_tool_call_is_rejected_in_plan_mode() {
     let temp = TestDir::new();
     let runner = runner(

@@ -187,6 +187,11 @@ async fn dispatch_action(
     match action {
         AppAction::None => {}
         AppAction::Submit(input) => {
+            // Command khusus TUI menang atas builtin/tool/MCP/skill (custom
+            // command tetap di atasnya), jadi diperiksa sebelum `Core`.
+            if let Some(name) = app::tui_command_name(&input, &core.command_names()) {
+                return run_tui_command(name, app, core, session).await;
+            }
             let command = match core.resolve_input(&input) {
                 Ok(command) => command,
                 Err(error) => {
@@ -308,37 +313,24 @@ async fn dispatch_action(
                     }
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
-                    let cmd = command.trim_start_matches('/');
-                    match cmd {
-                        "copy" => clipboard_bridge::copy_last(app, core),
-                        "save-copy" => clipboard_bridge::save(app, core),
-                        "paste-image" => clipboard_bridge::paste(true, app, core, session),
-                        "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
-                        "model" | "models" => {
-                            app.open_model_picker(core.available_models(), session.model_id())
+                    let name = command.trim_start_matches('/');
+                    if let Some(tui) =
+                        app::tui_command_name(&format!("/{name}"), &core.command_names())
+                    {
+                        return run_tui_command(tui, app, core, session).await;
+                    }
+                    let custom = core.command_names();
+                    if custom.is_empty() {
+                        if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
+                            == AppAction::Quit
+                        {
+                            app.set_should_quit();
                         }
-                        "resume" | "sessions" => match core.list_sessions().await {
-                            Ok(sessions) => app.open_session_picker(sessions),
-                            Err(error) => {
-                                app.input_error(format!("Could not list sessions: {error}"))
-                            }
-                        },
-                        _ => {
-                            let custom = core.command_names();
-                            if custom.is_empty() {
-                                if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(
-                                    command,
-                                )) == AppAction::Quit
-                                {
-                                    app.set_should_quit();
-                                }
-                            } else {
-                                app.input_error(format!(
-                                    "Unknown command: {command}. Custom commands: {}. Use /help.",
-                                    custom.join(", ")
-                                ));
-                            }
-                        }
+                    } else {
+                        app.input_error(format!(
+                            "Unknown command: {command}. Custom commands: {}. Use /help.",
+                            custom.join(", ")
+                        ));
                     }
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Help) => {
@@ -412,6 +404,29 @@ async fn dispatch_action(
             Err(error) => app.input_error(format!("Could not resume session: {error}")),
         },
         AppAction::Quit => app.set_should_quit(),
+    }
+    Ok(())
+}
+
+/// Jalankan command yang hanya ada di TUI. Pemanggil memastikan namanya ada di
+/// `TUI_COMMANDS` dan bukan custom command.
+async fn run_tui_command(
+    command: &str,
+    app: &mut App,
+    core: &loom_core::Core,
+    session: &mut loom_core::CoreSession,
+) -> Result<()> {
+    match command {
+        "copy" => clipboard_bridge::copy_last(app, core),
+        "save-copy" => clipboard_bridge::save(app, core),
+        "paste-image" => clipboard_bridge::paste(true, app, core, session),
+        "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
+        "model" | "models" => app.open_model_picker(core.available_models(), session.model_id()),
+        "resume" | "sessions" => match core.list_sessions().await {
+            Ok(sessions) => app.open_session_picker(sessions),
+            Err(error) => app.input_error(format!("Could not list sessions: {error}")),
+        },
+        _ => {}
     }
     Ok(())
 }
