@@ -94,7 +94,14 @@ async fn run_loop(
 
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => app.apply_event(event),
+                Ok(event) => {
+                    let refresh_commands = matches!(event, Event::McpStartFinished { .. });
+                    app.apply_event(event);
+                    if refresh_commands && app.command_picker_open() {
+                        let query = app.command_picker_query();
+                        app.set_command_results(app::command_items(core.invocables(), &query));
+                    }
+                }
                 Err(broadcast::error::RecvError::Lagged(count)) => {
                     return Err(LoomError::Internal(format!(
                         "TUI missed {count} session events; output is incomplete"
@@ -142,10 +149,14 @@ async fn dispatch_input_actions(
     for action in actions {
         match action {
             InputAction::Key(key) => {
-                if key.code == KeyCode::Char('@') && core.should_open_file_picker(app.char_before_cursor()) {
+                if key.code == KeyCode::Char('@')
+                    && core.should_open_file_picker(app.char_before_cursor())
+                {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::File);
                     dispatch_action(action, app, core, session, events).await?;
-                } else if key.code == KeyCode::Char('/') && core.should_open_command_picker(app.char_before_cursor()) {
+                } else if key.code == KeyCode::Char('/')
+                    && core.should_open_command_picker(app.char_before_cursor())
+                {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::Command);
                     dispatch_action(action, app, core, session, events).await?;
                 } else {
@@ -165,13 +176,6 @@ async fn dispatch_input_actions(
     }
     Ok(())
 }
-
-/// Slash commands the TUI resolves on its own (via the `Unknown` builtin arm),
-/// not owned by the commands crate. Shown in the command picker alongside
-/// builtins and custom commands.
-const TUI_COMMAND_NAMES: &[&str] = &[
-    "copy", "doctor", "model", "models", "paste-image", "resume", "save-copy", "sessions",
-];
 
 async fn dispatch_action(
     action: AppAction,
@@ -278,16 +282,26 @@ async fn dispatch_action(
                             Err(error) => app.input_error(error.to_string()),
                         },
                         None => match core.checkpoints(10) {
-                            Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
+                            Ok(items) if items.is_empty() => {
+                                app.input_error("No checkpoints yet.".into())
+                            }
                             Ok(items) => {
                                 let lines = items
                                     .iter()
                                     .enumerate()
                                     .map(|(index, info)| {
-                                        format!("{}. {} — {}", index + 1, info.short_id, info.message)
+                                        format!(
+                                            "{}. {} — {}",
+                                            index + 1,
+                                            info.short_id,
+                                            info.message
+                                        )
                                     })
                                     .collect::<Vec<_>>();
-                                app.push_notice(format!("Checkpoints (newest first):\n{}", lines.join("\n")));
+                                app.push_notice(format!(
+                                    "Checkpoints (newest first):\n{}",
+                                    lines.join("\n")
+                                ));
                             }
                             Err(error) => app.input_error(error.to_string()),
                         },
@@ -312,8 +326,9 @@ async fn dispatch_action(
                         _ => {
                             let custom = core.command_names();
                             if custom.is_empty() {
-                                if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
-                                    == AppAction::Quit
+                                if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(
+                                    command,
+                                )) == AppAction::Quit
                                 {
                                     app.set_should_quit();
                                 }
@@ -327,7 +342,8 @@ async fn dispatch_action(
                     }
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Help) => {
-                    if app.apply_builtin_command(loom_core::BuiltinCommand::Help) == AppAction::Quit {
+                    if app.apply_builtin_command(loom_core::BuiltinCommand::Help) == AppAction::Quit
+                    {
                         app.set_should_quit();
                     }
                 }
@@ -335,36 +351,34 @@ async fn dispatch_action(
                     app.apply_builtin_command(loom_core::BuiltinCommand::Clear);
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Exit) => {
-                    if app.apply_builtin_command(loom_core::BuiltinCommand::Exit) == AppAction::Quit {
+                    if app.apply_builtin_command(loom_core::BuiltinCommand::Exit) == AppAction::Quit
+                    {
                         app.set_should_quit();
                     }
                 }
             }
         }
-        AppAction::SearchFiles(query) => match core.search_workspace_files(query, 100).await {
-            Ok(results) => app.set_file_results(results),
-            Err(error) => app.file_search_failed(error.to_string()),
-        },
-        AppAction::InsertFileMention(path) => {
-            let mention = core.format_file_mention(&path);
+        AppAction::SearchFiles(query) => {
+            match core.search_workspace_files(query.clone(), 100).await {
+                Ok(files) => {
+                    let skills = core.search_skills(&query, 50);
+                    app.set_file_results(app::file_items(files, skills));
+                }
+                Err(error) => app.file_search_failed(error.to_string()),
+            }
+        }
+        AppAction::InsertFileMention(mention) => {
             app.insert_file_mention(&mention);
         }
         AppAction::SearchCommands(query) => {
-            let mut names = core.all_command_names();
-            for name in TUI_COMMAND_NAMES {
-                if !names.iter().any(|existing| existing == name) {
-                    names.push(name.to_string());
-                }
+            if !app.mcp_start_requested() {
+                session.handle().submit(Op::StartMcp).await?;
+                app.mark_mcp_start_requested();
             }
-            names.sort();
-            let filtered: Vec<String> = names
-                .into_iter()
-                .filter(|name| name.to_lowercase().starts_with(&query.to_lowercase()))
-                .collect();
-            app.set_command_results(filtered);
+            app.set_command_results(app::command_items(core.invocables(), &query));
         }
-        AppAction::InsertCommand(name) => {
-            app.insert_command(&name);
+        AppAction::InsertCommand(insert) => {
+            app.insert_command(&insert);
         }
         AppAction::Interrupt => session.handle().submit(Op::Interrupt).await?,
         AppAction::ApprovalDecision { call_id, decision } => {

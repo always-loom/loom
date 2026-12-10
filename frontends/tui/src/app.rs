@@ -2,7 +2,7 @@
 
 use crate::{
     dialogs,
-    file_picker::{FilePickerState, PickerAction},
+    file_picker::{FilePickerState, PickerAction, PickerItem},
     image_chip,
     input::InputBuffer,
     keymap::{self, KeyAction},
@@ -20,7 +20,7 @@ use crate::{
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use loom_core::{BuiltinCommand, SubmitKey, TuiConfig};
+use loom_core::{BuiltinCommand, Invocable, InvocableKind, SubmitKey, TuiConfig};
 use loom_protocol::{
     attachment::Attachment,
     event::{Event, FinishReason},
@@ -66,6 +66,79 @@ pub enum AppAction {
     Quit,
 }
 
+/// Command yang hanya ada di TUI dan tidak melewati `Core`.
+pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
+    ("copy", "Copy the last assistant response"),
+    ("doctor", "Show workspace and configuration diagnostics"),
+    ("model", "Choose the active model"),
+    ("models", "List available models"),
+    ("paste-image", "Paste an image from the clipboard"),
+    ("resume", "Resume a saved session"),
+    ("save-copy", "Copy the session transcript"),
+    ("sessions", "List saved sessions"),
+];
+
+/// Gabungkan invocable dari `Core` dengan command TUI. Custom command selalu
+/// menang; command TUI mengalahkan builtin/tool/MCP/skill bernama sama.
+pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<PickerItem> {
+    let mut merged: Vec<(String, String, Option<String>, bool)> = invocables
+        .into_iter()
+        .map(|invocable| {
+            (
+                invocable.name,
+                invocable.description,
+                invocable.argument_hint,
+                invocable.kind == InvocableKind::Custom,
+            )
+        })
+        .collect();
+
+    for (name, description) in TUI_COMMANDS {
+        match merged.iter_mut().find(|entry| entry.0 == *name) {
+            Some(entry) if !entry.3 => {
+                entry.1 = (*description).into();
+                entry.2 = None;
+            }
+            Some(_) => {}
+            None => merged.push(((*name).into(), (*description).into(), None, false)),
+        }
+    }
+
+    let query = query.to_lowercase();
+    let mut items: Vec<PickerItem> = merged
+        .into_iter()
+        .filter(|(name, ..)| name.to_lowercase().starts_with(&query))
+        .map(|(name, description, hint, _)| PickerItem {
+            insert: format!("/{name} "),
+            label: name,
+            detail: description,
+            hint: hint.unwrap_or_default(),
+        })
+        .collect();
+    items.sort_by(|left, right| left.label.cmp(&right.label));
+    items
+}
+
+/// File workspace dan skill berbagi satu picker `@`.
+pub(crate) fn file_items(files: Vec<String>, skills: Vec<Invocable>) -> Vec<PickerItem> {
+    let mut items: Vec<PickerItem> = files
+        .into_iter()
+        .map(|path| PickerItem {
+            insert: format!("@{path} "),
+            label: path,
+            detail: String::new(),
+            hint: String::new(),
+        })
+        .collect();
+    items.extend(skills.into_iter().map(|skill| PickerItem {
+        label: format!("skill:{}", skill.name),
+        detail: skill.description,
+        hint: skill.argument_hint.unwrap_or_default(),
+        insert: format!("@skill:{} ", skill.name),
+    }));
+    items
+}
+
 /// Which picker (if any) a key press should trigger.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PickerTrigger {
@@ -95,6 +168,7 @@ pub struct App {
     history_draft: Option<String>,
     file_picker: Option<FilePickerState>,
     command_picker: Option<FilePickerState>,
+    mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
     session_picker: Option<SessionPickerState>,
     messages: Vec<ChatMessage>,
@@ -133,6 +207,7 @@ impl App {
             history_draft: None,
             file_picker: None,
             command_picker: None,
+            mcp_start_requested: false,
             model_picker: None,
             session_picker: None,
             messages: Vec::new(),
@@ -447,9 +522,9 @@ impl App {
         match picker_action {
             PickerAction::None => AppAction::None,
             PickerAction::Search(query) => AppAction::SearchFiles(query),
-            PickerAction::Select(path) => {
+            PickerAction::Select(insert) => {
                 self.file_picker = None;
-                AppAction::InsertFileMention(path)
+                AppAction::InsertFileMention(insert)
             }
             PickerAction::Cancel => {
                 self.file_picker = None;
@@ -467,9 +542,9 @@ impl App {
         match picker_action {
             PickerAction::None => AppAction::None,
             PickerAction::Search(query) => AppAction::SearchCommands(query),
-            PickerAction::Select(name) => {
+            PickerAction::Select(insert) => {
                 self.command_picker = None;
-                AppAction::InsertCommand(name)
+                AppAction::InsertCommand(insert)
             }
             PickerAction::Cancel => {
                 self.command_picker = None;
@@ -628,8 +703,8 @@ impl App {
         }
     }
 
-    pub fn insert_command(&mut self, name: &str) {
-        if self.input.replace_previous_char_with(&format!("/{name} ")) {
+    pub fn insert_command(&mut self, insert: &str) {
+        if self.input.replace_previous_char_with(insert) {
             self.reset_history_navigation();
         }
     }
@@ -750,16 +825,34 @@ impl App {
         self.history_draft = None;
     }
 
-    pub fn set_file_results(&mut self, results: Vec<String>) {
+    pub fn set_file_results(&mut self, results: Vec<PickerItem>) {
         if let Some(picker) = self.file_picker.as_mut() {
             picker.set_results(results);
         }
     }
 
-    pub fn set_command_results(&mut self, results: Vec<String>) {
+    pub fn set_command_results(&mut self, results: Vec<PickerItem>) {
         if let Some(picker) = self.command_picker.as_mut() {
             picker.set_results(results);
         }
+    }
+
+    pub fn command_picker_open(&self) -> bool {
+        self.command_picker.is_some()
+    }
+
+    pub fn command_picker_query(&self) -> String {
+        self.command_picker
+            .as_ref()
+            .map_or_else(String::new, |picker| picker.query().to_owned())
+    }
+
+    pub fn mcp_start_requested(&self) -> bool {
+        self.mcp_start_requested
+    }
+
+    pub fn mark_mcp_start_requested(&mut self) {
+        self.mcp_start_requested = true;
     }
 
     pub fn file_search_failed(&mut self, error: String) {
@@ -1129,22 +1222,32 @@ impl App {
             Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
         ])];
         if picker.results().is_empty() {
-            lines.push(Line::from(Span::styled("No matching files.", theme.muted)));
+            lines.push(Line::from(Span::styled(
+                "No matching files or skills.",
+                theme.muted,
+            )));
         } else {
             let start = picker.selected().saturating_sub(4);
-            for (index, path) in picker.results().iter().enumerate().skip(start).take(5) {
+            for (index, item) in picker.results().iter().enumerate().skip(start).take(5) {
                 let style = if index == picker.selected() {
                     theme.user
                 } else {
                     theme.assistant
                 };
-                lines.push(Line::from(Span::styled(path.clone(), style)));
+                let mut spans = vec![Span::styled(item.label.clone(), style)];
+                if !item.detail.is_empty() {
+                    spans.push(Span::styled(format!("  {}", item.detail), theme.muted));
+                }
+                if !item.hint.is_empty() {
+                    spans.push(Span::styled(format!("  {}", item.hint), theme.muted));
+                }
+                lines.push(Line::from(spans));
             }
         }
         frame.render_widget(
             Paragraph::new(Text::from(lines)).block(
                 Block::default()
-                    .title(" Files ")
+                    .title(" Files & skills ")
                     .borders(Borders::ALL)
                     .border_style(theme.border),
             ),
@@ -1164,16 +1267,26 @@ impl App {
             Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
         ])];
         if picker.results().is_empty() {
-            lines.push(Line::from(Span::styled("No matching commands.", theme.muted)));
+            lines.push(Line::from(Span::styled(
+                "No matching commands, tools, or skills.",
+                theme.muted,
+            )));
         } else {
             let start = picker.selected().saturating_sub(4);
-            for (index, name) in picker.results().iter().enumerate().skip(start).take(5) {
+            for (index, item) in picker.results().iter().enumerate().skip(start).take(5) {
                 let style = if index == picker.selected() {
                     theme.user
                 } else {
                     theme.assistant
                 };
-                lines.push(Line::from(Span::styled(name.clone(), style)));
+                let mut spans = vec![Span::styled(item.label.clone(), style)];
+                if !item.detail.is_empty() {
+                    spans.push(Span::styled(format!("  {}", item.detail), theme.muted));
+                }
+                if !item.hint.is_empty() {
+                    spans.push(Span::styled(format!("  {}", item.hint), theme.muted));
+                }
+                lines.push(Line::from(spans));
             }
         }
         frame.render_widget(
@@ -1233,7 +1346,9 @@ impl App {
 
     #[cfg(test)]
     fn transcript_contains(&self, needle: &str) -> bool {
-        self.messages.iter().any(|message| message.content.contains(needle))
+        self.messages
+            .iter()
+            .any(|message| message.content.contains(needle))
     }
 
     fn push_message(&mut self, role: MessageRole, content: String) {
@@ -1272,6 +1387,48 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn invocable(
+        name: &str,
+        description: &str,
+        hint: Option<&str>,
+        kind: InvocableKind,
+    ) -> Invocable {
+        Invocable {
+            name: name.into(),
+            description: description.into(),
+            argument_hint: hint.map(str::to_owned),
+            kind,
+        }
+    }
+
+    #[test]
+    fn command_items_filter_and_keep_detail_and_hint() {
+        let items = command_items(
+            vec![invocable(
+                "read",
+                "Read a file",
+                Some("<path>"),
+                InvocableKind::Tool,
+            )],
+            "read",
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].detail, "Read a file");
+        assert_eq!(items[0].hint, "<path>");
+        assert_eq!(items[0].insert, "/read ");
+    }
+
+    #[test]
+    fn file_items_append_skills_with_skill_insert() {
+        let items = file_items(
+            vec!["src/main.rs".into()],
+            vec![invocable("pdf", "PDFs", None, InvocableKind::Skill)],
+        );
+        assert_eq!(items[0].insert, "@src/main.rs ");
+        assert_eq!(items[1].label, "skill:pdf");
+        assert_eq!(items[1].insert, "@skill:pdf ");
     }
 
     #[test]
@@ -1391,7 +1548,11 @@ mod tests {
             app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), PickerTrigger::File),
             AppAction::SearchFiles(String::new())
         );
-        app.set_file_results(vec!["src/main.rs".into()]);
+        app.set_file_results(vec![PickerItem {
+            label: "src/main.rs".into(),
+            insert: "src/main.rs".into(),
+            ..PickerItem::default()
+        }]);
         assert_eq!(
             app.handle_key(key(KeyCode::Enter)),
             AppAction::InsertFileMention("src/main.rs".into())
@@ -1555,7 +1716,8 @@ mod tests {
     #[test]
     fn command_picker_opened_with_slash_and_shows_commands() {
         let mut app = App::new();
-        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        let action =
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
         assert!(matches!(action, AppAction::SearchCommands(_)));
         assert!(app.command_picker.is_some());
     }
@@ -1563,12 +1725,25 @@ mod tests {
     #[test]
     fn command_picker_search_filters_commands() {
         let mut app = App::new();
-        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        let action =
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
         assert!(matches!(action, AppAction::SearchCommands(_)));
         app.set_command_results(vec![
-            "help".to_string(),
-            "undo".to_string(),
-            "model".to_string(),
+            PickerItem {
+                label: "help".into(),
+                insert: "/help ".into(),
+                ..PickerItem::default()
+            },
+            PickerItem {
+                label: "undo".into(),
+                insert: "/undo ".into(),
+                ..PickerItem::default()
+            },
+            PickerItem {
+                label: "model".into(),
+                insert: "/model ".into(),
+                ..PickerItem::default()
+            },
         ]);
         let action = app.handle_key(key(KeyCode::Char('h')));
         assert!(matches!(action, AppAction::SearchCommands(_)));
@@ -1579,14 +1754,26 @@ mod tests {
     #[test]
     fn command_picker_selects_command_and_inserts_into_input() {
         let mut app = App::new();
-        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        let action =
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
         assert!(matches!(action, AppAction::SearchCommands(_)));
-        app.set_command_results(vec!["help".to_string(), "undo".to_string()]);
+        app.set_command_results(vec![
+            PickerItem {
+                label: "help".into(),
+                insert: "/help ".into(),
+                ..PickerItem::default()
+            },
+            PickerItem {
+                label: "undo".into(),
+                insert: "/undo ".into(),
+                ..PickerItem::default()
+            },
+        ]);
         app.handle_key(key(KeyCode::Down));
         let action_enter = app.handle_key(key(KeyCode::Enter));
         assert!(matches!(action_enter, AppAction::InsertCommand(_)));
-        if let AppAction::InsertCommand(name) = action_enter {
-            app.insert_command(&name);
+        if let AppAction::InsertCommand(insert) = action_enter {
+            app.insert_command(&insert);
         }
         assert_eq!(app.input.text(), "/undo ");
     }
@@ -1594,10 +1781,22 @@ mod tests {
     #[test]
     fn command_picker_escape_closes_and_keeps_slash_in_input() {
         let mut app = App::new();
-        let action = app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        let action =
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
         assert!(matches!(action, AppAction::SearchCommands(_)));
         assert!(app.command_picker.is_some());
-        app.set_command_results(vec!["help".to_string(), "undo".to_string()]);
+        app.set_command_results(vec![
+            PickerItem {
+                label: "help".into(),
+                insert: "/help ".into(),
+                ..PickerItem::default()
+            },
+            PickerItem {
+                label: "undo".into(),
+                insert: "/undo ".into(),
+                ..PickerItem::default()
+            },
+        ]);
         let action_esc = app.handle_key(key(KeyCode::Esc));
         assert!(matches!(action_esc, AppAction::None));
         assert_eq!(app.input.text(), "/");

@@ -2,10 +2,19 @@
 
 use crate::keymap::KeyAction;
 
+/// Satu baris picker: teks yang ditampilkan dan teks yang disisipkan.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PickerItem {
+    pub label: String,
+    pub detail: String,
+    pub hint: String,
+    pub insert: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FilePickerState {
     query: String,
-    results: Vec<String>,
+    results: Vec<PickerItem>,
     selected: usize,
 }
 
@@ -22,7 +31,7 @@ impl FilePickerState {
         &self.query
     }
 
-    pub fn results(&self) -> &[String] {
+    pub fn results(&self) -> &[PickerItem] {
         &self.results
     }
 
@@ -30,7 +39,7 @@ impl FilePickerState {
         self.selected
     }
 
-    pub fn set_results(&mut self, results: Vec<String>) {
+    pub fn set_results(&mut self, results: Vec<PickerItem>) {
         self.results = results;
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
     }
@@ -71,8 +80,8 @@ impl FilePickerState {
             KeyAction::Newline | KeyAction::Submit => self
                 .results
                 .get(self.selected)
-                .cloned()
-                .map_or(PickerAction::Cancel, PickerAction::Select),
+                .map(|item| PickerAction::Select(item.insert.clone()))
+                .unwrap_or(PickerAction::Cancel),
             KeyAction::Escape => PickerAction::Cancel,
             _ => PickerAction::None,
         }
@@ -83,10 +92,37 @@ impl FilePickerState {
 mod tests {
     use super::*;
 
+    fn item(label: &str, insert: &str) -> PickerItem {
+        PickerItem {
+            label: label.into(),
+            detail: String::new(),
+            hint: String::new(),
+            insert: insert.into(),
+        }
+    }
+
+    #[test]
+    fn select_returns_insert_text() {
+        let mut picker = FilePickerState::default();
+        picker.set_results(vec![PickerItem {
+            label: "read".into(),
+            detail: "Read a file".into(),
+            hint: "<path>".into(),
+            insert: "/read ".into(),
+        }]);
+        assert_eq!(
+            picker.handle_key(KeyAction::Submit),
+            PickerAction::Select("/read ".into())
+        );
+    }
+
     #[test]
     fn query_updates_and_selection_stays_within_results() {
         let mut picker = FilePickerState::default();
-        picker.set_results(vec!["src/a.rs".into(), "src/b.rs".into()]);
+        picker.set_results(vec![
+            item("src/a.rs", "@src/a.rs "),
+            item("src/b.rs", "@src/b.rs "),
+        ]);
 
         assert_eq!(
             picker.handle_key(KeyAction::Insert('b')),
@@ -96,7 +132,7 @@ mod tests {
         assert_eq!(picker.selected(), 1);
         assert_eq!(
             picker.handle_key(KeyAction::Submit),
-            PickerAction::Select("src/b.rs".into())
+            PickerAction::Select("@src/b.rs ".into())
         );
     }
 }
