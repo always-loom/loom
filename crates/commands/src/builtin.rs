@@ -30,6 +30,16 @@ pub const BUILTIN_COMMAND_NAMES: &[&str] = &[
     "clear", "exit", "help", "quit", "rewind", "undo",
 ];
 
+/// Nama dan deskripsi setiap command built-in, tanpa garis miring.
+pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
+    ("clear", "Clear the current transcript"),
+    ("exit", "Exit the session"),
+    ("help", "Show available commands and usage"),
+    ("quit", "Exit the session"),
+    ("rewind", "Restore a checkpoint, optionally by id"),
+    ("undo", "Undo the last file change"),
+];
+
 pub fn parse_input(input: &str) -> InputCommand {
     let input = input.trim();
     if input.starts_with('/') {
@@ -61,6 +71,15 @@ pub fn parse_input(input: &str) -> InputCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_descriptions_cover_every_name() {
+        let names: Vec<&str> = BUILTIN_COMMANDS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, BUILTIN_COMMAND_NAMES);
+        assert!(BUILTIN_COMMANDS
+            .iter()
+            .all(|(_, description)| !description.trim().is_empty()));
+    }
 
     #[test]
     fn classifies_tasks_shell_commands_and_builtin_slash_commands() {
