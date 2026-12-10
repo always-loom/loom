@@ -192,6 +192,14 @@ async fn dispatch_action(
             };
             match command {
                 loom_core::InputCommand::Task(task) => {
+                    let display = task.clone();
+                    let task = match core.expand_skill_mentions(&task) {
+                        Ok(task) => task,
+                        Err(error) => {
+                            app.input_error(error.to_string());
+                            return Ok(());
+                        }
+                    };
                     let mut attachments = app.take_attachments();
                     let (mention_attachments, warnings) =
                         core.prepare_session_mentions(session, &task);
@@ -199,13 +207,21 @@ async fn dispatch_action(
                     for warning in warnings {
                         app.attachment_warning(warning);
                     }
-                    submit_task(task.clone(), task, attachments, app, session).await?;
+                    submit_task(task, display, attachments, app, session).await?;
                 }
-                loom_core::InputCommand::Custom { name, args, prompt } => {
+                loom_core::InputCommand::Custom { name, args, prompt }
+                | loom_core::InputCommand::Skill { name, args, prompt } => {
                     let display = if args.is_empty() {
                         format!("/{name}")
                     } else {
                         format!("/{name} {args}")
+                    };
+                    let prompt = match core.expand_skill_mentions(&prompt) {
+                        Ok(prompt) => prompt,
+                        Err(error) => {
+                            app.input_error(error.to_string());
+                            return Ok(());
+                        }
                     };
                     let mut attachments = app.take_attachments();
                     let (mention_attachments, warnings) =
@@ -215,6 +231,22 @@ async fn dispatch_action(
                         app.attachment_warning(warning);
                     }
                     submit_task(prompt, display, attachments, app, session).await?;
+                }
+                loom_core::InputCommand::Tool { name, arguments } => {
+                    let display = if arguments == "{}" {
+                        format!("/{name}")
+                    } else {
+                        format!("/{name} {arguments}")
+                    };
+                    app.begin_turn(display);
+                    if let Err(error) = session
+                        .handle()
+                        .submit(Op::RunTool { name, arguments })
+                        .await
+                    {
+                        app.submission_failed(error.to_string());
+                        return Err(error);
+                    }
                 }
                 loom_core::InputCommand::ShellCommand(command) => {
                     let display = format!("!{command}");

@@ -22,6 +22,14 @@ pub enum InputCommand {
         args: String,
         prompt: String,
     },
+    /// A registered tool invoked directly; `arguments` is an encoded JSON object.
+    Tool { name: String, arguments: String },
+    /// A skill invoked directly; `prompt` is the skill body plus optional args.
+    Skill {
+        name: String,
+        args: String,
+        prompt: String,
+    },
 }
 
 /// Names of every built-in slash command the commands crate parses, without

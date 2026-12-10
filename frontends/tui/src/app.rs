@@ -833,7 +833,16 @@ impl App {
                 self.status.set_activity(Activity::WaitingForApproval);
                 self.push_notice(format!("Approval requested for {tool}: {summary}"));
             }
-            Event::ToolOutput { .. } => {}
+            Event::ToolOutput {
+                text, truncated, ..
+            } => {
+                let text = if truncated {
+                    format!("{text}\n[output truncated]")
+                } else {
+                    text
+                };
+                self.push_notice(text);
+            }
             Event::McpStartFinished { .. } => {}
             Event::Usage { usage, .. } => self.status.add_usage(&usage),
             Event::ProviderFallback {
@@ -1222,6 +1231,11 @@ impl App {
         self.push_message(MessageRole::Notice, content);
     }
 
+    #[cfg(test)]
+    fn transcript_contains(&self, needle: &str) -> bool {
+        self.messages.iter().any(|message| message.content.contains(needle))
+    }
+
     fn push_message(&mut self, role: MessageRole, content: String) {
         self.messages.push(ChatMessage { role, content });
     }
@@ -1258,6 +1272,19 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tool_output_is_shown_as_notice() {
+        let mut app = App::new();
+        app.apply_event(Event::ToolOutput {
+            turn_id: 1,
+            call_id: "direct-1".into(),
+            text: "hello".into(),
+            truncated: true,
+        });
+        assert!(app.transcript_contains("hello"));
+        assert!(app.transcript_contains("[output truncated]"));
     }
 
     #[test]

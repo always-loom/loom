@@ -88,7 +88,8 @@ fn mention_paths(text: &str) -> Vec<PathBuf> {
                 .map_or(text.len(), |relative_end| after_at + relative_end);
             (text[after_at..end].to_owned(), end)
         };
-        if !candidate.is_empty() {
+        // `@skill:<nama>` adalah mention skill, bukan path file.
+        if !candidate.is_empty() && !candidate.starts_with("skill:") {
             paths.push(PathBuf::from(candidate));
         }
         cursor = end.max(after_at);
@@ -132,6 +133,14 @@ mod tests {
 
         fs::remove_file(outside).unwrap();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ignores_skill_mentions() {
+        assert_eq!(
+            mention_paths("use @skill:pdf and @src/main.rs"),
+            [PathBuf::from("src/main.rs")]
+        );
     }
 
     #[test]

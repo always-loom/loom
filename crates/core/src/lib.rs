@@ -41,6 +41,7 @@ use loom_tools::{
 };
 use loom_workspace::file_index::FileIndex;
 
+mod input;
 mod invocables;
 use std::{
     collections::HashMap,
@@ -462,8 +463,61 @@ impl Core {
                     prompt: prompt.to_string(),
                 });
             }
+            // Built-in menang atas tool bernama sama, sesuai perilaku slash command.
+            if loom_commands::builtin::BUILTIN_COMMAND_NAMES.contains(&invocation.name.as_str()) {
+                return Ok(self.parse_user_input(input));
+            }
+            if let Some(tool) = self.tools.get(&invocation.name) {
+                let arguments = input::tool_arguments(
+                    &invocation.name,
+                    Some(&tool.definition().input_schema),
+                    &invocation.args,
+                )?;
+                return Ok(InputCommand::Tool {
+                    name: invocation.name,
+                    arguments,
+                });
+            }
+            // Tool MCP belum terdaftar sebelum server berjalan; prefiksnya
+            // cukup untuk menerima pemanggilan dan memvalidasi JSON-nya.
+            if invocation.name.starts_with(loom_mcp::TOOL_PREFIX) {
+                let arguments = input::tool_arguments(&invocation.name, None, &invocation.args)?;
+                return Ok(InputCommand::Tool {
+                    name: invocation.name,
+                    arguments,
+                });
+            }
+            let skill = self
+                .skills
+                .available()
+                .find(|skill| skill.name == invocation.name)
+                .map(|skill| skill.name.clone());
+            if let Some(name) = skill {
+                let body = self.skills.load_content(&name).map_err(|error| {
+                    LoomError::Config(format!("could not load skill '{name}': {error}"))
+                })?;
+                let prompt = if invocation.args.is_empty() {
+                    body
+                } else {
+                    format!("{body}\n\n{}", invocation.args)
+                };
+                return Ok(InputCommand::Skill {
+                    name,
+                    args: invocation.args,
+                    prompt,
+                });
+            }
         }
         Ok(self.parse_user_input(input))
+    }
+
+    /// Ganti token `@skill:<nama>` dengan body skill yang tersedia.
+    pub fn expand_skill_mentions(&self, text: &str) -> Result<String> {
+        input::expand_skill_mentions(text, |name| {
+            self.skills.load_content(name).map_err(|error| {
+                LoomError::Config(format!("could not load skill '{name}': {error}"))
+            })
+        })
     }
 
     /// Names of custom slash commands, for error messages and help.

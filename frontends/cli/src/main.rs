@@ -354,8 +354,38 @@ async fn run_session(
             break;
         }
         let prompt: Option<String> = match core.resolve_input(task) {
-            Ok(InputCommand::Task(task)) => Some(task),
-            Ok(InputCommand::Custom { prompt, .. }) => Some(prompt),
+            Ok(InputCommand::Task(task)) => match core.expand_skill_mentions(&task) {
+                Ok(task) => Some(task),
+                Err(error) => {
+                    eprintln!("{error}");
+                    continue;
+                }
+            },
+            Ok(InputCommand::Custom { prompt, .. } | InputCommand::Skill { prompt, .. }) => {
+                match core.expand_skill_mentions(&prompt) {
+                    Ok(prompt) => Some(prompt),
+                    Err(error) => {
+                        eprintln!("{error}");
+                        continue;
+                    }
+                }
+            }
+            Ok(InputCommand::Tool { name, arguments }) => {
+                match output::run_tool(
+                    &session,
+                    &mut events,
+                    &name,
+                    &arguments,
+                    OutputFormat::Text,
+                )
+                .await
+                {
+                    Ok(outcome) if outcome.succeeded() => {}
+                    Ok(_) => eprintln!("Tool invocation did not complete."),
+                    Err(error) => eprintln!("{error}"),
+                }
+                continue;
+            }
             Ok(InputCommand::ShellCommand(command)) => Some(format!(
                 "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
             )),
@@ -364,7 +394,7 @@ async fn run_session(
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Help)) => {
-                println!("Commands: /help, /clear, /undo, /rewind, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands.");
+                println!("Commands: /help, /clear, /undo, /rewind, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands. Tools and skills can be invoked by name, for example /read Cargo.toml or /<skill> args.");
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Clear)) => {

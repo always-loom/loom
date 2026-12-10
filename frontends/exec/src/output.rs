@@ -50,8 +50,43 @@ pub async fn run_turn(
     task: &str,
     format: OutputFormat,
 ) -> Result<TurnOutcome> {
+    run_op(
+        session,
+        events,
+        Op::UserInput(UserInput::text(task)),
+        format,
+    )
+    .await
+}
+
+/// Jalankan satu tool secara langsung (tanpa model) dan tampilkan hasilnya.
+pub async fn run_tool(
+    session: &CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+    name: &str,
+    arguments: &str,
+    format: OutputFormat,
+) -> Result<TurnOutcome> {
+    run_op(
+        session,
+        events,
+        Op::RunTool {
+            name: name.into(),
+            arguments: arguments.into(),
+        },
+        format,
+    )
+    .await
+}
+
+async fn run_op(
+    session: &CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+    op: Op,
+    format: OutputFormat,
+) -> Result<TurnOutcome> {
     let handle = session.handle();
-    handle.submit(Op::UserInput(UserInput::text(task))).await?;
+    handle.submit(op).await?;
 
     let mut turn_id = None;
     let mut reason = None;
@@ -102,6 +137,23 @@ pub async fn run_turn(
                 text.push_str(delta);
                 if format == OutputFormat::Text {
                     write_text(delta)?;
+                }
+            }
+            Event::ToolOutput {
+                turn_id: event_turn,
+                text: output,
+                truncated,
+                ..
+            } if turn_id == Some(*event_turn) => {
+                text.push_str(output);
+                if *truncated {
+                    text.push_str("\n[output truncated]");
+                }
+                if format == OutputFormat::Text {
+                    write_text(output)?;
+                    if *truncated {
+                        write_text("\n[output truncated]")?;
+                    }
                 }
             }
             Event::ApprovalRequested {
