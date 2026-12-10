@@ -320,7 +320,7 @@ impl ProviderDialog {
                 self.endpoint = None;
                 self.text.clear();
                 self.error = None;
-                if preset == Preset::Custom {
+                if preset.is_custom() {
                     self.step = Step::Endpoint;
                     return ProviderDialogAction::None;
                 }
@@ -393,7 +393,7 @@ impl ProviderDialog {
             }
             KeyAction::Newline | KeyAction::Submit => {
                 let endpoint = self.text.trim().to_owned();
-                match chat_base(Preset::Custom, Some(&endpoint)) {
+                match chat_base(self.preset, Some(&endpoint)) {
                     Ok(_) => {
                         self.endpoint = Some(endpoint);
                         self.text.clear();

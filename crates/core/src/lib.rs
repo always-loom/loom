@@ -737,7 +737,7 @@ impl Core {
         metadata: &ModelMetadata,
     ) -> Result<()> {
         if self.provider_override.is_none()
-            && provider_setup::flavor_for_provider(provider_id)
+            && provider_setup::flavor_for_config(&self.config, provider_id)
                 != loom_provider::discovery::Flavor::Ollama
         {
             if let Some(provider) = self.config.providers.get(provider_id) {
@@ -757,6 +757,12 @@ impl Core {
             model,
             metadata,
         )?;
+        self.reload_config()
+    }
+
+    /// Tetapkan `default_model` dan muat ulang router.
+    pub fn set_default_model(&mut self, model: &str) -> Result<()> {
+        provider_setup::set_default_model(&self.config_paths, &self.environment, model)?;
         self.reload_config()
     }
 
@@ -947,20 +953,81 @@ impl Core {
     }
 }
 
+struct AcpCore {
+    workspace: PathBuf,
+    core: tokio::sync::RwLock<Core>,
+}
+
 #[async_trait]
-impl loom_acp::server::SessionFactory for Core {
+impl loom_acp::server::SessionFactory for AcpCore {
     fn workspace(&self) -> &Path {
-        self.workspace_root()
+        &self.workspace
     }
 
     async fn create(&self) -> Result<(String, SessionHandle)> {
-        let session = self.new_session(None).await?;
+        let session = self.core.read().await.new_session(None).await?;
         Ok((session.session_id, session.handle))
+    }
+
+    async fn models(&self) -> Vec<String> {
+        self.core.read().await.available_models()
+    }
+
+    async fn switch_model(&self, session_id: &str, model_id: &str) -> Result<SessionHandle> {
+        let session = self
+            .core
+            .read()
+            .await
+            .session_with_model(session_id, model_id)
+            .await?;
+        Ok(session.handle)
+    }
+
+    async fn providers(&self) -> Vec<String> {
+        self.core
+            .read()
+            .await
+            .configured_providers()
+            .into_iter()
+            .map(|choice| match choice.base_url {
+                Some(url) => format!("{}\t{url}", choice.id),
+                None => choice.id,
+            })
+            .collect()
+    }
+
+    async fn add_provider(
+        &self,
+        preset: &str,
+        model: &str,
+        endpoint: Option<&str>,
+        key_env: Option<&str>,
+    ) -> Result<String> {
+        let preset = Preset::parse(preset)?;
+        let credential = match key_env {
+            Some(var) => Credential::Env(var.to_owned()),
+            None => Credential::Existing,
+        };
+        let request = AddProviderRequest {
+            preset,
+            endpoint: endpoint.map(str::to_owned),
+            id: None,
+            credential,
+        };
+        let outcome = self.core.write().await.add_provider(&request, model)?;
+        Ok(format!(
+            "Configured provider '{}' with model '{}'.",
+            outcome.provider_id, outcome.model
+        ))
     }
 }
 
-pub async fn serve_acp(core: Arc<Core>) -> Result<()> {
-    loom_acp::server::serve(core)
+pub async fn serve_acp(core: Core) -> Result<()> {
+    let factory = Arc::new(AcpCore {
+        workspace: core.workspace_root().to_path_buf(),
+        core: tokio::sync::RwLock::new(core),
+    });
+    loom_acp::server::serve(factory)
         .await
         .map_err(|error| LoomError::Internal(format!("ACP connection failed: {error}")))
 }

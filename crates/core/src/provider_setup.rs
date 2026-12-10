@@ -25,15 +25,17 @@ pub enum Preset {
     Gemini,
     Ollama,
     Custom,
+    CustomAnthropic,
 }
 
 /// Semua preset dalam urutan tampilan.
-pub const PRESETS: [Preset; 5] = [
+pub const PRESETS: [Preset; 6] = [
     Preset::OpenAi,
     Preset::Anthropic,
     Preset::Gemini,
     Preset::Ollama,
     Preset::Custom,
+    Preset::CustomAnthropic,
 ];
 
 impl Preset {
@@ -44,8 +46,9 @@ impl Preset {
             "gemini" | "google" => Ok(Self::Gemini),
             "ollama" => Ok(Self::Ollama),
             "custom" => Ok(Self::Custom),
+            "custom-anthropic" | "anthropic-compatible" => Ok(Self::CustomAnthropic),
             other => Err(LoomError::Config(format!(
-                "unknown provider '{other}'; choose openai, anthropic, gemini, ollama, or custom"
+                "unknown provider '{other}'; choose openai, anthropic, gemini, ollama, custom, or custom-anthropic"
             ))),
         }
     }
@@ -57,14 +60,14 @@ impl Preset {
             Self::Anthropic => Some("anthropic"),
             Self::Gemini => Some("gemini"),
             Self::Ollama => Some("ollama"),
-            Self::Custom => None,
+            Self::Custom | Self::CustomAnthropic => None,
         }
     }
 
     pub fn flavor(self) -> Flavor {
         match self {
             Self::OpenAi | Self::Custom => Flavor::OpenAi,
-            Self::Anthropic => Flavor::Anthropic,
+            Self::Anthropic | Self::CustomAnthropic => Flavor::Anthropic,
             Self::Gemini => Flavor::Gemini,
             Self::Ollama => Flavor::Ollama,
         }
@@ -77,6 +80,7 @@ impl Preset {
             Self::Gemini => "Google Gemini",
             Self::Ollama => "Ollama (local)",
             Self::Custom => "Custom endpoint (OpenAI-compatible)",
+            Self::CustomAnthropic => "Custom endpoint (Anthropic-compatible)",
         }
     }
 
@@ -86,7 +90,7 @@ impl Preset {
             Self::OpenAi => Some("OPENAI_API_KEY"),
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
             Self::Gemini => Some("GEMINI_API_KEY"),
-            Self::Ollama | Self::Custom => None,
+            Self::Ollama | Self::Custom | Self::CustomAnthropic => None,
         }
     }
 
@@ -97,8 +101,13 @@ impl Preset {
             Self::Anthropic => Some("claude-sonnet-4-5"),
             Self::Gemini => Some("gemini-2.5-pro"),
             Self::Ollama => Some("llama3.2"),
-            Self::Custom => None,
+            Self::Custom | Self::CustomAnthropic => None,
         }
+    }
+
+    /// True bila preset adalah endpoint kustom yang mewajibkan URL.
+    pub fn is_custom(self) -> bool {
+        matches!(self, Self::Custom | Self::CustomAnthropic)
     }
 
     /// Base URL chat bawaan untuk preset ini.
@@ -198,13 +207,13 @@ pub struct PreparedProvider {
 /// Base URL chat untuk preset; endpoint bawaan dinormalkan menjadi `None`.
 pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> Result<Option<String>> {
     let endpoint = endpoint.map(str::trim).filter(|value| !value.is_empty());
-    if preset == Preset::Custom && endpoint.is_none() {
+    if preset.is_custom() && endpoint.is_none() {
         return Err(LoomError::Config(
             "a custom provider needs an endpoint URL, e.g. https://api.example.com/v1".into(),
         ));
     }
     let root = discovery::chat_root(preset.flavor(), endpoint)?;
-    if preset != Preset::Custom {
+    if !preset.is_custom() {
         let default = discovery::default_chat_root(preset.flavor());
         if root.as_deref().map(trim_slash) == Some(trim_slash(default)) {
             return Ok(None);
@@ -385,7 +394,7 @@ pub fn target_for_saved(config: &Config, provider_id: &str) -> Result<DiscoveryT
         .providers
         .get(provider_id)
         .ok_or_else(|| LoomError::Config(format!("provider '{provider_id}' is not configured")))?;
-    let flavor = flavor_for_provider(provider_id);
+    let flavor = flavor_for_config(config, provider_id);
     let key = provider.api_key().map(str::to_owned);
     if key.is_none() && flavor != Flavor::Ollama {
         return Err(LoomError::Config(format!(
@@ -407,6 +416,19 @@ pub fn flavor_for_provider(provider_id: &str) -> Flavor {
         "ollama" => Flavor::Ollama,
         _ => Flavor::OpenAi,
     }
+}
+
+/// Protokol efektif dari `[providers.<id>]` dengan mempertimbangkan field `protocol`.
+pub fn flavor_for_config(config: &Config, provider_id: &str) -> Flavor {
+    if config
+        .providers
+        .get(provider_id)
+        .and_then(|provider| provider.protocol.as_deref())
+        == Some("anthropic")
+    {
+        return Flavor::Anthropic;
+    }
+    flavor_for_provider(provider_id)
 }
 
 /// Tolak ID model yang tidak aman ditulis ke TOML atau dipakai di CLI/TUI.
@@ -492,6 +514,7 @@ pub fn install_provider_with_metadata(
         &ProviderUpdate {
             id: &prepared.id,
             base_url: prepared.base_url.as_deref(),
+            protocol: (request.preset == Preset::CustomAnthropic).then_some("anthropic"),
             credential: fields,
             model,
         },
@@ -1323,5 +1346,40 @@ mod tests {
         assert!(validate_model_id("").is_err());
         assert!(validate_model_id("bad\"id").is_err());
         assert!(validate_model_id("has space").is_err());
+    }
+
+    #[test]
+    fn custom_anthropic_records_protocol_and_uses_anthropic_flavor() {
+        let dir = TempDir::new();
+        let store = MemoryKeyStore::default();
+        let request = AddProviderRequest {
+            preset: Preset::CustomAnthropic,
+            endpoint: Some("https://proxy.example/v1/messages".into()),
+            id: Some("anthro-proxy".into()),
+            credential: Credential::Key("sk-ant-proxy".into()),
+        };
+        let outcome = install_provider(
+            &dir.paths(),
+            &Environment::new(),
+            &request,
+            "claude-sonnet-4-5",
+            &store,
+        )
+        .unwrap();
+        assert_eq!(outcome.base_url.as_deref(), Some("https://proxy.example"));
+        let written = fs::read_to_string(dir.global()).unwrap();
+        assert!(written.contains("protocol = \"anthropic\""), "{written}");
+
+        let mut config = ConfigLoader::new(dir.paths())
+            .load_with_overrides(Some(&written), None, &Environment::new())
+            .unwrap();
+        config
+            .providers
+            .get_mut("anthro-proxy")
+            .unwrap()
+            .set_resolved_keyring_key(Some("sk-ant-proxy".into()));
+        let target = target_for_saved(&config, "anthro-proxy").unwrap();
+        assert_eq!(target.flavor, Flavor::Anthropic);
+        assert_eq!(target.endpoint.as_deref(), Some("https://proxy.example"));
     }
 }

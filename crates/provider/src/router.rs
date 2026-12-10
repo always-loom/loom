@@ -151,7 +151,7 @@ fn build_provider(
         ))
     })?;
     let api_key = config.api_key().map(str::to_owned);
-    if provider_id == "anthropic" {
+    if provider_id == "anthropic" || config.protocol.as_deref() == Some("anthropic") {
         let api_key = api_key.ok_or_else(|| {
             LoomError::Config(format!(
                 "Anthropic API key is unavailable; set {}",

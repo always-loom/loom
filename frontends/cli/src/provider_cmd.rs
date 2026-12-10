@@ -168,7 +168,7 @@ async fn add(args: AddProviderArgs, append_template: bool) -> Result<()> {
     let endpoint = match args.endpoint.clone() {
         Some(value) => Some(value),
         None if interactive => prompt_endpoint(preset)?,
-        None if preset == Preset::Custom => {
+        None if preset.is_custom() => {
             return Err(LoomError::Config(
                 "--endpoint is required for the custom provider".into(),
             ));
@@ -231,7 +231,7 @@ pub(crate) fn validate_unattended(
     credential: Option<&Credential>,
     model: Option<&str>,
 ) -> Result<()> {
-    if preset == Preset::Custom && endpoint.is_none_or(|value| value.trim().is_empty()) {
+    if preset.is_custom() && endpoint.is_none_or(|value| value.trim().is_empty()) {
         return Err(LoomError::Config(
             "--endpoint is required for the custom provider".into(),
         ));
@@ -443,7 +443,7 @@ fn prompt_preset() -> Result<Preset> {
 }
 
 fn prompt_endpoint(preset: Preset) -> Result<Option<String>> {
-    if preset == Preset::Custom {
+    if preset.is_custom() {
         loop {
             let input = prompt("Endpoint URL (e.g. https://api.example.com/v1): ")?;
             if input.is_empty() {

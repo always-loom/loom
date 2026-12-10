@@ -5,6 +5,7 @@ mod routes;
 
 use loom_core::CoreBuilder;
 use std::{error::Error, net::SocketAddr, sync::Arc};
+use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
@@ -21,7 +22,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if !address.ip().is_loopback() {
         return Err("LOOM_SERVER_ADDR must use a loopback address".into());
     }
-    let core = Arc::new(CoreBuilder::discover()?.build()?);
+    let core = Arc::new(RwLock::new(CoreBuilder::discover()?.build()?));
     let listener = tokio::net::TcpListener::bind(address).await?;
     let stop = CancellationToken::new();
     let router = routes::router(core, token, stop.clone());

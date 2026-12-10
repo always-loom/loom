@@ -97,6 +97,7 @@ impl Default for ModelConfig {
 #[derive(Clone, Default, PartialEq)]
 pub struct ProviderConfig {
     pub base_url: Option<String>,
+    pub protocol: Option<String>,
     pub api_key_env: Option<String>,
     pub api_key_keyring: bool,
     pub prompt_cache: bool,
@@ -121,6 +122,7 @@ impl fmt::Debug for ProviderConfig {
         formatter
             .debug_struct("ProviderConfig")
             .field("base_url", &self.base_url)
+            .field("protocol", &self.protocol)
             .field("api_key_env", &self.api_key_env)
             .field("api_key_keyring", &self.api_key_keyring)
             .field("prompt_cache", &self.prompt_cache)
@@ -810,6 +812,13 @@ impl Config {
                         "provider '{id}' has an invalid base_url or api_key_env"
                     )));
                 }
+                if let Some(protocol) = provider.protocol.as_deref() {
+                    if !matches!(protocol, "openai" | "anthropic") {
+                        return Err(LoomError::Config(format!(
+                            "provider '{id}' has unsupported protocol '{protocol}'; use \"openai\" or \"anthropic\""
+                        )));
+                    }
+                }
                 let api_key = provider
                     .api_key_env
                     .as_deref()
@@ -820,6 +829,7 @@ impl Config {
                     id,
                     ProviderConfig {
                         base_url: provider.base_url,
+                        protocol: provider.protocol,
                         api_key_env: provider.api_key_env,
                         api_key_keyring: provider.api_key_keyring,
                         prompt_cache: provider.prompt_cache,
@@ -895,6 +905,7 @@ impl Default for RawConfig {
 #[serde(default, deny_unknown_fields)]
 struct RawProviderConfig {
     base_url: Option<String>,
+    protocol: Option<String>,
     api_key_env: Option<String>,
     api_key_keyring: bool,
     prompt_cache: bool,

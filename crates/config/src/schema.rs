@@ -20,6 +20,7 @@ pub fn json_schema() -> Value {
                     "additionalProperties": false,
                     "properties": {
                         "base_url": { "type": "string", "format": "uri" },
+                        "protocol": { "type": "string", "enum": ["openai", "anthropic"] },
                         "api_key_env": { "type": "string" },
                         "api_key_keyring": { "type": "boolean", "default": false },
                         "prompt_cache": { "type": "boolean", "default": false }

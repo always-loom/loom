@@ -214,7 +214,7 @@ async fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Acp) => {
-            loom_core::serve_acp(std::sync::Arc::new(CoreBuilder::discover()?.build()?)).await?;
+            loom_core::serve_acp(CoreBuilder::discover()?.build()?).await?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Git { command }) => {

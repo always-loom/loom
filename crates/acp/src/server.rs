@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use loom_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
+    LoomError,
 };
 use loom_runtime::SessionHandle;
 use std::{
@@ -14,16 +15,42 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
 #[async_trait]
 pub trait SessionFactory: Send + Sync + 'static {
     fn workspace(&self) -> &Path;
     async fn create(&self) -> loom_protocol::Result<(String, SessionHandle)>;
+
+    async fn models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn switch_model(
+        &self,
+        _session_id: &str,
+        _model_id: &str,
+    ) -> loom_protocol::Result<SessionHandle> {
+        Err(LoomError::Config("model switching is unsupported".into()))
+    }
+
+    async fn providers(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn add_provider(
+        &self,
+        _preset: &str,
+        _model: &str,
+        _endpoint: Option<&str>,
+        _key_env: Option<&str>,
+    ) -> loom_protocol::Result<String> {
+        Err(LoomError::Config("adding providers is unsupported".into()))
+    }
 }
 
 struct Session {
-    handle: SessionHandle,
+    handle: RwLock<SessionHandle>,
     turn: Arc<Semaphore>,
     _slot: OwnedSemaphorePermit,
 }
@@ -51,6 +78,8 @@ async fn serve_on(
     let new = sessions.clone();
     let prompt = sessions.clone();
     let cancel = sessions.clone();
+    let factory_new = Arc::clone(&factory);
+    let factory_prompt = Arc::clone(&factory);
     let slots = Arc::new(Semaphore::new(32));
     Agent
         .v1()
@@ -59,7 +88,8 @@ async fn serve_on(
             let closed =
                 std::mem::take(&mut *sessions.lock().map_err(|_| Error::internal_error())?);
             for session in closed.into_values() {
-                let _ = session.handle.submit(Op::Shutdown).await;
+                let handle = session.handle.read().await.clone();
+                let _ = handle.submit(Op::Shutdown).await;
             }
             Ok(())
         })
@@ -78,14 +108,14 @@ async fn serve_on(
                     return Err(Error::invalid_params());
                 }
                 let cwd = workspace_path(request.cwd).await?;
-                if cwd != factory.workspace() {
+                if cwd != factory_new.workspace() {
                     return Err(Error::invalid_params());
                 }
                 let slot = slots
                     .clone()
                     .try_acquire_owned()
                     .map_err(|_| Error::internal_error())?;
-                let (id, handle) = factory
+                let (id, handle) = factory_new
                     .create()
                     .await
                     .map_err(|_| Error::internal_error())?;
@@ -94,7 +124,7 @@ async fn serve_on(
                 sessions.insert(
                     id.clone(),
                     Arc::new(Session {
-                        handle,
+                        handle: RwLock::new(handle),
                         turn: Arc::new(Semaphore::new(1)),
                         _slot: slot,
                     }),
@@ -112,9 +142,41 @@ async fn serve_on(
                     .try_acquire_owned()
                     .map_err(|_| Error::invalid_params())?;
                 let text = prompt_text(request.prompt)?;
-                let mut events = session.handle.subscribe();
-                session
-                    .handle
+                let trimmed = text.trim().to_owned();
+                if matches!(trimmed.as_str(), "/compact")
+                    || trimmed == "/model"
+                    || trimmed.starts_with("/model ")
+                    || trimmed == "/provider"
+                    || trimmed.starts_with("/provider ")
+                {
+                    let factory_cmd = Arc::clone(&factory_prompt);
+                    let client = connection.clone();
+                    return connection.spawn(async move {
+                        let _active = active;
+                        let reply = handle_slash_command(
+                            &trimmed,
+                            &request.session_id,
+                            &session,
+                            factory_cmd.as_ref(),
+                        )
+                        .await;
+                        match reply {
+                            Ok(message) => {
+                                let _ = client.send_notification(SessionNotification::new(
+                                    request.session_id,
+                                    SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                                        ContentBlock::Text(TextContent::new(message)),
+                                    )),
+                                ));
+                                responder.respond(PromptResponse::new(StopReason::EndTurn))
+                            }
+                            Err(error) => responder.respond_with_error(error),
+                        }
+                    });
+                }
+                let handle = session.handle.read().await.clone();
+                let mut events = handle.subscribe();
+                handle
                     .submit(Op::UserInput(UserInput::text(text)))
                     .await
                     .map_err(|_| Error::internal_error())?;
@@ -125,10 +187,9 @@ async fn serve_on(
                 connection.spawn(async move {
                     let _active = active;
                     let result =
-                        run_prompt(&request.session_id, &session.handle, &mut events, &client)
-                            .await;
+                        run_prompt(&request.session_id, &handle, &mut events, &client).await;
                     if result.is_err() {
-                        let _ = session.handle.submit(Op::Interrupt).await;
+                        let _ = handle.submit(Op::Interrupt).await;
                         // Wait for the turn to finish before releasing the permit for the next prompt.
                         let stopped =
                             tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -149,7 +210,7 @@ async fn serve_on(
                             if let Ok(mut sessions) = prompt.lock() {
                                 sessions.remove(&request.session_id);
                             }
-                            let _ = session.handle.submit(Op::Shutdown).await;
+                            let _ = handle.submit(Op::Shutdown).await;
                         }
                     }
                     match result {
@@ -164,7 +225,8 @@ async fn serve_on(
         .on_receive_notification(
             async move |notification: CancelNotification, _| {
                 if let Ok(session) = find(&cancel, &notification.session_id) {
-                    let _ = session.handle.submit(Op::Interrupt).await;
+                    let handle = session.handle.read().await.clone();
+                    let _ = handle.submit(Op::Interrupt).await;
                 }
                 Ok(())
             },
@@ -201,6 +263,82 @@ fn prompt_text(blocks: Vec<ContentBlock>) -> Result<String, Error> {
         return Err(Error::invalid_params());
     }
     Ok(text)
+}
+
+async fn handle_slash_command(
+    command: &str,
+    session_id: &SessionId,
+    session: &Session,
+    factory: &dyn SessionFactory,
+) -> Result<String, Error> {
+    if command == "/compact" {
+        let handle = session.handle.read().await.clone();
+        let mut events = handle.subscribe();
+        handle
+            .submit(Op::Compact)
+            .await
+            .map_err(|_| Error::internal_error())?;
+        loop {
+            match events.recv().await.map_err(|_| Error::internal_error())? {
+                Event::Compacted { before, after } => {
+                    return Ok(if before == after {
+                        format!("History is already compact ({before} messages).")
+                    } else {
+                        format!("Compacted history from {before} to {after} messages.")
+                    });
+                }
+                Event::Error { message } => return Ok(format!("Compact failed: {message}")),
+                Event::ShutdownComplete => return Err(Error::internal_error()),
+                _ => {}
+            }
+        }
+    }
+    if command == "/model" {
+        let models = factory.models().await;
+        return Ok(if models.is_empty() {
+            "No models are configured.".into()
+        } else {
+            models.join("\n")
+        });
+    }
+    if let Some(model) = command.strip_prefix("/model ").map(str::trim) {
+        if model.is_empty() {
+            return Err(Error::invalid_params());
+        }
+        let new_handle = factory
+            .switch_model(session_id.0.as_ref(), model)
+            .await
+            .map_err(|_| Error::invalid_params())?;
+        let old_handle = {
+            let mut guard = session.handle.write().await;
+            std::mem::replace(&mut *guard, new_handle)
+        };
+        let _ = old_handle.submit(Op::Shutdown).await;
+        return Ok(format!("Switched to model {model}."));
+    }
+    if command == "/provider" || command == "/provider list" {
+        let providers = factory.providers().await;
+        return Ok(if providers.is_empty() {
+            "No providers are configured.".into()
+        } else {
+            providers.join("\n")
+        });
+    }
+    if let Some(rest) = command.strip_prefix("/provider add ").map(str::trim) {
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() < 2 {
+            return Ok("Usage: /provider add <preset> <model> [endpoint] [key_env]".into());
+        }
+        let preset = parts[0];
+        let model = parts[1];
+        let endpoint = parts.get(2).copied();
+        let key_env = parts.get(3).copied();
+        return match factory.add_provider(preset, model, endpoint, key_env).await {
+            Ok(summary) => Ok(summary),
+            Err(error) => Ok(format!("Failed to add provider: {error}")),
+        };
+    }
+    Ok("Usage: /compact | /model [id] | /provider [list | add <preset> <model> [endpoint] [key_env]]".into())
 }
 
 async fn run_prompt(

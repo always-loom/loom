@@ -9,18 +9,18 @@ use axum::{
 };
 use loom_core::Core;
 use std::sync::Arc;
-use tokio::sync::Semaphore;
+use tokio::sync::{RwLock, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 struct Server {
-    core: Arc<Core>,
+    core: Arc<RwLock<Core>>,
     token: Arc<str>,
     slots: Arc<Semaphore>,
     stop: CancellationToken,
 }
 
-pub fn router(core: Arc<Core>, token: String, stop: CancellationToken) -> Router {
+pub fn router(core: Arc<RwLock<Core>>, token: String, stop: CancellationToken) -> Router {
     Router::new()
         .route("/health", get(|| async { StatusCode::NO_CONTENT }))
         .route("/ws", get(upgrade))

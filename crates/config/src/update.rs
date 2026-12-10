@@ -37,6 +37,7 @@ pub struct ModelMetadata {
 pub struct ProviderUpdate<'a> {
     pub id: &'a str,
     pub base_url: Option<&'a str>,
+    pub protocol: Option<&'a str>,
     pub credential: CredentialFields<'a>,
     pub model: &'a str,
 }
@@ -85,6 +86,9 @@ pub fn apply_provider_with_metadata(
                 provider.insert("base_url", value(base_url));
             }
         }
+    }
+    if let Some(protocol) = update.protocol {
+        provider.insert("protocol", value(protocol));
     }
 
     match update.credential {
@@ -413,6 +417,7 @@ mod tests {
         ProviderUpdate {
             id,
             base_url,
+            protocol: None,
             credential: CredentialFields::Keyring,
             model,
         }
@@ -528,6 +533,7 @@ mod tests {
         let update = ProviderUpdate {
             id: "team.gateway",
             base_url: None,
+            protocol: None,
             credential: CredentialFields::Keyring,
             model: "gpt-4.1",
         };
@@ -616,6 +622,7 @@ mod tests {
             &ProviderUpdate {
                 id: "custom-gw",
                 base_url: Some("https://gw.example/v1"),
+                protocol: Some("anthropic"),
                 credential: CredentialFields::Keyring,
                 model: "m1",
             },
