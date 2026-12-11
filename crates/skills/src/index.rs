@@ -110,7 +110,7 @@ impl SkillIndex {
                     path: root.path.clone(),
                     source,
                 })?;
-                if !file_type.is_dir() {
+                if !(file_type.is_dir() || (file_type.is_symlink() && entry.path().is_dir())) {
                     continue;
                 }
                 let name = entry.file_name();

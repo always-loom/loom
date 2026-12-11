@@ -72,6 +72,14 @@ pub enum Event {
         #[serde(default)]
         diff: Option<String>,
     },
+    /// Interactive multiple-choice question from `ask_question`; the frontend replies with `Op::QuestionResponse`.
+    QuestionRequested {
+        call_id: String,
+        question: String,
+        options: Vec<String>,
+        #[serde(default)]
+        allow_custom: bool,
+    },
     Usage {
         turn_id: u64,
         usage: TokenUsage,

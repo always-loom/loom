@@ -1,6 +1,7 @@
 //! Workspace tools: contracts, registry, safe path utilities, and built-in tools.
 
 pub mod apply_patch;
+pub mod ask_question;
 pub mod checkpoint_tool;
 pub mod edit;
 pub mod glob;
@@ -75,6 +76,7 @@ pub struct ToolContext {
     permissions: PermissionManager,
     approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
     task_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
+    question_handler: Option<Arc<dyn QuestionHandler>>,
     todos: todo::TodoList,
 }
 
@@ -115,6 +117,7 @@ impl ToolContext {
             permissions,
             approval_handler: None,
             task_approval_handler: None,
+            question_handler: None,
             todos: todo::TodoList::default(),
         })
     }
@@ -153,6 +156,27 @@ impl ToolContext {
     pub fn with_todos(mut self, todos: todo::TodoList) -> Self {
         self.todos = todos;
         self
+    }
+
+    pub fn with_question_handler(mut self, handler: Arc<dyn QuestionHandler>) -> Self {
+        self.question_handler = Some(handler);
+        self
+    }
+
+    pub async fn ask_question(
+        &self,
+        question: &str,
+        options: Vec<String>,
+        allow_custom: bool,
+    ) -> Result<Option<String>> {
+        let handler = self
+            .question_handler
+            .as_ref()
+            .ok_or_else(|| LoomError::Tool {
+                name: "ask_question".into(),
+                message: "interactive questions are not available in this context".into(),
+            })?;
+        handler.ask(question, options, allow_custom).await
     }
 
     pub fn task_approval_handler(&self) -> Option<&Arc<dyn ToolApprovalHandler>> {
@@ -247,6 +271,16 @@ pub trait ToolApprovalHandler: Send + Sync {
         reason: &str,
         diff: Option<&str>,
     ) -> Result<Approval>;
+}
+
+#[async_trait]
+pub trait QuestionHandler: Send + Sync {
+    async fn ask(
+        &self,
+        question: &str,
+        options: Vec<String>,
+        allow_custom: bool,
+    ) -> Result<Option<String>>;
 }
 
 /// Build a unified diff preview for a file mutation, ignoring display-only failures.

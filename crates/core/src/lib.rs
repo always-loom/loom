@@ -601,6 +601,10 @@ impl Core {
         loom_workspace::mentions::format_file_mention(path)
     }
 
+    pub fn file_index(&self) -> Arc<FileIndex> {
+        Arc::clone(&self.file_index)
+    }
+
     /// Search workspace paths for the TUI file picker.
     pub async fn search_workspace_files(&self, query: String, limit: usize) -> Result<Vec<String>> {
         let file_index = Arc::clone(&self.file_index);
@@ -1277,6 +1281,11 @@ impl CoreBuilder {
     pub fn skills_index(&self) -> Result<Arc<SkillIndex>> {
         let mut roots = Vec::new();
         if let Some(home) = self.data_home.as_deref() {
+            if home.file_name().is_some_and(|name| name == ".loom") {
+                if let Some(user_home) = home.parent() {
+                    roots.push(SkillRoot::global(user_home.join(".agents").join("skills")));
+                }
+            }
             roots.push(SkillRoot::global(home.join("skills")));
         }
         for plugin in &self.plugins {
@@ -1284,6 +1293,9 @@ impl CoreBuilder {
                 roots.push(root);
             }
         }
+        roots.push(SkillRoot::project(
+            self.workspace_root.join(".agents").join("skills"),
+        ));
         roots.push(SkillRoot::project(
             self.workspace_root.join(".loom").join("skills"),
         ));

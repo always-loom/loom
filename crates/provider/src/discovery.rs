@@ -347,6 +347,7 @@ fn parse_openai_item(id: &str, item: &Value) -> DiscoveredModel {
     let supports_tools = item
         .get("supported_parameters")
         .and_then(Value::as_array)
+        .filter(|params| !params.is_empty())
         .map(|params| params.iter().any(|entry| entry.as_str() == Some("tools")))
         .or_else(|| {
             capabilities

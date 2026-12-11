@@ -6,7 +6,7 @@ mod approval;
 mod session;
 mod sink;
 
-pub use approval::ApprovalBroker;
+pub use approval::{ApprovalBroker, QuestionBroker};
 pub use session::{spawn_session, SessionHandle, TurnContext, TurnRunner};
 pub use sink::EventSink;
 pub use tokio_util::sync::CancellationToken;

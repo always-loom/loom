@@ -36,6 +36,11 @@ pub enum Op {
         call_id: String,
         decision: Approval,
     },
+    /// User response to an interactive `Event::QuestionRequested`.
+    QuestionResponse {
+        call_id: String,
+        answer: Option<String>,
+    },
     /// Jalankan satu tool secara langsung tanpa melewati model. `arguments`
     /// adalah JSON object yang sudah di-encode agar `Op` tetap `Eq`.
     RunTool {

@@ -31,7 +31,7 @@ use loom_skills::SkillIndex;
 use loom_tools::{
     registry::ToolRegistry,
     task::{TaskRunner, TaskTool},
-    Tool, ToolApprovalHandler, ToolContext,
+    QuestionHandler, Tool, ToolApprovalHandler, ToolContext,
 };
 use serde_json::Value;
 use std::{
@@ -311,16 +311,12 @@ impl AgentRunner {
     async fn run_build(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
         self.dispatch_session_start(context).await?;
         self.ensure_mcp(context).await?;
-        let definitions = self.tool_definitions();
-        if !definitions.is_empty()
-            && (!self.config.model.supports_tools || !self.provider.capabilities().tools)
+        let definitions = if self.config.model.supports_tools && self.provider.capabilities().tools
         {
-            return Err(LoomError::Config(format!(
-                "model '{}' or provider '{}' does not support tools",
-                self.config.model.id,
-                self.provider.name()
-            )));
-        }
+            self.tool_definitions()
+        } else {
+            Vec::new()
+        };
         let prompt = self
             .build_prompt(context, AgentMode::Build, &definitions)
             .await?;
@@ -1001,6 +997,12 @@ impl AgentRunner {
                 .with_permission_manager(self.permissions.clone())
                 .with_approval_handler(approval_handler.clone())
                 .with_task_approval_handler(Some(approval_handler))
+                .with_question_handler(Arc::new(RuntimeQuestion {
+                    turn_id: context.turn_id,
+                    events: context.events.clone(),
+                    broker: context.questions.clone(),
+                    cancellation: context.cancel.clone(),
+                }))
                 .with_todos(self.todos.clone()),
         )
     }
@@ -1134,6 +1136,37 @@ fn reconcile_tool_history(messages: impl IntoIterator<Item = Message>) -> Vec<Me
             .map(|id| tool_result(id, "No result was recorded for this tool call".into(), true)),
     );
     history
+}
+
+struct RuntimeQuestion {
+    turn_id: u64,
+    events: loom_runtime::EventSink,
+    broker: loom_runtime::QuestionBroker,
+    cancellation: CancellationToken,
+}
+
+#[async_trait]
+impl QuestionHandler for RuntimeQuestion {
+    async fn ask(
+        &self,
+        question: &str,
+        options: Vec<String>,
+        allow_custom: bool,
+    ) -> Result<Option<String>> {
+        let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
+        let call_id = format!("{}-question-{sequence}", self.turn_id);
+        Ok(self
+            .broker
+            .request(
+                &self.events,
+                &self.cancellation,
+                &call_id,
+                question,
+                options,
+                allow_custom,
+            )
+            .await)
+    }
 }
 
 struct RuntimeToolApproval {

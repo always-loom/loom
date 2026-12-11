@@ -1,9 +1,9 @@
 //! Dynamic tool registry and the built-in workspace tools.
 
 use crate::{
-    apply_patch::ApplyPatchTool, edit::EditTool, glob::GlobTool, grep::GrepTool, read::ReadTool,
-    shell::ShellTool, skill::SkillTool, write::WriteTool, Tool, ToolContext, ToolDefinition,
-    ToolOutput,
+    apply_patch::ApplyPatchTool, ask_question::AskQuestionTool, edit::EditTool, glob::GlobTool,
+    grep::GrepTool, read::ReadTool, shell::ShellTool, skill::SkillTool, write::WriteTool, Tool,
+    ToolContext, ToolDefinition, ToolOutput,
 };
 use loom_protocol::{LoomError, Result};
 use loom_skills::SkillIndex;
@@ -30,6 +30,7 @@ impl ToolRegistry {
         registry.register(GlobTool)?;
         registry.register(ShellTool::detect()?)?;
         registry.register(ApplyPatchTool)?;
+        registry.register(AskQuestionTool)?;
         Ok(registry)
     }
 

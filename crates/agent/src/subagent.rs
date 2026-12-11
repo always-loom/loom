@@ -10,7 +10,7 @@ use loom_protocol::{
     op::{Approval, UserInput},
     LoomError, Result, Role,
 };
-use loom_runtime::{ApprovalBroker, EventSink, TurnContext, TurnRunner};
+use loom_runtime::{ApprovalBroker, EventSink, QuestionBroker, TurnContext, TurnRunner};
 use loom_session::NewSession;
 use loom_tools::{
     registry::ToolRegistry,
@@ -478,6 +478,7 @@ impl SubagentManager {
             events: EventSink::new(64),
             cancel: cancel.clone(),
             approvals: ApprovalBroker::default(),
+            questions: QuestionBroker::default(),
         };
         let outcome = runner
             .run_turn(context, UserInput::text(&spec.prompt))

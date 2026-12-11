@@ -52,6 +52,14 @@ pub struct PendingApproval {
     scroll: u16,
 }
 
+struct PendingQuestion {
+    call_id: String,
+    question: String,
+    options: Vec<String>,
+    selected: usize,
+    custom: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum AppAction {
     None,
@@ -61,7 +69,14 @@ pub enum AppAction {
     SearchCommands(String),
     InsertCommand(String),
     Interrupt,
-    ApprovalDecision { call_id: String, decision: Approval },
+    ApprovalDecision {
+        call_id: String,
+        decision: Approval,
+    },
+    QuestionResponse {
+        call_id: String,
+        answer: Option<String>,
+    },
     CopyText(String),
     PasteFromClipboard,
     PasteImage,
@@ -133,7 +148,7 @@ pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<Pick
     let query = query.to_lowercase();
     let mut items: Vec<PickerItem> = merged
         .into_iter()
-        .filter(|(name, ..)| name.to_lowercase().starts_with(&query))
+        .filter(|(name, ..)| query.is_empty() || name.to_lowercase().contains(&query))
         .map(|(name, description, hint, _)| PickerItem {
             insert: format!("/{name} "),
             label: name,
@@ -141,7 +156,13 @@ pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<Pick
             hint: hint.unwrap_or_default(),
         })
         .collect();
-    items.sort_by(|left, right| left.label.cmp(&right.label));
+    items.sort_by(|left, right| {
+        let left_prefix = !query.is_empty() && left.label.to_lowercase().starts_with(&query);
+        let right_prefix = !query.is_empty() && right.label.to_lowercase().starts_with(&query);
+        right_prefix
+            .cmp(&left_prefix)
+            .then_with(|| left.label.cmp(&right.label))
+    });
     items
 }
 
@@ -204,6 +225,7 @@ pub struct App {
     scroll: ScrollState,
     spinner: Spinner,
     pending_approval: Option<PendingApproval>,
+    pending_question: Option<PendingQuestion>,
     tool_calls: HashMap<String, String>,
     paste_buffer: PasteBuffer,
     pending_attachments: Vec<Attachment>,
@@ -245,6 +267,7 @@ impl App {
             scroll: ScrollState::new(),
             spinner: Spinner::default(),
             pending_approval: None,
+            pending_question: None,
             tool_calls: HashMap::new(),
             paste_buffer: PasteBuffer::default(),
             pending_attachments: Vec::new(),
@@ -303,10 +326,69 @@ impl App {
             self.last_ctrl_c = Some(Instant::now());
             if self.busy {
                 self.pending_approval = None;
+                self.pending_question = None;
                 self.status.set_activity(Activity::Running);
                 return AppAction::Interrupt;
             }
             self.push_notice("Press Ctrl+C again to exit.".into());
+            return AppAction::None;
+        }
+
+        if let Some(question) = self.pending_question.as_mut() {
+            let mut answer = None;
+            match key.code {
+                KeyCode::Up => question.selected = question.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    question.selected = (question.selected + 1).min(
+                        question.options.len().saturating_sub(1)
+                            + usize::from(question.custom.is_some()),
+                    )
+                }
+                KeyCode::Enter => {
+                    answer = Some(if question.selected == question.options.len() {
+                        question.custom.clone().unwrap_or_default()
+                    } else {
+                        question
+                            .options
+                            .get(question.selected)
+                            .cloned()
+                            .unwrap_or_default()
+                    });
+                    if answer.as_ref().is_some_and(|value| value.trim().is_empty()) {
+                        return AppAction::None;
+                    }
+                }
+                KeyCode::Esc => {
+                    let call_id = question.call_id.clone();
+                    self.pending_question = None;
+                    self.status.set_activity(Activity::Running);
+                    return AppAction::QuestionResponse {
+                        call_id,
+                        answer: None,
+                    };
+                }
+                KeyCode::Backspace if question.custom.is_some() => {
+                    question.selected = question.options.len();
+                    question.custom.as_mut().unwrap().pop();
+                }
+                KeyCode::Char(ch)
+                    if question.custom.is_some()
+                        && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    question.selected = question.options.len();
+                    question.custom.as_mut().unwrap().push(ch);
+                }
+                _ => {}
+            }
+            if let Some(answer) = answer {
+                let call_id = question.call_id.clone();
+                self.pending_question = None;
+                self.status.set_activity(Activity::Running);
+                return AppAction::QuestionResponse {
+                    call_id,
+                    answer: Some(answer),
+                };
+            }
             return AppAction::None;
         }
 
@@ -963,6 +1045,16 @@ impl App {
         }
     }
 
+    pub fn file_picker_open(&self) -> bool {
+        self.file_picker.is_some()
+    }
+
+    pub fn file_picker_query(&self) -> String {
+        self.file_picker
+            .as_ref()
+            .map_or_else(String::new, |picker| picker.query().to_owned())
+    }
+
     pub fn command_picker_open(&self) -> bool {
         self.command_picker.is_some()
     }
@@ -1052,6 +1144,21 @@ impl App {
                 self.status.set_activity(Activity::WaitingForApproval);
                 self.push_notice(format!("Approval requested for {tool}: {summary}"));
             }
+            Event::QuestionRequested {
+                call_id,
+                question,
+                options,
+                allow_custom,
+            } => {
+                self.pending_question = Some(PendingQuestion {
+                    call_id,
+                    question,
+                    options,
+                    selected: 0,
+                    custom: allow_custom.then(String::new),
+                });
+                self.status.set_activity(Activity::WaitingForApproval);
+            }
             Event::ToolOutput {
                 text, truncated, ..
             } => {
@@ -1090,6 +1197,7 @@ impl App {
             Event::TurnFinished { reason, .. } => {
                 self.busy = false;
                 self.pending_approval = None;
+                self.pending_question = None;
                 let activity = match reason {
                     FinishReason::Completed => Activity::Completed,
                     FinishReason::Interrupted => Activity::Interrupted,
@@ -1122,11 +1230,12 @@ impl App {
             .or(self.command_picker.as_ref())
             .map(|picker| picker.results().len().clamp(1, 5) as u16 + 3)
             .unwrap_or(0);
-        let input_height = if self.pending_approval.is_some() || self.busy {
-            3
-        } else {
-            self.input.line_count().min(5) as u16 + 2
-        };
+        let input_height =
+            if self.pending_approval.is_some() || self.pending_question.is_some() || self.busy {
+                3
+            } else {
+                self.input.line_count().min(5) as u16 + 2
+            };
         let areas = Layout::default()
             .direction(Direction::Vertical)
             .constraints(vec![
@@ -1209,7 +1318,9 @@ impl App {
             self.input
                 .cursor_row()
                 .saturating_sub(input_inner.height.saturating_sub(1) as usize) as u16;
-        let input_text = if self.pending_approval.is_some() {
+        let input_text = if self.pending_question.is_some() {
+            Text::from("Use ↑↓ and Enter to answer, or Esc to cancel.")
+        } else if self.pending_approval.is_some() {
             Text::from(Line::from(Span::styled(
                 "Choose y to allow, s to allow for this session, or n to deny.",
                 theme.notice,
@@ -1236,6 +1347,21 @@ impl App {
                 &approval.summary,
                 approval.diff.as_deref(),
                 &mut approval.scroll,
+                &theme,
+            );
+        }
+        if let Some(question) = &self.pending_question {
+            let mut items = question.options.clone();
+            if let Some(custom) = &question.custom {
+                items.push(format!("Other: {custom}"));
+            }
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                &question.question,
+                "↑↓ select · type custom answer · Enter confirm · Esc cancel",
+                &items,
+                question.selected,
                 &theme,
             );
         }
@@ -1764,6 +1890,39 @@ mod tests {
         assert!(status_text.contains("Completed"));
         assert!(status_text.contains("in 10 / out 4 tokens"));
         assert_eq!(app.messages[1].content, "first second");
+    }
+
+    #[test]
+    fn question_selects_option_or_custom_answer() {
+        let mut app = App::new();
+        app.apply_event(Event::QuestionRequested {
+            call_id: "q1".into(),
+            question: "Which option?".into(),
+            options: vec!["A".into(), "B".into()],
+            allow_custom: true,
+        });
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::QuestionResponse {
+                call_id: "q1".into(),
+                answer: Some("B".into())
+            }
+        );
+        app.apply_event(Event::QuestionRequested {
+            call_id: "q2".into(),
+            question: "Which option?".into(),
+            options: vec!["A".into(), "B".into()],
+            allow_custom: true,
+        });
+        app.handle_key(key(KeyCode::Char('x')));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::QuestionResponse {
+                call_id: "q2".into(),
+                answer: Some("x".into())
+            }
+        );
     }
 
     #[test]

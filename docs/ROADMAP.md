@@ -154,6 +154,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar (selain 9router lokal) dan transport bot penuh belum dijalankan.
 
 ## Fase 5 — Rilis & kualitas
+- [ ] Verifikasi native tiga OS untuk dialog TUI `ask_question` dan tentukan respons `QuestionRequested` pada frontend non-TUI.
 - [x] Workflow CircleCI awal lulus di Linux, macOS, dan Windows pada `a7d415e`
 - [ ] Selesaikan uji manual lintas OS (`docs/PLATFORMS.md` §4) dan konfirmasi CI tiga OS pada commit rilis
 - [ ] Workflow rilis Loom dan installer lintas OS

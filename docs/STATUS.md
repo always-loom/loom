@@ -162,6 +162,11 @@ file sungguhan dengan provider mock dan approval runtime.
 
 ## Modul yang dilengkapi
 
+Sesi Antigravity yang terputus dilanjutkan: tool `ask_question` kini mengirim
+pertanyaan pilihan ganda melalui runtime ke dialog TUI. Pengguna dapat memilih
+opsi, mengetik jawaban sendiri, atau membatalkan pertanyaan. Jalur TUI ini
+memakai `QuestionResponse` agar agent menerima hasil dan melanjutkan turn.
+
 Adapter Gemini dan Ollama terhubung ke router. Tool `todo`, `read_media`, `web_fetch`,
 dan `web_search` terdaftar melalui Core. CLI menyediakan `loom setup`, `loom resume`,
 dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.

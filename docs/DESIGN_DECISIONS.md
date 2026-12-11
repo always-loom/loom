@@ -310,3 +310,9 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   tetap berupa komentar agar nilai bawaan, hook, dan server MCP mengikuti
   konfigurasi aktif. Variabel kosong ditulis ke `.env.example` di proyek.
   Pengguna provider cloud dapat menunda pengisian API key sampai diperlukan.
+# Pertanyaan interaktif TUI
+
+`ask_question` memakai pasangan `Event::QuestionRequested` dan
+`Op::QuestionResponse`. Runtime menunggu jawaban melalui broker terpisah dari
+approval tool. Pembatalan turn mengakhiri penantian tanpa jawaban. Pemisahan
+ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.

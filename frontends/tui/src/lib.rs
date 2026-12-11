@@ -56,6 +56,11 @@ struct ProviderTaskResult {
     result: std::result::Result<Vec<DiscoveredModel>, String>,
 }
 
+struct FileSearchTaskResult {
+    query: String,
+    result: std::result::Result<Vec<String>, String>,
+}
+
 /// Jalankan antarmuka terminal interaktif pada runtime yang aktif.
 pub async fn run() -> Result<()> {
     let mut core = CoreBuilder::discover()?.build()?;
@@ -97,6 +102,7 @@ async fn run_loop(
     let start_time = Instant::now();
     let mut normalizer = core.input_normalizer(bracketed_paste);
     let (provider_tx, mut provider_rx) = mpsc::unbounded_channel::<ProviderTaskResult>();
+    let (file_tx, mut file_rx) = mpsc::unbounded_channel::<FileSearchTaskResult>();
 
     while !app.should_quit() {
         terminal
@@ -107,6 +113,19 @@ async fn run_loop(
             result = provider_rx.recv() => {
                 if let Some(result) = result {
                     app.provider_task_finished(result.request_id, result.result);
+                }
+            }
+            result = file_rx.recv() => {
+                if let Some(result) = result {
+                    if app.file_picker_open() && result.query == app.file_picker_query() {
+                        match result.result {
+                            Ok(files) => {
+                                let skills = core.search_skills(&result.query, 50);
+                                app.set_file_results(app::file_items(files, skills));
+                            }
+                            Err(error) => app.file_search_failed(error),
+                        }
+                    }
                 }
             }
             event = events.recv() => match event {
@@ -132,7 +151,7 @@ async fn run_loop(
             input = input_events.next() => match input {
                 Some(Ok(event)) => {
                     let actions = normalizer.process(event, start_time.elapsed());
-                    dispatch_input_actions(actions, app, core, session, events, &provider_tx).await?;
+                    dispatch_input_actions(actions, app, core, session, events, &provider_tx, &file_tx).await?;
                 }
                 Some(Err(error)) => {
                     return Err(LoomError::Internal(format!(
@@ -148,7 +167,7 @@ async fn run_loop(
             _ = ticker.tick() => {
                 app.tick();
                 let actions = normalizer.flush(start_time.elapsed());
-                dispatch_input_actions(actions, app, core, session, events, &provider_tx).await?;
+                dispatch_input_actions(actions, app, core, session, events, &provider_tx, &file_tx).await?;
             }
         }
     }
@@ -162,6 +181,7 @@ async fn dispatch_input_actions(
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
+    file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
 ) -> Result<()> {
     for action in actions {
         match action {
@@ -171,16 +191,43 @@ async fn dispatch_input_actions(
                     && core.should_open_file_picker(app.char_before_cursor())
                 {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::File);
-                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                    dispatch_action(
+                        action,
+                        app,
+                        core,
+                        session,
+                        events,
+                        provider_results,
+                        file_results,
+                    )
+                    .await?;
                 } else if !app.provider_dialog_active()
                     && key.code == KeyCode::Char('/')
                     && core.should_open_command_picker(app.char_before_cursor())
                 {
                     let action = app.handle_key_with_picker_trigger(key, PickerTrigger::Command);
-                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                    dispatch_action(
+                        action,
+                        app,
+                        core,
+                        session,
+                        events,
+                        provider_results,
+                        file_results,
+                    )
+                    .await?;
                 } else {
                     let action = app.handle_key(key);
-                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                    dispatch_action(
+                        action,
+                        app,
+                        core,
+                        session,
+                        events,
+                        provider_results,
+                        file_results,
+                    )
+                    .await?;
                 }
             }
             InputAction::Paste(text) => {
@@ -195,7 +242,16 @@ async fn dispatch_input_actions(
             InputAction::Mouse(mouse) => {
                 if !app.provider_dialog_active() {
                     let action = app.handle_mouse(mouse);
-                    dispatch_action(action, app, core, session, events, provider_results).await?;
+                    dispatch_action(
+                        action,
+                        app,
+                        core,
+                        session,
+                        events,
+                        provider_results,
+                        file_results,
+                    )
+                    .await?;
                 }
             }
         }
@@ -210,6 +266,7 @@ async fn dispatch_action(
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
+    file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
 ) -> Result<()> {
     match action {
         AppAction::None => {}
@@ -378,13 +435,18 @@ async fn dispatch_action(
             }
         }
         AppAction::SearchFiles(query) => {
-            match core.search_workspace_files(query.clone(), 100).await {
-                Ok(files) => {
-                    let skills = core.search_skills(&query, 50);
-                    app.set_file_results(app::file_items(files, skills));
-                }
-                Err(error) => app.file_search_failed(error.to_string()),
-            }
+            let skills = core.search_skills(&query, 50);
+            app.set_file_results(app::file_items(Vec::new(), skills));
+            let index = core.file_index();
+            let sender = file_results.clone();
+            tokio::spawn(async move {
+                let search_query = query.clone();
+                let result = tokio::task::spawn_blocking(move || index.search(&search_query, 100))
+                    .await
+                    .map_err(|error| format!("workspace file search thread failed: {error}"))
+                    .and_then(|res| res.map_err(|error| error.to_string()));
+                let _ = sender.send(FileSearchTaskResult { query, result });
+            });
         }
         AppAction::InsertFileMention(mention) => {
             app.insert_file_mention(&mention);
@@ -404,6 +466,12 @@ async fn dispatch_action(
             session
                 .handle()
                 .submit(Op::ApprovalDecision { call_id, decision })
+                .await?;
+        }
+        AppAction::QuestionResponse { call_id, answer } => {
+            session
+                .handle()
+                .submit(Op::QuestionResponse { call_id, answer })
                 .await?;
         }
         AppAction::CopyText(text) => clipboard_bridge::copy(app, core, &text),

@@ -1,6 +1,9 @@
 //! Session loop: receive `Op`, run one turn at a time, queue input,
 //! and cancel through `Op::Interrupt`.
-use crate::{approval::ApprovalBroker, sink::EventSink};
+use crate::{
+    approval::{ApprovalBroker, QuestionBroker},
+    sink::EventSink,
+};
 use async_trait::async_trait;
 use loom_protocol::{
     error::{LoomError, Result},
@@ -49,6 +52,7 @@ pub struct TurnContext {
     /// Pass to the LLM stream, shell tool, and subagents; stop when cancelled.
     pub cancel: CancellationToken,
     pub approvals: ApprovalBroker,
+    pub questions: QuestionBroker,
 }
 
 #[derive(Clone)]
@@ -96,6 +100,7 @@ enum QueuedOp {
 
 async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, events: EventSink) {
     let approvals = ApprovalBroker::default();
+    let questions = QuestionBroker::default();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<()>();
     let mut current: Option<Running> = None;
     let mut queue: VecDeque<QueuedOp> = VecDeque::new();
@@ -107,7 +112,7 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                 None | Some(Op::Shutdown) => break,
                 Some(Op::UserInput(input)) => {
                     if current.is_none() {
-                        current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
+                        current = Some(start_turn(&runner, &events, &approvals, &questions, &done_tx, next_id, input));
                         next_id += 1;
                     } else {
                         queue.push_back(QueuedOp::Input(input));
@@ -116,7 +121,7 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                 Some(Op::RunTool { name, arguments }) => {
                     if current.is_none() {
                         current = Some(start_tool(
-                            &runner, &events, &approvals, &done_tx, next_id, name, arguments,
+                            &runner, &events, &approvals, &questions, &done_tx, next_id, name, arguments,
                         ));
                         next_id += 1;
                     } else {
@@ -125,14 +130,14 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                 }
                 Some(Op::StartMcp) => {
                     if current.is_none() {
-                        current = Some(start_mcp(&runner, &events, &approvals, &done_tx));
+                        current = Some(start_mcp(&runner, &events, &approvals, &questions, &done_tx));
                     } else {
                         queue.push_back(QueuedOp::StartMcp);
                     }
                 }
                 Some(Op::Compact) => {
                     if current.is_none() {
-                        current = Some(start_compact(&runner, &events, &approvals, &done_tx));
+                        current = Some(start_compact(&runner, &events, &approvals, &questions, &done_tx));
                     } else {
                         queue.push_back(QueuedOp::Compact);
                     }
@@ -146,25 +151,28 @@ async fn run_loop<R: TurnRunner>(runner: Arc<R>, mut ops: mpsc::Receiver<Op>, ev
                 Some(Op::ApprovalDecision { call_id, decision }) => {
                     approvals.resolve(&call_id, decision);
                 }
+                Some(Op::QuestionResponse { call_id, answer }) => {
+                    questions.resolve(&call_id, answer);
+                }
             },
             Some(()) = done_rx.recv() => {
                 current = None;
                 match queue.pop_front() {
                     Some(QueuedOp::Input(input)) => {
-                        current = Some(start_turn(&runner, &events, &approvals, &done_tx, next_id, input));
+                        current = Some(start_turn(&runner, &events, &approvals, &questions, &done_tx, next_id, input));
                         next_id += 1;
                     }
                     Some(QueuedOp::Tool { name, arguments }) => {
                         current = Some(start_tool(
-                            &runner, &events, &approvals, &done_tx, next_id, name, arguments,
+                            &runner, &events, &approvals, &questions, &done_tx, next_id, name, arguments,
                         ));
                         next_id += 1;
                     }
                     Some(QueuedOp::StartMcp) => {
-                        current = Some(start_mcp(&runner, &events, &approvals, &done_tx));
+                        current = Some(start_mcp(&runner, &events, &approvals, &questions, &done_tx));
                     }
                     Some(QueuedOp::Compact) => {
-                        current = Some(start_compact(&runner, &events, &approvals, &done_tx));
+                        current = Some(start_compact(&runner, &events, &approvals, &questions, &done_tx));
                     }
                     None => {}
                 }
@@ -183,6 +191,7 @@ fn start_turn<R: TurnRunner>(
     runner: &Arc<R>,
     events: &EventSink,
     approvals: &ApprovalBroker,
+    questions: &QuestionBroker,
     done: &mpsc::UnboundedSender<()>,
     turn_id: u64,
     input: UserInput,
@@ -193,6 +202,7 @@ fn start_turn<R: TurnRunner>(
         events: events.clone(),
         cancel: cancel.clone(),
         approvals: approvals.clone(),
+        questions: questions.clone(),
     };
     let runner = Arc::clone(runner);
     let events = events.clone();
@@ -210,10 +220,12 @@ fn start_turn<R: TurnRunner>(
     Running { cancel, task }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_tool<R: TurnRunner>(
     runner: &Arc<R>,
     events: &EventSink,
     approvals: &ApprovalBroker,
+    questions: &QuestionBroker,
     done: &mpsc::UnboundedSender<()>,
     turn_id: u64,
     name: String,
@@ -225,6 +237,7 @@ fn start_tool<R: TurnRunner>(
         events: events.clone(),
         cancel: cancel.clone(),
         approvals: approvals.clone(),
+        questions: questions.clone(),
     };
     let runner = Arc::clone(runner);
     let events = events.clone();
@@ -246,6 +259,7 @@ fn start_mcp<R: TurnRunner>(
     runner: &Arc<R>,
     events: &EventSink,
     approvals: &ApprovalBroker,
+    questions: &QuestionBroker,
     done: &mpsc::UnboundedSender<()>,
 ) -> Running {
     let cancel = CancellationToken::new();
@@ -255,6 +269,7 @@ fn start_mcp<R: TurnRunner>(
         events: events.clone(),
         cancel: cancel.clone(),
         approvals: approvals.clone(),
+        questions: questions.clone(),
     };
     let runner = Arc::clone(runner);
     let events = events.clone();
@@ -283,6 +298,7 @@ fn start_compact<R: TurnRunner>(
     runner: &Arc<R>,
     events: &EventSink,
     approvals: &ApprovalBroker,
+    questions: &QuestionBroker,
     done: &mpsc::UnboundedSender<()>,
 ) -> Running {
     let cancel = CancellationToken::new();
@@ -291,6 +307,7 @@ fn start_compact<R: TurnRunner>(
         events: events.clone(),
         cancel: cancel.clone(),
         approvals: approvals.clone(),
+        questions: questions.clone(),
     };
     let runner = Arc::clone(runner);
     let events = events.clone();
