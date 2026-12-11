@@ -87,7 +87,9 @@ jobs:
           if (-not $install) { throw 'Visual Studio installation not found' }
           $vcvars = Join-Path $install "VC/Auxiliary/Build/vcvars$($arch -replace '^arm64$', 'amd64_arm64').bat"
           if ($arch -eq 'amd64') { $vcvars = Join-Path $install 'VC/Auxiliary/Build/vcvars64.bat' }
-          $variables = & ${env:COMSPEC} /s /c ('""{0}" && set"' -f $vcvars)
+          $wrapper = Join-Path $env:RUNNER_TEMP 'vcvars-env.cmd'
+          "@echo off`r`ncall `"$vcvars`" > nul && set" | Set-Content -Path $wrapper -Encoding ascii
+          $variables = & ${env:COMSPEC} /c $wrapper
           if ($LASTEXITCODE -ne 0) { throw "Could not configure MSVC $arch" }
           foreach ($line in $variables) {
             if ($line -match '^(INCLUDE|LIB|LIBPATH|Path|VCINSTALLDIR|VCToolsInstallDir|WindowsSdkDir|VSCMD_ARG_TGT_ARCH)=(.*)$') {
