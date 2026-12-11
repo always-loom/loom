@@ -38,6 +38,11 @@ def package(version, target, output):
     }
     if (ROOT / "LICENSE").is_file():
         files["LICENSE"] = ((ROOT / "LICENSE").read_bytes(), 0o644)
+    if (ROOT / "THIRD_PARTY_NOTICES.txt").is_file():
+        files["THIRD_PARTY_NOTICES.txt"] = (
+            (ROOT / "THIRD_PARTY_NOTICES.txt").read_bytes(),
+            0o644,
+        )
     output.mkdir(parents=True, exist_ok=True)
     basename = f"loom-{version}-{target}"
     if windows:

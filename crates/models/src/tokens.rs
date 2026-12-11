@@ -2,19 +2,23 @@ use crate::catalog::ModelInfo;
 use loom_protocol::{ContentBlock, Message, ToolDefinition};
 
 /// Rough token count estimate (without a real tokenizer):
-/// ~4 ASCII characters per token; each non-ASCII character counts as one token.
+/// ~4 ASCII alnum/whitespace chars per token, ~2 ASCII punctuation/symbol chars per token
+/// (closer to BPE on JSON/code), and 1 token per non-ASCII character.
 /// Sufficient for compaction decisions, but not for billing.
 pub fn estimate_tokens(text: &str) -> u32 {
-    let mut ascii: u64 = 0;
+    let mut alnum_space: u64 = 0;
+    let mut punct: u64 = 0;
     let mut other: u64 = 0;
     for ch in text.chars() {
-        if ch.is_ascii() {
-            ascii += 1;
+        if ch.is_ascii_alphanumeric() || ch.is_ascii_whitespace() {
+            alnum_space += 1;
+        } else if ch.is_ascii() {
+            punct += 1;
         } else {
             other += 1;
         }
     }
-    let total = ascii.div_ceil(4) + other;
+    let total = alnum_space.div_ceil(4) + punct.div_ceil(2) + other;
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
@@ -38,10 +42,18 @@ pub fn estimate_prompt_tokens(
         for block in &message.content {
             let block_tokens = match block {
                 ContentBlock::Text { text } => estimate_tokens(text),
-                ContentBlock::Image { mime, .. } => estimate_tokens(mime).saturating_add(1),
-                ContentBlock::Document { mime, filename, .. } => estimate_tokens(mime)
+                ContentBlock::Image { mime, .. } => estimate_tokens(mime).saturating_add(1024),
+                ContentBlock::Document {
+                    data,
+                    mime,
+                    filename,
+                } => estimate_tokens(mime)
                     .saturating_add(estimate_tokens(filename))
-                    .saturating_add(1),
+                    .saturating_add(
+                        u32::try_from(data.len().div_ceil(8))
+                            .unwrap_or(1024)
+                            .max(256),
+                    ),
                 ContentBlock::ToolUse { id, name, input } => estimate_tokens(id)
                     .saturating_add(estimate_tokens(name))
                     .saturating_add(estimate_tokens(&input.to_string())),
@@ -128,5 +140,18 @@ mod tests {
         assert_eq!(c.get("model-x-mini-20260101").unwrap().id, "model-x-mini");
         assert!(c.get("other").is_none());
         assert_eq!(c.resolve("other").context_window, 128_000);
+    }
+
+    #[test]
+    fn estimate_weights_punctuation_and_media_blocks() {
+        assert!(estimate_tokens(r#"{"key":"value","n":123}"#) > estimate_tokens("key value n 123"));
+        let image_msg = Message::with_content(
+            loom_protocol::Role::User,
+            vec![ContentBlock::Image {
+                mime: "image/png".into(),
+                data: "AAAA".into(),
+            }],
+        );
+        assert!(estimate_prompt_tokens("", &[], &[image_msg]) >= 1024);
     }
 }

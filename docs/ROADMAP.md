@@ -158,8 +158,8 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [ ] Selesaikan uji manual lintas OS (`docs/PLATFORMS.md` §4) dan konfirmasi CI tiga OS pada commit rilis
 - [ ] Workflow rilis Loom dan installer lintas OS
   - Installer POSIX dan PowerShell, manifest SHA-256, enam arsip, serta draft dan smoke test tersedia. Endpoint produksi sudah diverifikasi. Menunggu CI tiga OS, pra-rilis uji, dan uji manual.
-  - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE). Lengkapi pemberitahuan lisensi dependensi untuk tiap target sebelum rilis binary publik.
+  - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE) dan `THIRD_PARTY_NOTICES.txt` (`scripts/third_party_notices.py`, dikemas oleh `scripts/package_release.py`).
   - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
 - [x] Harness evaluasi dengan model sungguhan (`evals/`, `crates/core/tests/live_evals.rs`)
 - [x] JSON Schema Draft-07 untuk config (`loom config --schema`, `crates/config/src/schema.rs`)
-- [ ] Tes snapshot prompt; peningkatan estimasi token
+- [x] Tes snapshot prompt (`crates/prompt/src/builder.rs`); peningkatan estimasi token (`crates/models/src/tokens.rs`)

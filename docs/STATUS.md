@@ -58,7 +58,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 |---|---|---|---|
 | Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent`, `RunTool`/`StartMcp`/`ToolOutput`/`McpStartFinished` | 4 |
 | Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink`, antrean tool langsung dan start MCP | 9 |
-| Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens`, `should_compact`, `cost_usd` | 5 |
+| Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens` (bobot tanda baca + media), `should_compact`, `cost_usd` | 6 |
 | Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry, discovery daftar model + metadata & paginasi | 52 |
 | Router model/provider | `crates/provider/src/router.rs`, `crates/config`, `crates/core`, TUI | resolusi ID model, adapter sesuai provider, penggunaan ulang adapter, rute yang konsisten untuk sesi baru, switch, resume, dan lampiran | 4 baru |
 | Fallback provider | `crates/provider/src/fallback.rs`, `crates/config`, `crates/agent`, `crates/core`, CLI/TUI | daftar model cadangan, fallback sebelum event pertama, guard per tujuan, laporan perpindahan, dan usage per model | 7 baru |
@@ -73,7 +73,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention (mengabaikan `@skill:`) | 10 |
-| Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction | 10 |
+| Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction, tes snapshot | 13 |
 | Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; pemanggilan tool langsung dan start MCP lewat picker; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 21 |
 | Subagent paralel | `crates/agent/src/{parallel,subagent}.rs`, `crates/tools/src/task.rs` | helper concurrency terbatas dan order-preserving, `SubagentManager`/`SubagentSpec`/`SubagentResult`, sesi terpisah, build/plan, worktree git opsional (detached, auto-bersih, path bila `keep_worktrees`), tool `task` dengan alias `tasks`/`parallel`/`subagents` dan `max_concurrency`, `AgentRunner::with_subagent_config` | 7 |
 | MCP | `crates/mcp` | klien rmcp stdio + Streamable HTTP (tools/prompts/resources), konektor subprocess di bawah sandbox dan client HTTP in-process, dispatcher `DefaultConnector`, approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas, OAuth interaktif (store, listener loopback, login/logout, refresh) | 51 |
