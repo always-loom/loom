@@ -11,7 +11,9 @@
 - Router model & fallback: crates/provider/router.rs, fallback.rs
 - Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
 - Picker `/` dan `@` terpadu (command, tool, MCP, skill, file): `crates/core/src/{invocables,input}.rs`, `frontends/tui/src/{file_picker,app}.rs`; tool/skill dipanggil langsung lewat `Op::RunTool`/`InputCommand::Skill`
+- Impor server MCP JSON berformat `mcpServers`: `crates/config/src/external_mcp.rs`, `crates/config/src/update.rs`, `loom mcp import <path>`
 - `@skill:<nama>`: ekspansi body skill di `Core::expand_skill_mentions` sebelum mention file diproses
+- Impor konfigurasi MCP klien berbentuk `mcpServers`: `loom mcp import <path>`; server baru ditambahkan ke `loom.toml`, nama konflik ditolak, lalu seluruh config divalidasi sebelum ditulis.
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)
 - @file / !cmd: frontends/tui/{input,file_picker,mentions}.rs, crates/commands/src/builtin.rs, crates/workspace/src/{file_index,mentions}.rs, crates/core/src/lib.rs
 - Resume sesi, pencarian FTS5, auto-judul, ekspor JSON, & rekap biaya per model: `crates/session/{resume,history,export,cost,store}.rs`, `frontends/cli/src/resume_cmd.rs`, `frontends/cli/src/main.rs` (`loom resume --search`, `loom export`, `loom usage`)

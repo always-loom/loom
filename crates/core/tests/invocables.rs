@@ -84,6 +84,8 @@ fn invocables_merge_commands_skills_tools_and_builtins() {
     assert!(!get("help").description.is_empty());
     assert_eq!(get("review").argument_hint.as_deref(), Some("<files...>"));
     assert_eq!(get("read").argument_hint.as_deref(), Some("<path>"));
+    assert_eq!(get("task").kind, InvocableKind::Tool);
+    assert_eq!(get("task").argument_hint.as_deref(), Some("<tasks>"));
     assert_eq!(get("pdf").kind, InvocableKind::Skill);
 }
 

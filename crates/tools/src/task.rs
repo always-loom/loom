@@ -226,11 +226,8 @@ impl TaskTool {
         self.approvals = approvals;
         self
     }
-}
 
-#[async_trait]
-impl Tool for TaskTool {
-    fn definition(&self) -> ToolDefinition {
+    pub fn tool_definition() -> ToolDefinition {
         ToolDefinition {
             name: "task".into(),
             description: "Run one or more subagents in parallel. Pass a 'tasks' array of \
@@ -262,6 +259,13 @@ impl Tool for TaskTool {
                 "additionalProperties": true
             }),
         }
+    }
+}
+
+#[async_trait]
+impl Tool for TaskTool {
+    fn definition(&self) -> ToolDefinition {
+        Self::tool_definition()
     }
 
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {

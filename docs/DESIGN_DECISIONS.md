@@ -310,6 +310,35 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   tetap berupa komentar agar nilai bawaan, hook, dan server MCP mengikuti
   konfigurasi aktif. Variabel kosong ditulis ke `.env.example` di proyek.
   Pengguna provider cloud dapat menunda pengisian API key sampai diperlukan.
+
+- **11 Des 2026 — Impor MCP eksternal hanya menerima subset yang Loom jalankan.**
+  `loom mcp import <path>` menerima root `mcpServers`, stdio (`command`, `args`,
+  `env`, `cwd`) atau HTTP (`url`, `headers`), lalu menulis server baru ke
+  `loom.toml`. Nama konflik dan field tak dikenal gagal tanpa menimpa config.
+  Loom tidak mengimpor SSE, OAuth credential, atau opsi khusus klien. Nilai env
+  dan header disalin verbatim; pengguna harus meninjau config sebelum commit.
+  Bentuk `mcpServers` umum dipakai klien, tetapi bukan format resmi universal MCP.
+
+- **11 Des 2026 — Picker visual tetap tanggung jawab TUI.** Katalog Core mencakup
+  `task` karena AgentRunner menambahkannya ke setiap runner build. Server WebSocket,
+  ACP, dan gateway tidak diberi picker TUI; klien headless memakai slash input dan
+  API yang sesuai protokolnya. Hasil tool yang dipilih langsung tetap hanya dicatat
+  pada audit, bukan riwayat percakapan.
+
+- **11 Des 2026 — Batas instalasi pihak ketiga tetap fail-closed.** Marketplace
+  menerima path lokal sampai Loom dapat memverifikasi sumber Git remote dan pin
+  immutable sebelum mengeksekusi hook. MCP OAuth tetap memakai DCR dan file private
+  Loom sampai alur client pra-terdaftar serta keyring lintas OS tersedia. Plugin
+  `npx` tetap memerlukan Node/npm/tar; Loom tidak mengunduh toolchain otomatis.
+
+- **11 Des 2026 — Windows OS sandbox memakai AppContainer, bukan Job Object saja.**
+  Target desain: AppContainer membatasi akses filesystem/jaringan; Job Object
+  membatasi proses turunan dan pembatalan. `full` tetap tanpa sandbox. Workspace
+  tidak boleh diberi ACL SID sandbox secara langsung; isolasi writable harus memakai
+  staging privat dan pemindahan hasil yang tervalidasi. Belum ada dependency aman
+  yang lolos pemeriksaan stabilitas dan audit, jadi implementasi ditahan sampai
+  batas `unsafe_code = forbid` dapat dipenuhi lewat wrapper tepercaya atau izin
+  khusus untuk crate platform yang diaudit.
 # Pertanyaan interaktif TUI
 
 `ask_question` memakai pasangan `Event::QuestionRequested` dan

@@ -442,6 +442,15 @@ impl Core {
                 kind: Tool,
             });
         }
+        if !items.iter().any(|item| item.name == "task") {
+            let tool = loom_tools::task::TaskTool::tool_definition();
+            items.push(Invocable {
+                name: tool.name,
+                description: tool.description,
+                argument_hint: Some(invocables::argument_hint(&tool.input_schema)),
+                kind: Tool,
+            });
+        }
         for tool in self.mcp.definitions() {
             items.push(Invocable {
                 name: tool.name,
@@ -1208,6 +1217,44 @@ impl CoreBuilder {
         ConfigPaths::discover(&environment, None)?
             .global_config
             .ok_or_else(|| LoomError::Config("cannot find Loom home; set LOOM_HOME".into()))
+    }
+
+    /// Import servers from an external MCP JSON file into the project config.
+    pub fn import_mcp_json(&self, source: &str) -> Result<usize> {
+        let servers = loom_config::external_mcp::parse(source)?;
+        let path = self
+            .config_paths
+            .project_config
+            .as_deref()
+            .ok_or_else(|| LoomError::Config("project config path is unavailable".into()))?;
+        let read = |path: Option<&std::path::Path>| -> Result<Option<String>> {
+            match path {
+                Some(path) => match std::fs::read_to_string(path) {
+                    Ok(source) => Ok(Some(source)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(error) => Err(LoomError::Config(format!(
+                        "could not read config '{}': {error}",
+                        path.display()
+                    ))),
+                },
+                None => Ok(None),
+            }
+        };
+        let current = read(Some(path))?;
+        let updated = loom_config::update::apply_mcp_servers(current.as_deref(), &servers)?;
+        let global = read(self.config_paths.global_config.as_deref())?;
+        ConfigLoader::new(self.config_paths.clone()).load_with_overrides(
+            global.as_deref(),
+            Some(&updated),
+            &self.environment,
+        )?;
+        loom_config::update::write_atomic(path, &updated).map_err(|error| {
+            LoomError::Config(format!(
+                "could not write config '{}': {error}",
+                path.display()
+            ))
+        })?;
+        Ok(servers.len())
     }
 
     /// Load global and project configuration, `.env`, and the process environment.
@@ -2188,6 +2235,23 @@ mod tests {
             format!("---\nname: {name}\ndescription: {description}\n---\n\nBody.\n"),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn imports_mcp_json_only_after_validation_and_rejects_name_conflicts() {
+        let root = TestDir::new();
+        let paths = ConfigPaths::from_roots(None, Some(root.path()));
+        let config_path = paths.project_config.clone().unwrap();
+        fs::write(&config_path, "version = 1\n").unwrap();
+        let builder =
+            CoreBuilder::from_config(Config::default(), root.path()).with_config_paths(paths);
+        let source = r#"{"mcpServers":{"local":{"command":"npx","args":["server"]}}}"#;
+
+        assert_eq!(builder.import_mcp_json(source).unwrap(), 1);
+        let written = fs::read_to_string(&config_path).unwrap();
+        assert!(written.contains("[mcp.servers.local]"));
+        assert!(builder.import_mcp_json(source).is_err());
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), written);
     }
 
     #[test]

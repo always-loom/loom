@@ -10,6 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Subcommand)]
 pub enum McpCommand {
+    /// Import servers from a client JSON file into the project config.
+    Import { path: std::path::PathBuf },
     /// Sign in to a remote MCP server with OAuth.
     Login { server: String },
     /// Remove OAuth credentials for an MCP server.
@@ -18,6 +20,17 @@ pub enum McpCommand {
 
 pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
     match command {
+        McpCommand::Import { path } => {
+            let source = std::fs::read_to_string(&path).map_err(|error| {
+                LoomError::Config(format!(
+                    "could not read MCP config '{}': {error}",
+                    path.display()
+                ))
+            })?;
+            let count = builder.import_mcp_json(&source)?;
+            println!("Imported {count} MCP server(s) into project config. Review env/header values before commit.");
+            Ok(())
+        }
         McpCommand::Login { server } => login(builder, &server).await,
         McpCommand::Logout { server } => {
             let home = builder.data_home().ok_or_else(|| {

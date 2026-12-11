@@ -4,6 +4,7 @@
 //! hasilnya lalu menyimpannya lewat [`write_atomic`].
 
 use crate::migrate::CURRENT_CONFIG_VERSION;
+use crate::McpServerConfig;
 use loom_protocol::{LoomError, Result};
 use std::{
     fs,
@@ -31,6 +32,61 @@ pub struct ModelMetadata {
     pub supports_images: Option<bool>,
     pub supports_pdf: Option<bool>,
     pub supports_tools: Option<bool>,
+}
+
+/// Tambahkan server MCP tanpa menimpa nama server yang sudah ada.
+pub fn apply_mcp_servers(
+    source: Option<&str>,
+    servers: &std::collections::BTreeMap<String, McpServerConfig>,
+) -> Result<String> {
+    let mut document = match source {
+        Some(source) => parse(source)?,
+        None => {
+            let mut document = DocumentMut::new();
+            document
+                .as_table_mut()
+                .insert("version", value(i64::from(CURRENT_CONFIG_VERSION)));
+            document
+        }
+    };
+    let imported_source = toml::to_string(&ImportedMcp {
+        mcp: ImportedMcpSection {
+            servers: servers.clone(),
+        },
+    })
+    .map_err(|error| LoomError::Config(format!("could not encode MCP settings: {error}")))?;
+    let imported: DocumentMut = imported_source
+        .parse()
+        .map_err(|error| LoomError::Config(format!("could not encode MCP settings: {error}")))?;
+    let imported_servers = imported
+        .get("mcp")
+        .and_then(Item::as_table)
+        .and_then(|mcp| mcp.get("servers"))
+        .and_then(Item::as_table)
+        .cloned()
+        .ok_or_else(|| LoomError::Internal("encoded MCP servers were not a table".into()))?;
+
+    let mcp = section_entry(document.as_table_mut(), "mcp")?;
+    let current = table_entry(mcp, "servers", "mcp")?;
+    for (name, server) in imported_servers {
+        if current.contains_key(&name) {
+            return Err(LoomError::Config(format!(
+                "MCP server '{name}' already exists; remove or rename it before import"
+            )));
+        }
+        current.insert(&name, server);
+    }
+    Ok(document.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct ImportedMcp {
+    mcp: ImportedMcpSection,
+}
+
+#[derive(serde::Serialize)]
+struct ImportedMcpSection {
+    servers: std::collections::BTreeMap<String, McpServerConfig>,
 }
 
 /// Perubahan provider yang direncanakan untuk satu file config.
@@ -450,6 +506,23 @@ mod tests {
             output.contains("base_url = \"https://api.example.com/v1\""),
             "{output}"
         );
+    }
+
+    #[test]
+    fn applies_imported_mcp_servers_without_overwriting_existing_tables() {
+        let servers = crate::external_mcp::parse(
+            r#"{"mcpServers":{"local":{"command":"npx","args":["server"]}}}"#,
+        )
+        .unwrap();
+        let updated = apply_mcp_servers(
+            Some("version = 1\n\n# keep this\n[providers.test]\nprotocol = \"openai\"\n"),
+            &servers,
+        )
+        .unwrap();
+        assert!(updated.contains("# keep this"));
+        assert!(updated.contains("[mcp.servers.local]"));
+        assert!(updated.contains("command = \"npx\""));
+        assert!(apply_mcp_servers(Some(&updated), &servers).is_err());
     }
 
     #[test]

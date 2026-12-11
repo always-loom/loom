@@ -1,6 +1,6 @@
 # Status proyek
 
-Terakhir diperbarui: 10 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 11 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
@@ -68,7 +68,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.loomignore` | 6 |
-| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`) | 51 |
+| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, impor JSON `mcpServers`, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`) | 54 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
@@ -170,6 +170,8 @@ Picker `@` kini menampilkan status pencarian selama indeks file berjalan.
 Binary release lokal diperbarui agar perbaikan picker yang sudah ada terpakai.
 TUI kini menyediakan `/mcp`, `/plugins`, `/tools`, `/skills`, `/commands`,
 dan `/memory` untuk melihat inventaris konfigurasi dan workspace.
+`loom mcp import <path>` menambahkan format `mcpServers` JSON ke `loom.toml`
+setelah validasi, dan picker Core kini mencantumkan tool `task`.
 
 Adapter Gemini dan Ollama terhubung ke router. Tool `todo`, `read_media`, `web_fetch`,
 dan `web_search` terdaftar melalui Core. CLI menyediakan `loom setup`, `loom resume`,
@@ -209,10 +211,11 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
   aktif (tidak menulis config global), dan `/resume` memuat sesi tersimpan beserta riwayatnya. Uji manual lintas OS dan
   interaksi terminal nyata belum dilakukan.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
+- `loom mcp import <path>` mengimpor `mcpServers` JSON ke `loom.toml`; entri bernama sama ditolak, dan hasil divalidasi sebelum tulis. Env dan header dari sumber disalin apa adanya.
 - MCP 3.1a mendukung transport stdio, 3.1b menambahkan Streamable HTTP untuk server remote, dan 3.1c
   menambahkan OAuth interaktif via `loom mcp login/logout`. OAuth memakai DCR saja (tanpa client
-  pra-terdaftar), tanpa keyring OS, dan belum diuji native Windows/macOS. `.mcp.json`/impor konfigurasi
-  eksternal juga belum ada.
+  pra-terdaftar), tanpa keyring OS, dan belum diuji native Windows/macOS. Impor hanya mendukung bentuk
+  `mcpServers` dengan field command/args/env/cwd atau type/url/headers; field klien lain ditolak.
 - Server MCP dijalankan lazy hanya pada mode Build, dengan approval sekali dan tanpa retry otomatis; `loom doctor`
   memeriksa command/cwd atau URL/header/keberadaan token, bukan handshake protokol.
 - Skill 3.2 hanya membaca direktori lokal global/proyek; tidak ada skill plugin/marketplace, URL jarak jauh,

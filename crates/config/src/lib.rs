@@ -1,6 +1,7 @@
 //! Layered TOML configuration, environment, profiles, providers, and models.
 
 pub mod env;
+pub mod external_mcp;
 pub mod keybinds;
 pub mod migrate;
 pub mod paths;
@@ -294,13 +295,13 @@ impl SecuritySettings {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct McpSettings {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
-#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct McpServerConfig {
     pub enabled: bool,

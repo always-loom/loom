@@ -595,6 +595,7 @@ mod tests {
     fn cli_accepts_mcp_login_and_logout() {
         assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "mcp", "import", ".mcp.json"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "login"]).is_err());
     }
 
