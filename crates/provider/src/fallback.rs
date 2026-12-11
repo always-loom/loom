@@ -303,8 +303,8 @@ mod tests {
         let mut second_route = route("second", second.clone());
         second_route.model.supports_images = true;
         second_route.model.max_output = 25;
-        // 50 - (4 for the role, 20 for text, and 4 for image metadata) = 22.
-        second_route.model.context_window = 50;
+        // 1073 - (4 for the role, 20 for text, and 1027 for image) = 22.
+        second_route.model.context_window = 1073;
         let chain = FallbackChain::new(vec![
             route("text-only", incompatible.clone()),
             too_small,

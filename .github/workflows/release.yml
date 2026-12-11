@@ -104,6 +104,11 @@ jobs:
         run: |
           if [[ "$LOOM_TARGET" == *windows* ]]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
+            vctools_unix=$(cygpath -u "$VCToolsInstallDir")
+            export PATH="$vctools_unix/bin/Hostx64/x64:$PATH"
+            if [[ "$LOOM_TARGET" == aarch64-* ]]; then
+              export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$vctools_unix/bin/Hostx64/arm64/link.exe")"
+            fi
           fi
           if [[ "$RUNNER_OS" != macOS ]]; then export CARGO_PROFILE_RELEASE_STRIP=symbols; fi
           cargo +stable build --locked --release --target "$LOOM_TARGET" -p loom-cli --bin loom
