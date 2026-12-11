@@ -119,6 +119,8 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
 - [x] **3.5 plugin + marketplace + installer**: manifest plugin, `hook_bridge`, `marketplace.json`, install via git/npx/path, pin revisi, `loom.lock`, uninstall, approval sumber remote, dan integrasi core (skills/command/MCP/hook). Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang. Batas: `npx` memakai `npm pack` + `tar` (perlu Node/npm/tar), marketplace lokal saja (`add` menerima path, bukan clone URL otomatis), dan native Windows/macOS belum diuji.
 - [x] **3.6 picker invocable terpadu**: `/` menampilkan command bawaan, command kustom, command TUI, tool, tool MCP, dan skill lengkap dengan deskripsi dan hint argumen; `@` menampilkan file workspace dan skill dalam satu picker. Tool dipanggil langsung tanpa model lewat `Op::RunTool`, MCP dinyalakan sekali saat picker `/` pertama dibuka (`Op::StartMcp`), dan skill dapat dipanggil lewat `/nama-skill` maupun `@skill:nama`. Resolusi mengikuti urutan custom command → built-in → tool → skill. Batas: server WebSocket/ACP/gateway belum memakai picker ini; tool `task` tidak dicantumkan; hasil tool langsung tidak disimpan ke riwayat percakapan (tetap masuk audit log).
+  - Pencarian file `@` berjalan di latar; picker menampilkan status sampai hasil file siap.
+  - TUI menyediakan command inventaris `/mcp`, `/plugins`, `/tools`, `/skills`, `/commands`, dan `/memory`.
 
 ## Fase 4 — Fitur lanjutan
 - [x] **4.1 checkpoint** (shadow git repo) + `/undo` `/rewind`: `crates/checkpoint` membuat bare Git repo di

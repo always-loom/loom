@@ -118,6 +118,7 @@ async fn run_loop(
             result = file_rx.recv() => {
                 if let Some(result) = result {
                     if app.file_picker_open() && result.query == app.file_picker_query() {
+                        app.set_file_search_pending(false);
                         match result.result {
                             Ok(files) => {
                                 let skills = core.search_skills(&result.query, 50);
@@ -437,6 +438,7 @@ async fn dispatch_action(
         AppAction::SearchFiles(query) => {
             let skills = core.search_skills(&query, 50);
             app.set_file_results(app::file_items(Vec::new(), skills));
+            app.set_file_search_pending(true);
             let index = core.file_index();
             let sender = file_results.clone();
             tokio::spawn(async move {
@@ -599,6 +601,88 @@ async fn run_tui_command(
             }
         }
         "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
+        "commands" => {
+            let names = core.all_command_names();
+            app.push_notice(if names.is_empty() {
+                "No slash commands are available.".into()
+            } else {
+                format!(
+                    "Slash commands:\n{}",
+                    names
+                        .iter()
+                        .map(|name| format!("/{name}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            });
+        }
+        "skills" | "tools" | "mcp" => {
+            let kind = match command {
+                "skills" => loom_core::InvocableKind::Skill,
+                "tools" => loom_core::InvocableKind::Tool,
+                _ => loom_core::InvocableKind::Mcp,
+            };
+            let mut items: Vec<_> = core
+                .invocables()
+                .into_iter()
+                .filter(|item| item.kind == kind)
+                .collect();
+            items.sort_by(|left, right| left.name.cmp(&right.name));
+            let mut lines: Vec<String> = items
+                .into_iter()
+                .map(|item| {
+                    format!(
+                        "{}{}",
+                        item.name,
+                        item.argument_hint
+                            .map(|hint| format!(" {hint}"))
+                            .unwrap_or_default()
+                    )
+                })
+                .collect();
+            if command == "mcp" {
+                lines.extend(core.mcp_servers().into_iter().map(|(name, enabled)| {
+                    format!(
+                        "server {name} ({})",
+                        if enabled { "enabled" } else { "disabled" }
+                    )
+                }));
+            }
+            lines.sort();
+            app.push_notice(if lines.is_empty() {
+                format!("No {command} are available.")
+            } else {
+                format!("{}:\n{}", command, lines.join("\n"))
+            });
+        }
+        "plugins" => match core.installed_plugins() {
+            Ok(plugins) if plugins.is_empty() => {
+                app.push_notice("No plugins are installed.".into())
+            }
+            Ok(plugins) => app.push_notice(format!(
+                "Installed plugins:\n{}",
+                plugins
+                    .iter()
+                    .map(|plugin| format!("{} {} ({})", plugin.name, plugin.version, plugin.source))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )),
+            Err(error) => app.input_error(format!("Could not list plugins: {error}")),
+        },
+        "memory" => match core.memory_notes() {
+            Ok(notes) if notes.is_empty() => {
+                app.push_notice("No saved memories for this workspace.".into())
+            }
+            Ok(notes) => app.push_notice(format!(
+                "Workspace memories:\n{}",
+                notes
+                    .iter()
+                    .map(|note| format!("{}: {}", note.id, note.text))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )),
+            Err(error) => app.input_error(format!("Could not list memories: {error}")),
+        },
         "export" => match core.export_session(session.session_id()).await {
             Ok(json) => {
                 let short: String = session.session_id().chars().take(8).collect();

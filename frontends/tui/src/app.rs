@@ -97,11 +97,17 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("export", "Export the current session to JSON"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
+    ("mcp", "List configured MCP servers and tools"),
     ("paste-image", "Paste an image from the clipboard"),
+    ("plugins", "List installed plugins"),
     ("provider", "Add a provider endpoint and detect its models"),
     ("resume", "Resume a saved session"),
     ("save-copy", "Copy the session transcript"),
     ("sessions", "List saved sessions"),
+    ("skills", "List available skills"),
+    ("tools", "List available tools"),
+    ("commands", "List available slash commands"),
+    ("memory", "List saved workspace memories"),
     ("usage", "Show session token usage and estimated cost"),
 ];
 
@@ -214,6 +220,7 @@ pub struct App {
     history_index: Option<usize>,
     history_draft: Option<String>,
     file_picker: Option<FilePickerState>,
+    file_search_pending: bool,
     command_picker: Option<FilePickerState>,
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
@@ -256,6 +263,7 @@ impl App {
             history_index: None,
             history_draft: None,
             file_picker: None,
+            file_search_pending: false,
             command_picker: None,
             mcp_start_requested: false,
             model_picker: None,
@@ -1039,6 +1047,10 @@ impl App {
         }
     }
 
+    pub fn set_file_search_pending(&mut self, pending: bool) {
+        self.file_search_pending = pending;
+    }
+
     pub fn set_command_results(&mut self, results: Vec<PickerItem>) {
         if let Some(picker) = self.command_picker.as_mut() {
             picker.set_results(results);
@@ -1228,7 +1240,11 @@ impl App {
             .file_picker
             .as_ref()
             .or(self.command_picker.as_ref())
-            .map(|picker| picker.results().len().clamp(1, 5) as u16 + 3)
+            .map(|picker| {
+                picker.results().len().clamp(1, 5) as u16
+                    + 3
+                    + u16::from(self.file_picker.is_some() && self.file_search_pending)
+            })
             .unwrap_or(0);
         let input_height =
             if self.pending_approval.is_some() || self.pending_question.is_some() || self.busy {
@@ -1502,7 +1518,13 @@ impl App {
             Span::styled(format!("@{} ", picker.query()), theme.notice),
             Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
         ])];
-        if picker.results().is_empty() {
+        if self.file_search_pending {
+            lines.push(Line::from(Span::styled(
+                "Searching workspace files…",
+                theme.muted,
+            )));
+        }
+        if picker.results().is_empty() && !self.file_search_pending {
             lines.push(Line::from(Span::styled(
                 "No matching files or skills.",
                 theme.muted,
@@ -1704,6 +1726,9 @@ mod tests {
     #[test]
     fn tui_command_beats_tool_but_custom_wins() {
         assert_eq!(tui_command_name("/model", &[]), Some("model"));
+        for name in ["mcp", "plugins", "tools", "skills", "commands", "memory"] {
+            assert_eq!(tui_command_name(&format!("/{name}"), &[]), Some(name));
+        }
         assert_eq!(tui_command_name("/model gpt-5", &[]), Some("model"));
         assert_eq!(tui_command_name("/model gpt-5", &["model".into()]), None);
         assert_eq!(tui_command_name("/read Cargo.toml", &[]), None);
@@ -1719,6 +1744,41 @@ mod tests {
         assert_eq!(items[0].insert, "@src/main.rs ");
         assert_eq!(items[1].label, "skill:pdf");
         assert_eq!(items[1].insert, "@skill:pdf ");
+    }
+
+    #[test]
+    fn file_picker_shows_search_progress_then_files() {
+        let mut app = App::new();
+        app.handle_key_with_picker_trigger(key(KeyCode::Char('@')), PickerTrigger::File);
+        app.set_file_search_pending(true);
+        app.set_file_results(file_items(
+            Vec::new(),
+            vec![invocable("pdf", "PDFs", None, InvocableKind::Skill)],
+        ));
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(screen.contains("Searching workspace files"));
+
+        app.set_file_search_pending(false);
+        app.set_file_results(file_items(vec!["Cargo.toml".into()], Vec::new()));
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let screen = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(screen.contains("Cargo.toml"));
+        assert!(!screen.contains("Searching workspace files"));
     }
 
     #[test]

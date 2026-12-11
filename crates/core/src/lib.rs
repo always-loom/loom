@@ -81,6 +81,7 @@ static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
 /// Core components ready to create agent sessions.
 pub struct Core {
     workspace_root: PathBuf,
+    data_home: Option<PathBuf>,
     router: ModelRouter,
     config: Config,
     config_paths: ConfigPaths,
@@ -154,6 +155,30 @@ impl CoreSession {
 }
 
 impl Core {
+    pub fn mcp_servers(&self) -> Vec<(String, bool)> {
+        self.config
+            .mcp
+            .servers
+            .iter()
+            .map(|(name, server)| (name.clone(), server.enabled))
+            .collect()
+    }
+
+    pub fn installed_plugins(&self) -> Result<Vec<loom_installer::InstalledPlugin>> {
+        let home = self
+            .data_home
+            .as_deref()
+            .ok_or_else(|| LoomError::Config("plugin data directory is unavailable".into()))?;
+        loom_installer::installed(home)
+    }
+
+    pub fn memory_notes(&self) -> Result<Vec<MemoryNote>> {
+        self.memory
+            .as_ref()
+            .ok_or_else(|| LoomError::Config("memory is not configured".into()))?
+            .list()
+    }
+
     pub fn workspace_root(&self) -> &Path {
         &self.workspace_root
     }
@@ -1329,9 +1354,28 @@ impl CoreBuilder {
         self.data_home.as_deref()
     }
 
+    /// Installed plugin metadata for frontend inventory commands.
+    pub fn installed_plugins(&self) -> Result<Vec<loom_installer::InstalledPlugin>> {
+        let home = self
+            .data_home
+            .as_deref()
+            .ok_or_else(|| LoomError::Config("plugin data directory is unavailable".into()))?;
+        loom_installer::installed(home)
+    }
+
     /// Look up an MCP server configuration by name for commands such as login.
     pub fn mcp_server(&self, name: &str) -> Option<&loom_config::McpServerConfig> {
         self.config.mcp.servers.get(name)
+    }
+
+    /// Configured MCP servers and their enabled state.
+    pub fn mcp_servers(&self) -> Vec<(String, bool)> {
+        self.config
+            .mcp
+            .servers
+            .iter()
+            .map(|(name, server)| (name.clone(), server.enabled))
+            .collect()
     }
 
     /// List registered tools, including custom tools from configuration.
@@ -1753,10 +1797,10 @@ impl CoreBuilder {
         let store = match self.store_override {
             Some(store) => store,
             None => {
-                let home = self.data_home.ok_or_else(|| {
+                let home = self.data_home.as_ref().ok_or_else(|| {
                     LoomError::Config("data directory not found; set LOOM_HOME or HOME".into())
                 })?;
-                fs::create_dir_all(&home).map_err(|error| {
+                fs::create_dir_all(home).map_err(|error| {
                     LoomError::Config(format!(
                         "data directory {} could not be created: {error}",
                         home.display()
@@ -1779,9 +1823,17 @@ impl CoreBuilder {
             self.sandbox_policy,
             oauth_root,
         ));
+        let file_index = Arc::new(FileIndex::new(workspace_root.clone()));
+        let warm_index = Arc::clone(&file_index);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = tokio::task::spawn_blocking(move || warm_index.warm()).await;
+            });
+        }
         Ok(Core {
-            file_index: Arc::new(FileIndex::new(workspace_root.clone())),
+            file_index,
             workspace_root,
+            data_home: self.data_home.clone(),
             router,
             config: self.config,
             config_paths: self.config_paths,

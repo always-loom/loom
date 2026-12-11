@@ -48,6 +48,11 @@ impl FileIndex {
             .collect())
     }
 
+    /// Build the workspace path cache before the first interactive search.
+    pub fn warm(&self) -> Result<()> {
+        self.cached_paths(false).map(|_| ())
+    }
+
     fn cached_paths(&self, force: bool) -> Result<Arc<Vec<String>>> {
         let mut cached = self
             .paths

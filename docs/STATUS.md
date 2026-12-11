@@ -166,6 +166,10 @@ Sesi Antigravity yang terputus dilanjutkan: tool `ask_question` kini mengirim
 pertanyaan pilihan ganda melalui runtime ke dialog TUI. Pengguna dapat memilih
 opsi, mengetik jawaban sendiri, atau membatalkan pertanyaan. Jalur TUI ini
 memakai `QuestionResponse` agar agent menerima hasil dan melanjutkan turn.
+Picker `@` kini menampilkan status pencarian selama indeks file berjalan.
+Binary release lokal diperbarui agar perbaikan picker yang sudah ada terpakai.
+TUI kini menyediakan `/mcp`, `/plugins`, `/tools`, `/skills`, `/commands`,
+dan `/memory` untuk melihat inventaris konfigurasi dan workspace.
 
 Adapter Gemini dan Ollama terhubung ke router. Tool `todo`, `read_media`, `web_fetch`,
 dan `web_search` terdaftar melalui Core. CLI menyediakan `loom setup`, `loom resume`,
