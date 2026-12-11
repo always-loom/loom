@@ -105,9 +105,11 @@ jobs:
           if [[ "$LOOM_TARGET" == *windows* ]]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
             vctools_unix=$(cygpath -u "$VCToolsInstallDir")
-            export PATH="$vctools_unix/bin/Hostx64/x64:$PATH"
             if [[ "$LOOM_TARGET" == aarch64-* ]]; then
-              export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$vctools_unix/bin/Hostx64/arm64/link.exe")"
+              export PATH="$vctools_unix/bin/Hostx64/arm64:$vctools_unix/bin/Hostx64/x64:$PATH"
+              export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$vctools_unix/bin/Hostx64/x64/link.exe")"
+            else
+              export PATH="$vctools_unix/bin/Hostx64/x64:$PATH"
             fi
           fi
           if [[ "$RUNNER_OS" != macOS ]]; then export CARGO_PROFILE_RELEASE_STRIP=symbols; fi
