@@ -157,7 +157,7 @@ impl PermissionManager {
             PermissionOutcome::Allowed => return PermissionOutcome::Allowed,
             PermissionOutcome::RequiresApproval(reason) => reason,
         };
-        if decision == Approval::Deny {
+        if matches!(decision, Approval::Deny | Approval::TrustPath) {
             return PermissionOutcome::Denied("approval denied".into());
         }
         let key = self.approval_key(request);

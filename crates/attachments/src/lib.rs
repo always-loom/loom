@@ -6,6 +6,7 @@ pub mod office;
 pub mod path_resolver;
 pub mod pdf;
 
+use loom_protocol::attachment::Attachment;
 use std::path::PathBuf;
 
 use thiserror::Error;
@@ -43,6 +44,37 @@ pub enum PreparedAttachment {
     },
 }
 
+impl PreparedAttachment {
+    pub fn into_attachment(self, supports_pdf: bool) -> Attachment {
+        match self {
+            PreparedAttachment::Image { mime, data } => Attachment::Image { mime, data },
+            PreparedAttachment::Pdf {
+                mime,
+                filename,
+                data,
+                extracted_text,
+            } => {
+                if supports_pdf {
+                    Attachment::Document {
+                        mime,
+                        filename,
+                        data,
+                    }
+                } else {
+                    Attachment::Text {
+                        filename,
+                        content: extracted_text,
+                    }
+                }
+            }
+            PreparedAttachment::Text { filename, content } => {
+                Attachment::Text { filename, content }
+            }
+            PreparedAttachment::Reference { path } => Attachment::File { path },
+        }
+    }
+}
+
 pub fn prepare_file(
     path: impl AsRef<std::path::Path>,
     workspace_root: impl AsRef<std::path::Path>,
@@ -68,6 +100,17 @@ pub fn prepare_explicit_file(
     prepare_resolved_file(path, limits)
 }
 
+/// Siapkan file kanonis setelah approval dan tolak bila target telah berubah.
+pub fn prepare_verified_file(
+    path: PathBuf,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
+    if std::fs::canonicalize(&path).ok().as_ref() != Some(&path) {
+        return Err(AttachmentError::Path("file changed after approval".into()));
+    }
+    prepare_resolved_file(path, limits)
+}
+
 fn prepare_resolved_file(
     path: PathBuf,
     limits: &limits::AttachmentLimits,
@@ -82,12 +125,16 @@ fn prepare_resolved_file(
         )));
     }
 
+    let kind = detect::detect(&path);
+    if kind == detect::AttachmentKind::Unsupported {
+        return Ok(PreparedAttachment::Reference { path });
+    }
     let bytes = read_bounded(&path, limits.max_file_bytes)?;
     let filename = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "attachment".into());
-    match detect::detect(&path) {
+    match kind {
         detect::AttachmentKind::Image { mime: _ } => Ok(PreparedAttachment::Image {
             mime: "image/png".into(),
             data: image_resize::resize_image(

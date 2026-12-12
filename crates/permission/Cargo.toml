@@ -13,3 +13,4 @@ loom-protocol = { workspace = true }
 loom-config = { workspace = true }
 loom-sandbox = { workspace = true }
 loom-platform = { workspace = true }
+sha2 = { workspace = true }

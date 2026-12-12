@@ -1,4 +1,4 @@
-//! Resolve attachment paths without allowing traversal or symlink escapes.
+//! Resolve paths explicitly supplied as attachments.
 
 use std::path::{Path, PathBuf};
 
@@ -40,7 +40,20 @@ pub fn resolve_mentions(text: &str, workspace_root: impl AsRef<Path>) -> Vec<Pat
     let root = workspace_root.as_ref();
     let mut paths = Vec::new();
     for candidate in mention_paths(text) {
-        if let Ok(path) = resolve_workspace_file(root, candidate) {
+        let path = resolve_workspace_file(root, &candidate).or_else(|_| {
+            if !candidate.is_absolute() {
+                return Err(AttachmentError::Path(
+                    "relative attachments must stay inside the workspace".into(),
+                ));
+            }
+            let path = std::fs::canonicalize(&candidate).map_err(|error| {
+                AttachmentError::Path(format!("{}: {error}", candidate.display()))
+            })?;
+            path.is_file()
+                .then_some(path)
+                .ok_or_else(|| AttachmentError::Path("attachment is not a regular file".into()))
+        });
+        if let Ok(path) = path {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -133,6 +146,18 @@ mod tests {
 
         fs::remove_file(outside).unwrap();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolves_explicit_absolute_mentions_outside_workspace() {
+        let root = temp_dir();
+        let external = temp_dir().join("payload.customext");
+        fs::write(&external, b"data").unwrap();
+
+        assert_eq!(
+            resolve_mentions(&format!("inspect @{}", external.display()), &root),
+            [fs::canonicalize(external).unwrap()]
+        );
     }
 
     #[test]

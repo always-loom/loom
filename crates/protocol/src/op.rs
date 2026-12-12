@@ -2,6 +2,9 @@
 use crate::attachment::Attachment;
 use serde::{Deserialize, Serialize};
 
+/// Label untuk approval pembacaan satu file di luar workspace.
+pub const EXTERNAL_FILE_APPROVAL: &str = "External file";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserInput {
     pub text: String,
@@ -23,6 +26,7 @@ impl UserInput {
 pub enum Approval {
     Allow,
     AllowForSession,
+    TrustPath,
     Deny,
 }
 

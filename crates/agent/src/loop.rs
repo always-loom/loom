@@ -198,7 +198,7 @@ impl AgentRunner {
 
         match request_plan_approval(context, &response.text).await {
             Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
-            Approval::Deny => {
+            Approval::Deny | Approval::TrustPath => {
                 let message = "Plan denied; no changes were applied.";
                 context.events.emit(Event::TextDelta {
                     turn_id: context.turn_id,
@@ -993,6 +993,7 @@ impl AgentRunner {
         };
         Ok(
             ToolContext::new(&self.workspace_root, context.cancel.clone())?
+                .with_external_file_trust(self.config.external_file_trust.clone())
                 .with_sandbox_policy(self.config.sandbox_policy)
                 .with_permission_manager(self.permissions.clone())
                 .with_approval_handler(approval_handler.clone())
@@ -1010,9 +1011,50 @@ impl AgentRunner {
 
 #[async_trait]
 impl TurnRunner for AgentRunner {
-    async fn run_turn(&self, context: TurnContext, input: UserInput) -> Result<()> {
+    async fn run_turn(&self, context: TurnContext, mut input: UserInput) -> Result<()> {
         if context.cancel.is_cancelled() {
             return Err(LoomError::Cancelled);
+        }
+        if input
+            .attachments
+            .iter()
+            .any(|attachment| matches!(attachment, Attachment::File { .. }))
+        {
+            let tools = self.tool_context(&context)?;
+            let capabilities = self.provider.capabilities();
+            let mut seen = HashSet::new();
+            for attachment in std::mem::take(&mut input.attachments) {
+                let Attachment::File { path } = attachment else {
+                    input.attachments.push(attachment);
+                    continue;
+                };
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let raw = path.to_str().ok_or_else(|| {
+                    LoomError::Config("attachment path must be valid UTF-8".into())
+                })?;
+                let path = loom_tools::resolve_existing_path(&tools, raw, "attachment").await?;
+                if path.starts_with(&self.workspace_root) {
+                    input.attachments.push(Attachment::File { path });
+                    continue;
+                }
+                let worker = tokio::task::spawn_blocking(move || {
+                    loom_attachments::prepare_verified_file(
+                        path,
+                        &loom_attachments::limits::AttachmentLimits::default(),
+                    )
+                });
+                let prepared = tokio::select! {
+                    _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+                    result = worker => result
+                        .map_err(|error| LoomError::Internal(error.to_string()))?
+                        .map_err(|error| LoomError::Config(error.to_string()))?,
+                };
+                input.attachments.push(
+                    prepared.into_attachment(capabilities.pdf && self.config.model.supports_pdf),
+                );
+            }
         }
         let message = self.user_message(input)?;
         let preflight = ChatRequest::new(self.config.model.id.clone(), vec![message]);
@@ -1187,10 +1229,14 @@ impl ToolApprovalHandler for RuntimeToolApproval {
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
         let action = request.action.verb();
-        let summary = format!(
-            "{} requests permission to {} '{}'. {}",
-            request.tool, action, request.resource, reason
-        );
+        let summary = if request.tool == loom_protocol::op::EXTERNAL_FILE_APPROVAL {
+            format!("Allow reading {:?}? {reason}", request.resource)
+        } else {
+            format!(
+                "{} requests permission to {} '{}'. {}",
+                request.tool, action, request.resource, reason
+            )
+        };
         Ok(self
             .broker
             .request(
@@ -1437,14 +1483,17 @@ impl AgentRunner {
                         data,
                     });
                 }
-                Attachment::Text { filename, content: text } => {
+                Attachment::Text {
+                    filename,
+                    content: text,
+                } => {
                     content.push(ContentBlock::Text {
                         text: format!("Attached file '{filename}':\n\n{text}"),
                     });
                 }
                 Attachment::File { path } => content.push(ContentBlock::Text {
                     text: format!(
-                        "Attached file: {}. Use the read tool if the file is text in the workspace.",
+                        "Attached file: {}. Use the read tool if the file is text.",
                         path.display()
                     ),
                 }),

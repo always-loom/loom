@@ -37,13 +37,14 @@ use futures_util::StreamExt;
 use loom_core::{CoreBuilder, Credential, DiscoveredModel, InputAction};
 use loom_protocol::{
     event::Event,
-    op::{Op, UserInput},
+    op::{Approval, Op, UserInput},
     LoomError, Result,
 };
 use provider_dialog::ProviderDialogAction;
 use ratatui::{backend::CrosstermBackend, Terminal};
 use std::{
     io::{self, Stdout},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -64,6 +65,7 @@ struct FileSearchTaskResult {
 /// Jalankan antarmuka terminal interaktif pada runtime yang aktif.
 pub async fn run() -> Result<()> {
     let mut core = CoreBuilder::discover()?.build()?;
+    core.enable_local_path_trust();
     let mut session = core.new_session(None).await?;
     let mut events = session.handle().subscribe();
     let bracketed_paste = core.bracketed_paste_supported();
@@ -491,6 +493,24 @@ async fn dispatch_action(
         AppAction::SwitchModel(model) => {
             switch_model(core, app, session, events, &model).await?;
         }
+        AppAction::ChangeDirectory { path, workspace } => {
+            request_directory_change(&path, workspace, app, core, session, events).await;
+        }
+        AppAction::DirectoryDecision { path, decision } => {
+            if decision == Approval::Deny {
+                app.push_notice("Workspace access denied.".into());
+            } else {
+                finish_directory_change(
+                    path,
+                    decision == Approval::TrustPath,
+                    app,
+                    core,
+                    session,
+                    events,
+                )
+                .await;
+            }
+        }
         AppAction::AddModel => {
             app.open_add_model(core.configured_providers());
         }
@@ -584,44 +604,19 @@ async fn run_tui_command(
                 .map(|(_, argument)| argument.trim().trim_matches(['"', '\'']))
                 .unwrap_or_default();
             if argument.is_empty() {
-                if command == "workspace" {
-                    app.push_notice("Usage: /workspace <directory>".into());
+                let base = if command == "workspace" {
+                    core.workspace_root()
+                        .parent()
+                        .unwrap_or(core.workspace_root())
                 } else {
-                    app.push_notice(format!(
-                        "Current directory: {}",
-                        core.workspace_root().display()
-                    ));
-                }
+                    core.workspace_root()
+                };
+                let directories = list_directories(base);
+                app.open_directory_picker(directories, command == "workspace");
                 return Ok(());
             }
-            let requested = std::path::Path::new(argument);
-            let candidate = if requested.is_absolute() {
-                requested.to_path_buf()
-            } else {
-                core.workspace_root().join(requested)
-            };
-            let target = match std::fs::canonicalize(&candidate) {
-                Ok(path) if path.is_dir() => path,
-                Ok(_) => {
-                    app.input_error(format!("Not a directory: {}", candidate.display()));
-                    return Ok(());
-                }
-                Err(error) => {
-                    app.input_error(format!(
-                        "Cannot open directory {}: {error}",
-                        candidate.display()
-                    ));
-                    return Ok(());
-                }
-            };
-            if command != "workspace" && !target.starts_with(core.workspace_root()) {
-                app.input_error("/cd and /dir must stay inside the current workspace; use /workspace to switch roots.".into());
-                return Ok(());
-            }
-            match switch_workspace(target, app, core, session, events).await {
-                Ok(()) => {}
-                Err(error) => app.input_error(format!("Could not switch workspace: {error}")),
-            }
+            request_directory_change(argument, command == "workspace", app, core, session, events)
+                .await;
         }
         "compact" => {
             session.handle().submit(Op::Compact).await?;
@@ -769,6 +764,24 @@ async fn run_tui_command(
     Ok(())
 }
 
+fn list_directories(root: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut directories: Vec<String> = entries
+        .filter_map(std::result::Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            path.is_dir()
+                .then(|| std::fs::canonicalize(path).ok())
+                .flatten()
+                .map(|path| path.display().to_string())
+        })
+        .collect();
+    directories.sort();
+    directories
+}
+
 async fn switch_model(
     core: &mut loom_core::Core,
     app: &mut App,
@@ -789,15 +802,88 @@ async fn switch_model(
     Ok(())
 }
 
+async fn request_directory_change(
+    path: &str,
+    workspace: bool,
+    app: &mut App,
+    core: &mut loom_core::Core,
+    session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+) {
+    let candidate = core.workspace_root().join(path);
+    let target = match std::fs::canonicalize(&candidate) {
+        Ok(target) if target.is_dir() => target,
+        Ok(_) => {
+            app.input_error(format!("Not a directory: {}", candidate.display()));
+            return;
+        }
+        Err(error) => {
+            app.input_error(format!(
+                "Cannot open directory {}: {error}",
+                candidate.display()
+            ));
+            return;
+        }
+    };
+    if !workspace && !target.starts_with(core.workspace_root()) {
+        app.input_error(
+            "/cd and /dir must stay inside the current workspace; use /workspace to switch roots."
+                .into(),
+        );
+        return;
+    }
+    if core
+        .workspace_trust()
+        .is_some_and(|trust| trust.contains(&target))
+    {
+        finish_directory_change(target, false, app, core, session, events).await;
+    } else {
+        app.confirm_directory(target);
+    }
+}
+
+async fn finish_directory_change(
+    target: PathBuf,
+    remember: bool,
+    app: &mut App,
+    core: &mut loom_core::Core,
+    session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+) {
+    if std::fs::canonicalize(&target).ok().as_deref() != Some(target.as_path()) || !target.is_dir()
+    {
+        app.input_error("Directory changed during approval.".into());
+        return;
+    }
+    if remember {
+        let result = core
+            .workspace_trust()
+            .ok_or_else(|| "Persistent workspace trust is unavailable.".to_owned())
+            .and_then(|trust| {
+                trust
+                    .grant(&target)
+                    .map_err(|error| format!("Could not save workspace trust: {error}"))
+            });
+        if let Err(error) = result {
+            app.input_error(error);
+            return;
+        }
+    }
+    if let Err(error) = switch_workspace(&target, app, core, session, events).await {
+        app.input_error(format!("Could not switch workspace: {error}"));
+    }
+}
+
 async fn switch_workspace(
-    target: std::path::PathBuf,
+    target: &Path,
     app: &mut App,
     core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
 ) -> Result<()> {
     let model = session.model_id().to_owned();
-    let next_core = CoreBuilder::discover_at(&target)?.build()?;
+    let mut next_core = CoreBuilder::discover_at(target)?.build()?;
+    next_core.enable_local_path_trust();
     let next_session = next_core.new_session(Some(model)).await?;
     let next_events = next_session.handle().subscribe();
     session.handle().submit(Op::Shutdown).await?;

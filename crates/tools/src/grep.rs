@@ -39,7 +39,7 @@ impl Tool for GrepTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Find lines matching a regular expression in workspace text files.".into(),
+            description: "Find lines matching a regular expression in workspace text files or in one approved external file.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -88,6 +88,7 @@ fn search_files(
 ) -> Result<ToolOutput> {
     let mut output = String::new();
     let mut truncated = false;
+    let external_single_file = start.is_file() && !path_is_within(root, start, os);
     let entries: Box<dyn Iterator<Item = Result<PathBuf>>> = if start.is_file() {
         Box::new(std::iter::once(Ok(start.to_path_buf())))
     } else {
@@ -120,7 +121,7 @@ fn search_files(
         }
         let canonical = std::fs::canonicalize(&path)
             .map_err(|error| crate::io_error(NAME, "failed to access file", error))?;
-        if !path_is_within(root, &canonical, os) {
+        if !path_is_within(root, &canonical, os) && !(external_single_file && canonical == start) {
             continue;
         }
         let file = std::fs::File::open(&canonical)
@@ -258,6 +259,28 @@ mod tests {
             .await
             .unwrap_err();
         assert!(outside.to_string().contains(".."));
+    }
+
+    #[tokio::test]
+    async fn searches_only_the_trusted_external_file() {
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        let file = outside.path().join("notes.customext");
+        fs::write(&file, "needle here\nother line\n").unwrap();
+        let trust = loom_permission::path_trust::PathTrust::new(workspace.path().join("trust"));
+        trust.grant(&file.canonicalize().unwrap()).unwrap();
+        let context = context(workspace.path()).with_external_file_trust(Some(trust));
+
+        let output = GrepTool
+            .execute(
+                json!({"pattern": "needle", "path": file.to_string_lossy()}),
+                &context,
+            )
+            .await
+            .unwrap();
+
+        assert!(output.text.contains("needle here"));
+        assert!(!output.text.contains("other line"));
     }
 
     #[cfg(unix)]

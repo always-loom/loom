@@ -9,7 +9,6 @@ use loom_attachments::{
     detect::{detect, AttachmentKind},
     limits::AttachmentLimits,
     path_resolver::resolve_mentions,
-    PreparedAttachment,
 };
 use loom_checkpoint::{workspace_id, CheckpointStore};
 use loom_clipboard::{
@@ -82,6 +81,7 @@ static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(0);
 pub struct Core {
     workspace_root: PathBuf,
     data_home: Option<PathBuf>,
+    local_path_trust: bool,
     router: ModelRouter,
     config: Config,
     config_paths: ConfigPaths,
@@ -188,6 +188,16 @@ impl Core {
         &self.workspace_root
     }
 
+    pub fn enable_local_path_trust(&mut self) {
+        self.local_path_trust = true;
+    }
+
+    pub fn workspace_trust(&self) -> Option<loom_permission::path_trust::PathTrust> {
+        self.data_home.as_ref().map(|home| {
+            loom_permission::path_trust::PathTrust::new(home.join("trusted-workspaces"))
+        })
+    }
+
     pub fn bracketed_paste_supported(&self) -> bool {
         !matches!(Os::current(), Some(Os::Windows) | None)
     }
@@ -253,12 +263,16 @@ impl Core {
         let mut attachments = Vec::new();
         let mut warnings = Vec::new();
         for path in resolve_mentions(text, &self.workspace_root) {
+            if !path.starts_with(&self.workspace_root) {
+                attachments.push(Attachment::File { path });
+                continue;
+            }
             if !should_prepare_attachment(&path) {
                 continue;
             }
-            match loom_attachments::prepare_file(&path, &self.workspace_root, &limits) {
+            match loom_attachments::prepare_verified_file(path.clone(), &limits) {
                 Ok(prepared) => {
-                    let attachment = map_prepared_attachment(prepared, capabilities.pdf);
+                    let attachment = prepared.into_attachment(capabilities.pdf);
                     if matches!(attachment, Attachment::Image { .. }) && !capabilities.images {
                         warnings.push(format!(
                             "Skipped attachment {}: the active model does not accept images",
@@ -403,36 +417,13 @@ impl Core {
                 let mut attachments = Vec::new();
                 let mut warnings = Vec::new();
                 for path in paths {
-                    match loom_attachments::prepare_explicit_file(&path, &limits) {
+                    if !path.starts_with(&self.workspace_root) {
+                        attachments.push(Attachment::File { path });
+                        continue;
+                    }
+                    match loom_attachments::prepare_verified_file(path.clone(), &limits) {
                         Ok(prepared) => {
-                            let attachment = match prepared {
-                                PreparedAttachment::Reference { path } => {
-                                    let filename = path
-                                        .file_name()
-                                        .map(|name| name.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| "attachment".into());
-                                    let bytes = fs::read(&path).map_err(|error| {
-                                        LoomError::Internal(format!(
-                                            "could not read pasted file '{}': {error}",
-                                            path.display()
-                                        ))
-                                    })?;
-                                    let sample = bytes
-                                        .iter()
-                                        .take(32_768)
-                                        .map(|byte| format!("{byte:02x}"))
-                                        .collect::<String>();
-                                    Attachment::Text {
-                                        filename,
-                                        content: format!(
-                                            "Hex data ({} bytes; first {} bytes encoded): {sample}",
-                                            bytes.len(),
-                                            bytes.len().min(32_768)
-                                        ),
-                                    }
-                                }
-                                prepared => map_prepared_attachment(prepared, capabilities.pdf),
-                            };
+                            let attachment = prepared.into_attachment(capabilities.pdf);
                             if matches!(attachment, Attachment::Image { .. })
                                 && !capabilities.images
                             {
@@ -1107,6 +1098,14 @@ impl Core {
         agent_config.audit_log = self.audit_log.clone();
         agent_config.budget = self.budget.clone();
         agent_config.sandbox_policy = self.sandbox_policy;
+        if self.local_path_trust {
+            agent_config.external_file_trust = self.data_home.as_ref().map(|home| {
+                loom_permission::path_trust::PathTrust::new(
+                    home.join("trusted-files")
+                        .join(workspace_id(&self.workspace_root)),
+                )
+            });
+        }
         agent_config.mode = mode;
         Ok(AgentRunner::new(
             Arc::clone(&route.provider),
@@ -1963,6 +1962,7 @@ impl CoreBuilder {
             file_index,
             workspace_root,
             data_home: self.data_home.clone(),
+            local_path_trust: false,
             router,
             config: self.config,
             config_paths: self.config_paths,
@@ -2092,33 +2092,6 @@ fn should_prepare_attachment(path: &Path) -> bool {
         detect(path),
         AttachmentKind::Text | AttachmentKind::Unsupported
     )
-}
-
-fn map_prepared_attachment(prepared: PreparedAttachment, supports_pdf: bool) -> Attachment {
-    match prepared {
-        PreparedAttachment::Image { mime, data } => Attachment::Image { mime, data },
-        PreparedAttachment::Pdf {
-            mime,
-            filename,
-            data,
-            extracted_text,
-        } => {
-            if supports_pdf {
-                Attachment::Document {
-                    mime,
-                    filename,
-                    data,
-                }
-            } else {
-                Attachment::Text {
-                    filename,
-                    content: extracted_text,
-                }
-            }
-        }
-        PreparedAttachment::Text { filename, content } => Attachment::Text { filename, content },
-        PreparedAttachment::Reference { path } => Attachment::File { path },
-    }
 }
 
 fn session_error(error: SessionError) -> LoomError {
@@ -2414,14 +2387,14 @@ provider = "ollama"
 
     #[test]
     fn maps_prepared_pdf_to_document_or_extracted_text() {
-        let pdf = || PreparedAttachment::Pdf {
+        let pdf = || loom_attachments::PreparedAttachment::Pdf {
             mime: "application/pdf".into(),
             filename: "report.pdf".into(),
             data: vec![1, 2],
             extracted_text: "hello".into(),
         };
         assert_eq!(
-            map_prepared_attachment(pdf(), true),
+            pdf().into_attachment(true),
             Attachment::Document {
                 mime: "application/pdf".into(),
                 filename: "report.pdf".into(),
@@ -2429,19 +2402,17 @@ provider = "ollama"
             }
         );
         assert_eq!(
-            map_prepared_attachment(pdf(), false),
+            pdf().into_attachment(false),
             Attachment::Text {
                 filename: "report.pdf".into(),
                 content: "hello".into(),
             }
         );
         assert_eq!(
-            map_prepared_attachment(
-                PreparedAttachment::Reference {
-                    path: PathBuf::from("archive.bin"),
-                },
-                true,
-            ),
+            loom_attachments::PreparedAttachment::Reference {
+                path: PathBuf::from("archive.bin"),
+            }
+            .into_attachment(true),
             Attachment::File {
                 path: PathBuf::from("archive.bin"),
             }

@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use loom_permission::PermissionRequest;
 use loom_protocol::{LoomError, Result};
 use loom_sandbox::SandboxLaunch;
-use loom_tools::{resolve_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput};
+use loom_tools::{resolve_workspace_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -45,7 +45,7 @@ impl Tool for LspDiagnosticsTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let args: Args =
             serde_json::from_value(arguments).map_err(|_| tool_error("invalid path argument"))?;
-        let path = resolve_existing_path(context, &args.path, NAME).await?;
+        let path = resolve_workspace_existing_path(context, &args.path, NAME).await?;
         let server = for_file(&path).ok_or_else(|| tool_error("unsupported file extension"))?;
         let executable = which::which(&server.program)
             .map_err(|_| tool_error("language server is not available on PATH"))?;

@@ -28,7 +28,7 @@ use loom_core::{
 use loom_protocol::{
     attachment::Attachment,
     event::{Event, FinishReason},
-    op::Approval,
+    op::{Approval, EXTERNAL_FILE_APPROVAL},
     ContentBlock, Message, Role,
 };
 use ratatui::{
@@ -40,8 +40,11 @@ use ratatui::{
 };
 use std::{
     collections::HashMap,
+    path::PathBuf,
     time::{Duration, Instant},
 };
+
+pub(crate) const WORKSPACE_APPROVAL: &str = "Workspace access";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -85,6 +88,14 @@ pub enum AppAction {
     AddModel,
     Provider(ProviderDialogAction),
     ResumeSession(String),
+    DirectoryDecision {
+        path: PathBuf,
+        decision: Approval,
+    },
+    ChangeDirectory {
+        path: String,
+        workspace: bool,
+    },
     Quit,
 }
 
@@ -234,6 +245,8 @@ pub struct App {
     command_picker: Option<FilePickerState>,
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
+    directory_picker: bool,
+    directory_picker_workspace: bool,
     session_picker: Option<SessionPickerState>,
     provider_dialog: Option<ProviderDialog>,
     provider_request_id: u64,
@@ -242,6 +255,7 @@ pub struct App {
     scroll: ScrollState,
     spinner: Spinner,
     pending_approval: Option<PendingApproval>,
+    directory_approval: Option<(PathBuf, PendingApproval)>,
     pending_question: Option<PendingQuestion>,
     tool_calls: HashMap<String, usize>,
     paste_buffer: PasteBuffer,
@@ -279,6 +293,8 @@ impl App {
             command_picker: None,
             mcp_start_requested: false,
             model_picker: None,
+            directory_picker: false,
+            directory_picker_workspace: false,
             session_picker: None,
             provider_dialog: None,
             provider_request_id: 0,
@@ -287,6 +303,7 @@ impl App {
             scroll: ScrollState::new(),
             spinner: Spinner::default(),
             pending_approval: None,
+            directory_approval: None,
             pending_question: None,
             tool_calls: HashMap::new(),
             paste_buffer: PasteBuffer::default(),
@@ -346,6 +363,9 @@ impl App {
                 return AppAction::Quit;
             }
             self.last_ctrl_c = Some(Instant::now());
+            if self.directory_approval.take().is_some() && self.pending_approval.is_none() {
+                return AppAction::None;
+            }
             if self.busy {
                 self.pending_approval = None;
                 self.pending_question = None;
@@ -414,7 +434,20 @@ impl App {
             return AppAction::None;
         }
 
-        if let Some(approval) = self.pending_approval.as_mut() {
+        if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
+            self.directory_approval
+                .as_mut()
+                .map(|(_, approval)| approval)
+        }) {
+            let path_approval = matches!(
+                approval.tool.as_str(),
+                EXTERNAL_FILE_APPROVAL | WORKSPACE_APPROVAL
+            );
+            let repeat = if path_approval {
+                Approval::TrustPath
+            } else {
+                Approval::AllowForSession
+            };
             if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
                 let decision = match key.code {
                     KeyCode::Up => {
@@ -433,18 +466,24 @@ impl App {
                         approval.scroll = approval.scroll.saturating_add(5);
                         None
                     }
-                    KeyCode::Enter => Some(approval_for_choice(approval.selected)),
+                    KeyCode::Enter => Some(approval_for_choice(approval.selected, repeat)),
                     KeyCode::Esc => Some(Approval::Deny),
                     KeyCode::Char('y' | 'Y') => Some(Approval::Allow),
-                    KeyCode::Char('s' | 'S') => Some(Approval::AllowForSession),
+                    KeyCode::Char('s' | 'S') => Some(repeat),
                     KeyCode::Char('n' | 'N') => Some(Approval::Deny),
                     _ => None,
                 };
                 if let Some(decision) = decision {
-                    let call_id = approval.call_id.clone();
-                    self.pending_approval = None;
-                    self.status.set_activity(Activity::Running);
-                    return AppAction::ApprovalDecision { call_id, decision };
+                    if let Some(approval) = self.pending_approval.take() {
+                        self.status.set_activity(Activity::Running);
+                        return AppAction::ApprovalDecision {
+                            call_id: approval.call_id,
+                            decision,
+                        };
+                    }
+                    if let Some((path, _)) = self.directory_approval.take() {
+                        return AppAction::DirectoryDecision { path, decision };
+                    }
                 }
             }
             return AppAction::None;
@@ -729,6 +768,15 @@ impl App {
             ModelPickerAction::None => AppAction::None,
             ModelPickerAction::Select(model) => {
                 self.model_picker = None;
+                if self.directory_picker {
+                    let workspace = self.directory_picker_workspace;
+                    self.directory_picker = false;
+                    return AppAction::ChangeDirectory {
+                        path: model,
+                        workspace,
+                    };
+                }
+                self.directory_picker = false;
                 if model == ADD_MODEL_ENTRY {
                     AppAction::AddModel
                 } else {
@@ -737,6 +785,7 @@ impl App {
             }
             ModelPickerAction::Cancel => {
                 self.model_picker = None;
+                self.directory_picker = false;
                 AppAction::None
             }
         }
@@ -820,6 +869,28 @@ impl App {
             return;
         }
         self.model_picker = Some(ModelPickerState::new(models, current));
+    }
+
+    pub fn confirm_directory(&mut self, path: PathBuf) {
+        let approval = PendingApproval {
+            call_id: String::new(),
+            tool: WORKSPACE_APPROVAL.into(),
+            summary: format!("Open {path:?} as the active workspace? Loom will load its project configuration and tools."),
+            diff: None,
+            selected: 2,
+            scroll: 0,
+        };
+        self.directory_approval = Some((path, approval));
+    }
+
+    pub fn open_directory_picker(&mut self, directories: Vec<String>, workspace: bool) {
+        if directories.is_empty() {
+            self.push_notice("No directories available to select.".into());
+            return;
+        }
+        self.directory_picker = true;
+        self.model_picker = Some(ModelPickerState::new(directories, ""));
+        self.directory_picker_workspace = workspace;
     }
 
     pub fn open_session_picker(&mut self, sessions: Vec<loom_core::SessionSummary>) {
@@ -1347,12 +1418,15 @@ impl App {
                     + u16::from(self.file_picker.is_some() && self.file_search_pending)
             })
             .unwrap_or(0);
-        let input_height =
-            if self.pending_approval.is_some() || self.pending_question.is_some() || self.busy {
-                3
-            } else {
-                self.input.line_count().min(5) as u16 + 2
-            };
+        let input_height = if self.pending_approval.is_some()
+            || self.directory_approval.is_some()
+            || self.pending_question.is_some()
+            || self.busy
+        {
+            3
+        } else {
+            self.input.line_count().min(5) as u16 + 2
+        };
         let areas = Layout::default()
             .direction(Direction::Vertical)
             .constraints(vec![
@@ -1432,7 +1506,7 @@ impl App {
                 .saturating_sub(input_inner.height.saturating_sub(1) as usize) as u16;
         let input_text = if self.pending_question.is_some() {
             Text::from("Use ↑↓ and Enter to answer, or Esc to cancel.")
-        } else if self.pending_approval.is_some() {
+        } else if self.pending_approval.is_some() || self.directory_approval.is_some() {
             Text::from(Line::from(Span::styled(
                 "↑↓ select · Enter confirm · Esc deny",
                 theme.muted,
@@ -1451,7 +1525,11 @@ impl App {
         );
         frame.render_widget(self.status.line(&theme, &self.spinner), areas[4]);
 
-        if let Some(approval) = &mut self.pending_approval {
+        if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
+            self.directory_approval
+                .as_mut()
+                .map(|(_, approval)| approval)
+        }) {
             dialogs::render_approval(
                 frame,
                 frame.area(),
@@ -1480,18 +1558,23 @@ impl App {
         }
         if let Some(picker) = &self.model_picker {
             let visible = picker.visible_models();
+            let (title, select_verb) = if self.directory_picker {
+                ("Directory", "open")
+            } else {
+                ("Model", "switch")
+            };
             let hint = if picker.query().is_empty() {
-                "Type to filter · ↑↓ select · Enter switch · Esc cancel".to_owned()
+                format!("Type to filter · ↑↓ select · Enter {select_verb} · Esc cancel")
             } else {
                 format!(
-                    "Filter: {} · ↑↓ select · Enter switch · Esc cancel",
+                    "Filter: {} · ↑↓ select · Enter {select_verb} · Esc cancel",
                     picker.query()
                 )
             };
             dialogs::render_list(
                 frame,
                 frame.area(),
-                "Model",
+                title,
                 &hint,
                 &visible,
                 picker.selected(),
@@ -1831,10 +1914,10 @@ fn flatten_blocks(blocks: &[ContentBlock]) -> String {
         .join("\n")
 }
 
-fn approval_for_choice(choice: usize) -> Approval {
+fn approval_for_choice(choice: usize, repeat: Approval) -> Approval {
     match choice {
         0 => Approval::Allow,
-        1 => Approval::AllowForSession,
+        1 => repeat,
         _ => Approval::Deny,
     }
 }
@@ -2540,6 +2623,66 @@ mod tests {
         app.input.clear();
         type_text(&mut app, "hello");
         assert_eq!(app.input.text(), "hello");
+    }
+
+    #[test]
+    fn directory_picker_returns_selected_path_and_workspace_mode() {
+        let mut app = App::new();
+        app.open_directory_picker(vec!["/work/project/src".into()], false);
+
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ChangeDirectory {
+                path: "/work/project/src".into(),
+                workspace: false,
+            }
+        );
+
+        app.open_directory_picker(vec!["/work/other".into()], true);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ChangeDirectory {
+                path: "/work/other".into(),
+                workspace: true,
+            }
+        );
+    }
+
+    #[test]
+    fn path_approval_defaults_to_denial_and_offers_persistent_trust() {
+        let mut app = App::new();
+        let path = PathBuf::from("/work/other");
+        app.confirm_directory(path.clone());
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::DirectoryDecision {
+                path: path.clone(),
+                decision: Approval::Deny,
+            }
+        );
+        app.confirm_directory(path.clone());
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::DirectoryDecision {
+                path,
+                decision: Approval::TrustPath,
+            }
+        );
+
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "file-1".into(),
+            tool: EXTERNAL_FILE_APPROVAL.into(),
+            summary: "Allow reading this external file?".into(),
+            diff: None,
+        });
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('s'))),
+            AppAction::ApprovalDecision {
+                call_id: "file-1".into(),
+                decision: Approval::TrustPath,
+            }
+        );
     }
 
     #[test]

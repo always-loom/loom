@@ -1,7 +1,7 @@
 //! Apply workspace text patches after validating all operations and before writing.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path,
+    ensure_not_cancelled, parse_arguments, read_text_file, resolve_workspace_existing_path,
     resolve_write_path, tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition,
     ToolOutput,
 };
@@ -78,7 +78,7 @@ impl Tool for ApplyPatchTool {
                     (path, target, None, Some(contents))
                 }
                 Operation::Delete { path } => {
-                    let target = resolve_existing_path(context, &path, NAME).await?;
+                    let target = resolve_workspace_existing_path(context, &path, NAME).await?;
                     if tokio::fs::metadata(&target)
                         .await
                         .map_err(|error| crate::io_error(NAME, "failed to inspect target", error))?
@@ -93,7 +93,7 @@ impl Tool for ApplyPatchTool {
                     (path, target, before, None)
                 }
                 Operation::Update { path, hunks } => {
-                    let target = resolve_existing_path(context, &path, NAME).await?;
+                    let target = resolve_workspace_existing_path(context, &path, NAME).await?;
                     let original = read_text_file(context, &target, NAME).await?;
                     let updated = apply_hunks(&original, &hunks)?;
                     (path, target, Some(original), Some(updated))

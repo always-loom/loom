@@ -4,7 +4,7 @@ use crate::{
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_attachments::{limits::AttachmentLimits, prepare_file, PreparedAttachment};
+use loom_attachments::{limits::AttachmentLimits, prepare_verified_file, PreparedAttachment};
 use loom_protocol::{LoomError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,7 +24,7 @@ impl Tool for ReadMediaTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Extract text from a workspace PDF, Word document, spreadsheet, CSV or text attachment. Use an image attachment to inspect pixels.".into(),
+            description: "Extract text from a PDF, Word document, spreadsheet, CSV or text attachment. External files require approval. Use an image attachment to inspect pixels.".into(),
             input_schema: json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
         }
     }
@@ -32,9 +32,8 @@ impl Tool for ReadMediaTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let args: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &args.path, NAME).await?;
-        let root = context.workspace_root().to_path_buf();
         let worker = tokio::task::spawn_blocking(move || {
-            prepare_file(path, root, &AttachmentLimits::default())
+            prepare_verified_file(path, &AttachmentLimits::default())
         });
         let prepared = tokio::select! {
             _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),

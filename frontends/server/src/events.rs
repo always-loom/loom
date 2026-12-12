@@ -67,7 +67,7 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<RwLock<Core>>, stop: Cancel
                             Op::UserInput(UserInput::text(text))
                         }
                         Ok(ClientOp::Interrupt) => Op::Interrupt,
-                        Ok(ClientOp::ApprovalDecision { call_id, decision: Approval::AllowForSession }) => {
+                        Ok(ClientOp::ApprovalDecision { call_id, decision: Approval::AllowForSession | Approval::TrustPath }) => {
                             Op::ApprovalDecision { call_id, decision: Approval::Allow }
                         }
                         Ok(ClientOp::ApprovalDecision { call_id, decision }) => Op::ApprovalDecision { call_id, decision },

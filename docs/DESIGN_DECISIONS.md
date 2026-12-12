@@ -361,3 +361,10 @@ ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.
 53. **12 Des 2026 — Modal TUI memakai frame dan navigasi pilihan yang konsisten.** Approval
     menampilkan allow once, allow for session, dan deny. Deny menjadi pilihan awal; shortcut
     `y`/`s`/`n` tetap tersedia, Escape menolak, dan Page Up/Down menggulir diff.
+
+54. **12 Des 2026 — File eksternal dan perpindahan workspace perlu verifikasi.** TUI
+    menggunakan dialog approval dengan pilihan izin sekali, trust persisten, dan tolak.
+    Trust baca berlaku untuk satu file kanonis dari workspace asal. Trust navigasi berlaku
+    untuk direktori tujuan yang dipilih. Kedua izin dicatat terpisah di direktori data Loom.
+    Agent menyiapkan lampiran eksternal setelah izin. Jalur pembacaan memakai broker yang
+    sama, dan shell serta tool tulis tetap mengikuti kebijakan sandbox.

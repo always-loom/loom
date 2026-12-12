@@ -172,15 +172,20 @@ pub fn render_approval(
         body.push(Line::from(Span::styled("…", theme.muted)));
     }
 
+    let path_approval = matches!(
+        tool,
+        loom_protocol::op::EXTERNAL_FILE_APPROVAL | crate::app::WORKSPACE_APPROVAL
+    );
     match diff {
         Some(diff) if !diff.is_empty() => {
             body.push(Line::default());
             body.extend(diff_view::lines(diff, theme, MAX_DIFF_LINES));
         }
-        _ => body.push(Line::from(Span::styled(
+        _ if !path_approval => body.push(Line::from(Span::styled(
             "No diff preview is available for this change.",
             theme.muted,
         ))),
+        _ => {}
     }
     let content_height = u16::try_from(body.len()).unwrap_or(u16::MAX);
     let desired_height = content_height.saturating_add(6).max(8).min(area.height);
@@ -216,7 +221,12 @@ pub fn render_approval(
     frame.render_widget(block, rect);
     frame.render_widget(paragraph.scroll((*scroll, 0)), body_area);
 
-    let options = ["Allow once", "Allow for session", "Deny"];
+    let repeat = if path_approval {
+        "Trust this path (don’t ask again)"
+    } else {
+        "Allow for session"
+    };
+    let options = ["Allow once", repeat, "Deny"];
     let mut footer = options
         .iter()
         .enumerate()

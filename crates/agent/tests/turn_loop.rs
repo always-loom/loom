@@ -8,6 +8,7 @@ use loom_mcp::{McpApprovalHandler, McpProvider, McpStartReport};
 use loom_models::ModelInfo;
 use loom_protocol::{
     event::{Event, FinishReason, TokenUsage},
+    message::ContentBlock,
     op::{Approval, Op, UserInput},
     ChatRequest, LoomError, Result, StreamEvent,
 };
@@ -1533,4 +1534,84 @@ async fn direct_mcp_tool_starts_server_then_executes() {
     assert!(events
         .iter()
         .any(|event| matches!(event, Event::ToolCallEnd { ok: true, .. })));
+}
+
+#[tokio::test]
+async fn external_attachment_waits_for_approval_before_reaching_the_outbound_guard() {
+    use loom_protocol::{attachment::Attachment, op::EXTERNAL_FILE_APPROVAL};
+
+    let workspace = TestDir::new();
+    let outside = TestDir::new();
+    let path = outside.path().join("notes.txt");
+    fs::write(&path, "external attachment content").unwrap();
+    let provider = Arc::new(MockProvider::with_responses([vec![
+        StreamEvent::TextDelta {
+            text: "Read.".into(),
+        },
+        StreamEvent::Finished { reason: None },
+    ]]));
+    let guard = Arc::new(TestGuard::default());
+    let runner = runner(
+        provider,
+        shared_store(workspace.path()),
+        workspace.path(),
+        AgentMode::Build,
+        guard.clone(),
+        ToolRegistry::new(),
+    );
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+
+    for (decision, expected) in [
+        (Approval::Deny, FinishReason::Failed),
+        (Approval::Allow, FinishReason::Completed),
+    ] {
+        session
+            .submit(Op::UserInput(UserInput {
+                text: "Read this file.".into(),
+                attachments: vec![Attachment::File { path: path.clone() }; 2],
+            }))
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            next_event(&mut events, |event| {
+                matches!(event, Event::ApprovalRequested { .. })
+            }),
+        )
+        .await
+        .unwrap();
+        let Event::ApprovalRequested {
+            call_id,
+            tool,
+            summary,
+            ..
+        } = event
+        else {
+            unreachable!()
+        };
+        assert_eq!(tool, EXTERNAL_FILE_APPROVAL);
+        assert!(summary.contains("notes.txt"));
+        assert!(guard.requests.lock().unwrap().is_empty());
+
+        session
+            .submit(Op::ApprovalDecision { call_id, decision })
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            next_event(&mut events, |event| {
+                matches!(event, Event::TurnFinished { .. })
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(event, Event::TurnFinished { reason, .. } if reason == expected));
+    }
+
+    assert!(guard.requests.lock().unwrap().iter().any(|request| request.messages.iter().any(|message| {
+        message.content.iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("external attachment content"))
+        })
+    })));
 }

@@ -262,7 +262,7 @@ impl McpProvider for McpManager {
                     continue;
                 }
             };
-            if decision == Approval::Deny {
+            if matches!(decision, Approval::Deny | Approval::TrustPath) {
                 self.set_status(
                     &name,
                     ServerStatus::Denied("user denied the server start".into()),

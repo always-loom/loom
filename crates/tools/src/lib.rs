@@ -78,6 +78,7 @@ pub struct ToolContext {
     task_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
     question_handler: Option<Arc<dyn QuestionHandler>>,
     todos: todo::TodoList,
+    external_file_trust: Option<loom_permission::path_trust::PathTrust>,
 }
 
 impl ToolContext {
@@ -119,6 +120,7 @@ impl ToolContext {
             task_approval_handler: None,
             question_handler: None,
             todos: todo::TodoList::default(),
+            external_file_trust: None,
         })
     }
 
@@ -126,6 +128,57 @@ impl ToolContext {
         self.max_output_bytes = max_output_bytes;
         self.command_timeout = command_timeout;
         self
+    }
+
+    pub fn with_external_file_trust(
+        mut self,
+        trust: Option<loom_permission::path_trust::PathTrust>,
+    ) -> Self {
+        self.external_file_trust = trust;
+        self
+    }
+
+    async fn authorize_external_file(&self, tool: &str, path: &Path) -> Result<()> {
+        if !self
+            .external_file_trust
+            .as_ref()
+            .is_some_and(|trust| trust.contains(path))
+        {
+            let handler = self.approval_handler.as_ref().ok_or_else(|| {
+                tool_error(
+                    tool,
+                    "path resolves outside the workspace and requires approval",
+                )
+            })?;
+            let request = PermissionRequest::file(
+                loom_protocol::op::EXTERNAL_FILE_APPROVAL,
+                PermissionAction::Read,
+                path,
+            );
+            if path.to_str().is_none() {
+                return Err(tool_error(tool, "external file path must be valid UTF-8"));
+            }
+            let reason = format!("Requested by {tool}. This may send file contents to the model.");
+            let decision = handler.request_approval(&request, &reason, None).await?;
+            ensure_not_cancelled(self)?;
+            if decision == Approval::Deny {
+                return Err(tool_error(tool, "external file access denied"));
+            }
+            if tokio::fs::canonicalize(path).await.ok().as_deref() != Some(path) || !path.is_file()
+            {
+                return Err(tool_error(tool, "external file changed during approval"));
+            }
+            if decision == Approval::TrustPath {
+                let trust = self
+                    .external_file_trust
+                    .as_ref()
+                    .ok_or_else(|| tool_error(tool, "persistent file trust is unavailable"))?;
+                trust
+                    .grant(path)
+                    .map_err(|error| io_error(tool, "could not save file trust", error))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn with_sandbox_policy(mut self, policy: SandboxPolicy) -> Self {
@@ -415,26 +468,59 @@ fn validate_windows_path(raw: &str, tool: &str) -> Result<()> {
     Ok(())
 }
 
-/// Resolve a relative read path under the workspace policy.
+/// Resolve a read path, requesting approval for individual files outside the workspace.
 pub async fn resolve_existing_path(
     context: &ToolContext,
     raw: &str,
     tool: &str,
 ) -> Result<PathBuf> {
+    resolve_read_path(context, raw, tool, true).await
+}
+
+/// Resolve an existing workspace path for tools that may modify it afterward.
+pub async fn resolve_workspace_existing_path(
+    context: &ToolContext,
+    raw: &str,
+    tool: &str,
+) -> Result<PathBuf> {
+    resolve_read_path(context, raw, tool, false).await
+}
+
+async fn resolve_read_path(
+    context: &ToolContext,
+    raw: &str,
+    tool: &str,
+    allow_external: bool,
+) -> Result<PathBuf> {
     ensure_not_cancelled(context)?;
-    let relative = validate_relative_path(raw, context.os.path_style(), tool)?;
-    let candidate = context.workspace_root.join(relative);
+    let supplied = Path::new(raw);
+    let candidate = if supplied.is_absolute() {
+        supplied.to_path_buf()
+    } else {
+        context
+            .workspace_root
+            .join(validate_relative_path(raw, context.os.path_style(), tool)?)
+    };
     let resolved = tokio::select! {
         _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
         result = tokio::fs::canonicalize(&candidate) => {
             result.map_err(|error| io_error(tool, "could not access path", error))?
         }
     };
-    if !path_is_within(&context.workspace_root, &resolved, context.os) {
+    if supplied.is_absolute() && !resolved.is_file() {
+        return Err(tool_error(tool, "path is not a regular file"));
+    }
+    if resolved.starts_with(&context.workspace_root) {
+        context.permissions.authorize(&PermissionRequest::file(
+            tool,
+            PermissionAction::Read,
+            &resolved,
+        ))?;
+    } else if allow_external && resolved.is_file() {
+        context.authorize_external_file(tool, &resolved).await?;
+    } else {
         return Err(tool_error(tool, "path resolves outside the workspace"));
     }
-    let request = PermissionRequest::file(tool, PermissionAction::Read, &resolved);
-    context.permissions.authorize(&request)?;
     Ok(resolved)
 }
 

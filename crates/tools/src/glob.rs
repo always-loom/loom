@@ -1,8 +1,8 @@
 //! Search workspace files using glob patterns.
 
 use crate::{
-    bounded_output, parse_arguments, path_is_within, resolve_existing_path, tool_error, Tool,
-    ToolContext, ToolDefinition, ToolOutput,
+    bounded_output, parse_arguments, path_is_within, resolve_workspace_existing_path, tool_error,
+    Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use glob::Pattern;
@@ -50,7 +50,7 @@ impl Tool for GlobTool {
         let arguments: GlobArguments = parse_arguments(NAME, arguments)?;
         let pattern = Pattern::new(&arguments.pattern)
             .map_err(|error| tool_error(NAME, format!("invalid glob: {error}")))?;
-        let start = resolve_existing_path(context, &arguments.path, NAME).await?;
+        let start = resolve_workspace_existing_path(context, &arguments.path, NAME).await?;
         let root = context.workspace_root().to_path_buf();
         let max_bytes = context.max_output_bytes();
         let cancellation = context.cancellation().clone();

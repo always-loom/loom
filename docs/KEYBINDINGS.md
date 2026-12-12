@@ -100,13 +100,17 @@ diperluas saat dikirim. Menghapus placeholder = menghapus paste.
 
 Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Paste clipboard native
 memasukkan daftar file sebagai mention `@path` untuk semua ekstensi, termasuk ekstensi kustom; path ber-spasi
-dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. File pilihan dibaca sebagai
-lampiran langsung dengan batas 10 MiB per file; ini tidak membuka akses shell/tool ke luar workspace. Fungsi murni
+dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. Saat prompt dikirim,
+Loom meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan membatalkan
+pengiriman lampiran beserta prompt. Batas lampiran 10 MiB per file tetap berlaku. Fungsi murni
 `platform::paths::resolve_dropped(input, PathStyle, cwd, home) -> Vec<Candidate>` menangani:
 kutip tunggal/ganda, spasi ter-escape (`\ `), banyak path (per baris atau berkutip), `file://` + percent-decoding,
 `~`, path relatif ke cwd, `C:\...` dan UNC `\\server\share` (spasi dan kutip), `\\?\`.
 Path yang diketik atau di-drag menjadi `@path` hanya bila file ada di dalam workspace; jika tidak, tetap teks asli.
-File dari daftar clipboard native disertakan karena pengguna memilih file secara eksplisit.
+Tool baca juga meminta izin untuk file eksternal. Dialog memberi pilihan **Allow once**,
+**Trust this path (don’t ask again)**, dan **Deny**. Gunakan `y`, `s`, `n`, atau pilih dengan
+`↑`/`↓` dan `Enter`. `Esc` menolak. File yang dipercaya berlaku untuk path kanonis tersebut dari
+workspace asal yang sama.
 
 ## 7. Copy
 
@@ -139,8 +143,8 @@ File dari daftar clipboard native disertakan karena pengguna memilih file secara
 | Pilih kata / baris | klik 2x / 3x | |
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
 | Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
-| Direktori | `/cd <path>` atau `/dir <path>` | pindah ke subdirektori workspace aktif; tanpa argumen tampilkan root aktif |
-| Workspace | `/workspace <path>` | pindah workspace dan mulai sesi baru dengan model aktif |
+| Direktori | `/cd <path>` atau `/dir <path>` | pilih subdirektori workspace aktif, lalu verifikasi tujuan |
+| Workspace | `/workspace <path>` | verifikasi tujuan, lalu mulai sesi dengan model aktif |
 | Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
 | Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |

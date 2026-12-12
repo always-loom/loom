@@ -11,9 +11,10 @@ paginasi, dan mendukung `custom-anthropic`. Judul sesi otomatis diisi dari pesan
 `evals/` sudah lulus terhadap 9router lokal (`nous/upstage/solar-mini4:free`).
 Model yang baru ditambahkan memakai `supports_tools = true` secara default; discovery provider tidak lagi mematikan tool secara otomatis.
 
-TUI mendukung `/cd` dan `/dir` untuk subdirektori workspace aktif, serta `/workspace <path>` untuk pindah root.
-Paste daftar file clipboard dapat melampirkan file pilihan dari workspace lain dengan batas 10 MiB per file;
-izin shell dan tool tetap terikat ke root workspace.
+TUI meminta verifikasi sebelum `/cd`, `/dir`, atau `/workspace` membuka tujuan baru.
+Lampiran clipboard, mention `@path` absolut, dan tool baca meminta izin untuk file di luar
+workspace. Dialog menawarkan izin sekali, trust persisten per path, dan penolakan.
+Verifikasi native macOS dan Windows masih menunggu.
 
 ## Perbaikan major audit deployment
 

@@ -1,5 +1,6 @@
 //! Tool permission evaluation, session approval storage, and diff previews.
 pub mod diff;
+pub mod path_trust;
 pub mod prompt;
 pub mod rules;
 

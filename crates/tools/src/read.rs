@@ -25,7 +25,9 @@ impl Tool for ReadTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Read a UTF-8 file inside the workspace.".into(),
+            description:
+                "Read a UTF-8 file. An absolute path to a file outside the workspace requires approval."
+                    .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
@@ -120,6 +122,69 @@ mod tests {
             .await
             .unwrap_err();
         assert!(invalid.to_string().contains("UTF-8"));
+    }
+
+    #[tokio::test]
+    async fn external_reads_require_approval_and_only_trust_the_selected_file() {
+        use crate::ToolApprovalHandler;
+        use loom_permission::{path_trust::PathTrust, PermissionRequest};
+        use loom_protocol::op::{Approval, EXTERNAL_FILE_APPROVAL};
+        use std::sync::Arc;
+
+        struct Decide(Approval);
+
+        #[async_trait]
+        impl ToolApprovalHandler for Decide {
+            async fn request_approval(
+                &self,
+                request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                assert_eq!(request.tool, EXTERNAL_FILE_APPROVAL);
+                Ok(self.0)
+            }
+        }
+
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        let file = outside.path().join("payload.customext");
+        let neighbor = outside.path().join("neighbor.txt");
+        fs::write(&file, "approved content").unwrap();
+        fs::write(&neighbor, "private").unwrap();
+        let trust_dir = workspace.path().join("trust");
+        let trust = PathTrust::new(trust_dir.clone());
+        let base = context(workspace.path()).with_external_file_trust(Some(trust));
+        let args = json!({"path": file});
+
+        for decision in [Approval::Deny, Approval::Allow, Approval::TrustPath] {
+            let interactive = base
+                .clone()
+                .with_approval_handler(Arc::new(Decide(decision)));
+            assert!(ReadTool.execute(args.clone(), &base).await.is_err());
+            let result = ReadTool.execute(args.clone(), &interactive).await;
+            if decision == Approval::Deny {
+                assert!(result.unwrap_err().to_string().contains("access denied"));
+            } else {
+                assert_eq!(result.unwrap().text, "approved content");
+            }
+        }
+
+        let reopened =
+            context(workspace.path()).with_external_file_trust(Some(PathTrust::new(trust_dir)));
+        assert_eq!(
+            ReadTool.execute(args, &reopened).await.unwrap().text,
+            "approved content"
+        );
+        assert!(ReadTool
+            .execute(json!({"path": neighbor}), &reopened)
+            .await
+            .is_err());
+        assert!(
+            crate::resolve_workspace_existing_path(&reopened, file.to_str().unwrap(), "edit")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

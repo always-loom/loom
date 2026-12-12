@@ -1,8 +1,9 @@
 //! Text-replacement edit tool that requires exactly one match.
 
 use crate::{
-    diff_preview, ensure_not_cancelled, parse_arguments, read_text_file, resolve_existing_path,
-    tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+    diff_preview, ensure_not_cancelled, parse_arguments, read_text_file,
+    resolve_workspace_existing_path, tool_error, write_file_atomically, Tool, ToolContext,
+    ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::Result;
@@ -45,7 +46,7 @@ impl Tool for EditTool {
         if arguments.old_text.is_empty() {
             return Err(tool_error(NAME, "old_text must not be empty"));
         }
-        let path = resolve_existing_path(context, &arguments.path, NAME).await?;
+        let path = resolve_workspace_existing_path(context, &arguments.path, NAME).await?;
         let contents = read_text_file(context, &path, NAME).await?;
         let newline = if contents.contains("\r\n") {
             "\r\n"
