@@ -112,11 +112,14 @@ pub struct Core {
 pub enum ClipboardPaste {
     Text(String),
     Image(Vec<u8>),
-    Files {
-        text: String,
-        attachments: Vec<Attachment>,
-        warnings: Vec<String>,
-    },
+    Files { text: String, paths: Vec<PathBuf> },
+}
+
+/// A metadata-only view of one directory for the TUI picker.
+pub struct DirectoryListing {
+    pub directory: PathBuf,
+    pub parent: Option<PathBuf>,
+    pub children: Vec<PathBuf>,
 }
 
 /// One saved session shown by the session picker.
@@ -198,6 +201,51 @@ impl Core {
         &self.workspace_root
     }
 
+    pub fn browse_directories(&self, path: &Path, workspace: bool) -> Result<DirectoryListing> {
+        let directory = path.canonicalize().map_err(|error| {
+            LoomError::Config(format!("Cannot open directory {}: {error}", path.display()))
+        })?;
+        let allowed = |path: &Path| workspace || path.starts_with(&self.workspace_root);
+        if !allowed(&directory) {
+            return Err(LoomError::Config(
+                "Directory is outside the current workspace.".into(),
+            ));
+        }
+        let entries = fs::read_dir(&directory).map_err(|error| {
+            LoomError::Config(format!(
+                "Cannot list directory {}: {error}",
+                directory.display()
+            ))
+        })?;
+        let mut children: Vec<_> = entries
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let target = path.canonicalize().ok()?;
+                (target.is_dir() && allowed(&target)).then_some(path)
+            })
+            .collect();
+        children.sort();
+        let parent = directory
+            .parent()
+            .filter(|path| allowed(path))
+            .map(Path::to_path_buf);
+        Ok(DirectoryListing {
+            directory,
+            parent,
+            children,
+        })
+    }
+
+    pub fn directory_argument(&self, argument: &str) -> Result<PathBuf> {
+        if argument.starts_with(['"', '\'']) {
+            let (path, _) = loom_platform::paths::parse_quoted_path(argument)
+                .filter(|(_, rest)| rest.trim().is_empty())
+                .ok_or_else(|| LoomError::Config("Invalid quoted directory path.".into()))?;
+            return Ok(path.into());
+        }
+        Ok(argument.into())
+    }
+
     pub fn enable_local_path_trust(&mut self) {
         self.local_path_trust = true;
     }
@@ -223,7 +271,7 @@ impl Core {
     pub fn resolve_pasted_paths(&self, text: &str) -> Option<String> {
         let style = Os::current()?.path_style();
         loom_clipboard::paste::resolve_pasted_files(text, &self.workspace_root, style)
-            .map(|paths| self.format_path_mentions(paths))
+            .and_then(|paths| self.format_path_mentions(&paths))
             .or_else(|| self.normalize_leading_file(text))
     }
 
@@ -234,11 +282,19 @@ impl Core {
         Some(format!("{mention}{rest}"))
     }
 
-    fn format_path_mentions(&self, paths: Vec<PathBuf>) -> String {
+    fn format_path_mentions(&self, paths: &[PathBuf]) -> Option<String> {
         paths
             .iter()
-            .map(|path| self.format_file_mention(&path.to_string_lossy()))
-            .collect::<String>()
+            .map(|path| path.to_str().map(|path| self.format_file_mention(path)))
+            .collect()
+    }
+
+    pub fn draft_file_mentions(&self, text: &str) -> Vec<PathBuf> {
+        resolve_mentions(text, &self.workspace_root)
+    }
+
+    pub fn remove_draft_file(&self, text: &str, path: &Path) -> String {
+        loom_attachments::path_resolver::remove_file_mentions(text, &self.workspace_root, path)
     }
 
     pub fn tui_config(&self) -> &TuiConfig {
@@ -259,21 +315,23 @@ impl Core {
     /// Large or unreadable files are reported as warnings and skipped; the remaining mentions stay
     /// available to the agent as plain text so it can read them with a tool.
     pub fn prepare_mentions(&self, text: &str) -> (Vec<Attachment>, Vec<String>) {
-        self.prepare_mentions_for_route(self.router.default_route(), text)
+        self.prepare_mentions_for_route(self.router.default_route(), text, &[])
     }
 
     pub fn prepare_session_mentions(
         &self,
         session: &CoreSession,
         text: &str,
+        explicit_files: &[PathBuf],
     ) -> (Vec<Attachment>, Vec<String>) {
-        self.prepare_mentions_for_route(&session.route, text)
+        self.prepare_mentions_for_route(&session.route, text, explicit_files)
     }
 
     fn prepare_mentions_for_route(
         &self,
         route: &ModelRoute,
         text: &str,
+        explicit_files: &[PathBuf],
     ) -> (Vec<Attachment>, Vec<String>) {
         let capabilities = route.capabilities();
         let limits = AttachmentLimits::default();
@@ -284,7 +342,7 @@ impl Core {
                 attachments.push(Attachment::File { path });
                 continue;
             }
-            if !should_prepare_attachment(&path) {
+            if !should_prepare_attachment(&path) && !explicit_files.contains(&path) {
                 continue;
             }
             match loom_attachments::prepare_verified_file(path.clone(), &limits) {
@@ -414,7 +472,7 @@ impl Core {
         save_copy_to_directory(&self.workspace_root, text)
     }
 
-    pub fn paste_from_clipboard(&self, session: &CoreSession) -> Result<ClipboardPaste> {
+    pub fn paste_from_clipboard(&self) -> Result<ClipboardPaste> {
         let mut clipboard = self
             .clipboard
             .lock()
@@ -428,40 +486,10 @@ impl Core {
                                 "clipboard file paths must refer to existing files".into(),
                             )
                         })?;
-                let text = self.format_path_mentions(paths.clone());
-                let capabilities = session.route.capabilities();
-                let limits = AttachmentLimits::default();
-                let mut attachments = Vec::new();
-                let mut warnings = Vec::new();
-                for path in paths {
-                    if !path.starts_with(&self.workspace_root) {
-                        attachments.push(Attachment::File { path });
-                        continue;
-                    }
-                    match loom_attachments::prepare_verified_file(path.clone(), &limits) {
-                        Ok(prepared) => {
-                            let attachment = prepared.into_attachment(capabilities.pdf);
-                            if matches!(attachment, Attachment::Image { .. })
-                                && !capabilities.images
-                            {
-                                warnings.push(format!(
-                                    "Skipped attachment {}: the active model does not accept images",
-                                    path.display()
-                                ));
-                            } else {
-                                attachments.push(attachment);
-                            }
-                        }
-                        Err(error) => {
-                            warnings.push(format!("Skipped attachment {}: {error}", path.display()))
-                        }
-                    }
-                }
-                Ok(ClipboardPaste::Files {
-                    text,
-                    attachments,
-                    warnings,
-                })
+                let text = self.format_path_mentions(&paths).ok_or_else(|| {
+                    LoomError::Config("clipboard file paths must be valid UTF-8".into())
+                })?;
+                Ok(ClipboardPaste::Files { text, paths })
             }
             ClipboardContent::Image(image) => encode_resized_png(image, 2048)
                 .map(ClipboardPaste::Image)

@@ -20,6 +20,7 @@
 - Diff workspace (`loom diff`, `/diff`): `crates/git/src/lib.rs`, `frontends/cli/src/main.rs`, `frontends/tui/src/{app,lib}.rs`
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Approval baca file eksternal dan navigasi `/cd`, `/dir`, `/workspace`: `crates/permission/src/path_trust.rs`, `crates/tools/src/lib.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, dan `frontends/tui/src/{app,dialogs,lib}.rs`.
+- Pengelola lampiran draf `/attachments` dan `Alt+A`, parser path berkutip, dan picker direktori bertingkat. [Pintasan dan perilaku izin](KEYBINDINGS.md#6-path-dari-paste-atau-drag-drop)
 - Picker `/permissions` dan mode keputusan sesi: `frontends/tui/src/{app,lib}.rs`, `crates/core/src/lib.rs`, dan `crates/agent/src/{definitions,loop}.rs`.
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
 - Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model → Add model…`): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`

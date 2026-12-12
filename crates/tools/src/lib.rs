@@ -138,7 +138,7 @@ impl ToolContext {
         self
     }
 
-    async fn authorize_external_file(&self, tool: &str, path: &Path) -> Result<()> {
+    async fn authorize_external_file(&self, tool: &str, path: &Path) -> Result<bool> {
         if !self
             .external_file_trust
             .as_ref()
@@ -158,11 +158,15 @@ impl ToolContext {
             if path.to_str().is_none() {
                 return Err(tool_error(tool, "external file path must be valid UTF-8"));
             }
-            let reason = format!("Requested by {tool}. This may send file contents to the model.");
+            let reason = if tool == "attachment" {
+                "This attachment may be sent to the model. Deny skips this file.".to_owned()
+            } else {
+                format!("Requested by {tool}. This may send file contents to the model.")
+            };
             let decision = handler.request_approval(&request, &reason, None).await?;
             ensure_not_cancelled(self)?;
             if decision == Approval::Deny {
-                return Err(tool_error(tool, "external file access denied"));
+                return Ok(false);
             }
             if tokio::fs::canonicalize(path).await.ok().as_deref() != Some(path) || !path.is_file()
             {
@@ -178,7 +182,13 @@ impl ToolContext {
                     .map_err(|error| io_error(tool, "could not save file trust", error))?;
             }
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// Use a detached cancellation token for work that outlives the current turn.
+    pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
+        self.cancellation = cancellation;
+        self
     }
 
     pub fn with_sandbox_policy(mut self, policy: SandboxPolicy) -> Self {
@@ -474,7 +484,17 @@ pub async fn resolve_existing_path(
     raw: &str,
     tool: &str,
 ) -> Result<PathBuf> {
-    resolve_read_path(context, raw, tool, true).await
+    let (path, allowed) = resolve_read_path(context, raw, tool, true).await?;
+    if allowed {
+        Ok(path)
+    } else {
+        Err(tool_error(tool, "external file access denied"))
+    }
+}
+
+/// Return the canonical file and whether the user allowed the attachment to be read.
+pub async fn resolve_attachment_path(context: &ToolContext, raw: &str) -> Result<(PathBuf, bool)> {
+    resolve_read_path(context, raw, "attachment", true).await
 }
 
 /// Resolve an existing workspace path for tools that may modify it afterward.
@@ -483,7 +503,9 @@ pub async fn resolve_workspace_existing_path(
     raw: &str,
     tool: &str,
 ) -> Result<PathBuf> {
-    resolve_read_path(context, raw, tool, false).await
+    resolve_read_path(context, raw, tool, false)
+        .await
+        .map(|(path, _)| path)
 }
 
 async fn resolve_read_path(
@@ -491,7 +513,7 @@ async fn resolve_read_path(
     raw: &str,
     tool: &str,
     allow_external: bool,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     ensure_not_cancelled(context)?;
     let supplied = Path::new(raw);
     let candidate = if supplied.is_absolute() {
@@ -510,18 +532,19 @@ async fn resolve_read_path(
     if supplied.is_absolute() && !resolved.is_file() {
         return Err(tool_error(tool, "path is not a regular file"));
     }
-    if resolved.starts_with(&context.workspace_root) {
+    let allowed = if resolved.starts_with(&context.workspace_root) {
         context.permissions.authorize(&PermissionRequest::file(
             tool,
             PermissionAction::Read,
             &resolved,
         ))?;
+        true
     } else if allow_external && resolved.is_file() {
-        context.authorize_external_file(tool, &resolved).await?;
+        context.authorize_external_file(tool, &resolved).await?
     } else {
         return Err(tool_error(tool, "path resolves outside the workspace"));
-    }
-    Ok(resolved)
+    };
+    Ok((resolved, allowed))
 }
 
 pub(crate) async fn resolve_write_path(

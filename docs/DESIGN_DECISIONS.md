@@ -325,6 +325,17 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   API yang sesuai protokolnya. Hasil tool yang dipilih langsung tetap hanya dicatat
   pada audit, bukan riwayat percakapan.
 
+- **12 Des 2026 — Pengelolaan lampiran mengikuti draf.** TUI mencantumkan file
+  yang masih disebut di draf dan gambar dari clipboard. Menghapus file menghapus
+  mention yang merujuk ke file itu. Core memuat file clipboard saat prompt
+  dikirim. Agent melewati file eksternal yang ditolak sebelum permintaan
+  dikirim ke model dan meneruskan sisa input.
+
+- **12 Des 2026 — Picker direktori memverifikasi tujuan saat dipilih.** Core
+  menyediakan metadata direktori kepada picker. `/cd` dan `/dir` membatasi
+  penjelajahan ke workspace aktif. `/workspace` dapat menjelajah direktori
+  lain. Ketiganya memakai pemeriksaan izin saat pengguna memilih tujuan.
+
 - **11 Des 2026 — Batas instalasi pihak ketiga tetap fail-closed.** Marketplace
   menerima path lokal sampai Loom dapat memverifikasi sumber Git remote dan pin
   immutable sebelum mengeksekusi hook. MCP OAuth tetap memakai DCR dan file private

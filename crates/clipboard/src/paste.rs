@@ -1,7 +1,10 @@
 //! Resolve pasted file paths into references without reading their contents.
 
 use crate::input::sanitize_paste;
-use loom_platform::{os::PathStyle, paths::resolve_dropped};
+use loom_platform::{
+    os::PathStyle,
+    paths::{dropped_path_prefix, resolve_dropped},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,11 +30,17 @@ impl PasteBuffer {
         placeholder
     }
 
-    pub fn expand(&mut self, text: &str) -> String {
+    pub fn preview(&self, text: &str) -> String {
         let mut expanded = text.to_owned();
-        for (placeholder, original) in self.blocks.drain(..) {
-            expanded = expanded.replacen(&placeholder, &original, 1);
+        for (placeholder, original) in &self.blocks {
+            expanded = expanded.replacen(placeholder, original, 1);
         }
+        expanded
+    }
+
+    pub fn expand(&mut self, text: &str) -> String {
+        let expanded = self.preview(text);
+        self.blocks.clear();
         expanded
     }
 }
@@ -42,7 +51,7 @@ pub fn resolve_pasted_files(
     style: PathStyle,
 ) -> Option<Vec<PathBuf>> {
     let literal = Path::new(input.trim());
-    let candidates = if literal.is_absolute() && literal.is_file() {
+    let candidates = if workspace_root.join(literal).is_file() {
         vec![literal.to_path_buf()]
     } else {
         resolve_dropped(input, style)
@@ -65,16 +74,7 @@ pub fn resolve_pasted_files(
 
 /// Resolve an absolute file at the start of a prompt and preserve the rest of the text.
 pub fn resolve_leading_file(input: &str, style: PathStyle) -> Option<(PathBuf, &str)> {
-    let input = input.trim_start();
-    let end = match input.chars().next()? {
-        quote @ ('"' | '\'') => input[1..].find(quote)? + 2,
-        _ => input.find(char::is_whitespace).unwrap_or(input.len()),
-    };
-    let (path, rest) = input.split_at(end);
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let [candidate]: [PathBuf; 1] = resolve_dropped(path, style).try_into().ok()?;
+    let (candidate, rest) = dropped_path_prefix(input, style)?;
     if !candidate.is_absolute() {
         return None;
     }
@@ -135,8 +135,10 @@ mod tests {
     fn resolves_existing_workspace_files_to_relative_paths() {
         let temp = TempDir::new();
         fs::write(temp.0.join("file name.txt"), "hello").unwrap();
-        let paths = resolve_pasted_files(r#""file name.txt""#, &temp.0, PathStyle::Unix).unwrap();
-        assert_eq!(paths, [PathBuf::from("file name.txt")]);
+        for input in ["file name.txt", r#""file name.txt""#, r"file\ name.txt"] {
+            let paths = resolve_pasted_files(input, &temp.0, PathStyle::Unix).unwrap();
+            assert_eq!(paths, [PathBuf::from("file name.txt")]);
+        }
     }
 
     #[test]

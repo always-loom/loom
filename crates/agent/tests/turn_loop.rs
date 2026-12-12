@@ -1610,13 +1610,15 @@ async fn direct_mcp_tool_starts_server_then_executes() {
 }
 
 #[tokio::test]
-async fn external_attachment_waits_for_approval_before_reaching_the_outbound_guard() {
+async fn denying_one_external_attachment_keeps_the_approved_file_and_prompt() {
     use loom_protocol::{attachment::Attachment, op::EXTERNAL_FILE_APPROVAL};
 
     let workspace = TestDir::new();
     let outside = TestDir::new();
-    let path = outside.path().join("notes.txt");
-    fs::write(&path, "external attachment content").unwrap();
+    let denied = outside.path().join("private.txt");
+    let allowed = outside.path().join("public.txt");
+    fs::write(&denied, "private fixture content").unwrap();
+    fs::write(&allowed, "approved fixture content").unwrap();
     let provider = Arc::new(MockProvider::with_responses([vec![
         StreamEvent::TextDelta {
             text: "Read.".into(),
@@ -1635,56 +1637,87 @@ async fn external_attachment_waits_for_approval_before_reaching_the_outbound_gua
     let session = spawn_session(Arc::new(runner));
     let mut events = session.subscribe();
 
-    for (decision, expected) in [
-        (Approval::Deny, FinishReason::Failed),
-        (Approval::Allow, FinishReason::Completed),
-    ] {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         session
             .submit(Op::UserInput(UserInput {
-                text: "Read this file.".into(),
-                attachments: vec![Attachment::File { path: path.clone() }; 2],
+                text: format!(
+                    "Summarize the selected files @\"{}\" @\"{}\"",
+                    denied.display(),
+                    allowed.display()
+                ),
+                attachments: vec![
+                    Attachment::File {
+                        path: denied.clone(),
+                    },
+                    Attachment::File {
+                        path: allowed.clone(),
+                    },
+                    Attachment::File { path: allowed },
+                ],
             }))
             .await
             .unwrap();
-        let event = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            next_event(&mut events, |event| {
+
+        for (decision, name) in [
+            (Approval::Deny, "private.txt"),
+            (Approval::Allow, "public.txt"),
+        ] {
+            let event = next_event(&mut events, |event| {
                 matches!(event, Event::ApprovalRequested { .. })
-            }),
-        )
-        .await
-        .unwrap();
-        let Event::ApprovalRequested {
-            call_id,
-            tool,
-            summary,
-            ..
-        } = event
-        else {
-            unreachable!()
-        };
-        assert_eq!(tool, EXTERNAL_FILE_APPROVAL);
-        assert!(summary.contains("notes.txt"));
-        assert!(guard.requests.lock().unwrap().is_empty());
-
-        session
-            .submit(Op::ApprovalDecision { call_id, decision })
-            .await
-            .unwrap();
-        let event = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            next_event(&mut events, |event| {
-                matches!(event, Event::TurnFinished { .. })
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(matches!(event, Event::TurnFinished { reason, .. } if reason == expected));
-    }
-
-    assert!(guard.requests.lock().unwrap().iter().any(|request| request.messages.iter().any(|message| {
-        message.content.iter().any(|block| {
-            matches!(block, ContentBlock::Text { text } if text.contains("external attachment content"))
+            })
+            .await;
+            let Event::ApprovalRequested {
+                call_id,
+                tool,
+                summary,
+                ..
+            } = event
+            else {
+                unreachable!();
+            };
+            assert_eq!(tool, EXTERNAL_FILE_APPROVAL);
+            assert!(summary.contains(name));
+            assert!(guard.requests.lock().unwrap().is_empty());
+            session
+                .submit(Op::ApprovalDecision { call_id, decision })
+                .await
+                .unwrap();
+        }
+        let finished = next_event(&mut events, |event| {
+            matches!(event, Event::TurnFinished { .. })
         })
-    })));
+        .await;
+        assert!(matches!(
+            finished,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        ));
+    })
+    .await
+    .unwrap();
+
+    let requests = guard.requests.lock().unwrap();
+    let delivered: Vec<_> = requests
+        .iter()
+        .flat_map(|request| request.messages.iter())
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| {
+            if let ContentBlock::Text { text } = block {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(delivered
+        .iter()
+        .any(|text| text.contains("Summarize the selected files")));
+    assert!(delivered
+        .iter()
+        .any(|text| text.contains("approved fixture content")));
+    assert!(delivered
+        .iter()
+        .all(|text| !text.contains("private fixture content") && !text.contains("private.txt")));
 }

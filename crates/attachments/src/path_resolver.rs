@@ -1,5 +1,6 @@
 //! Resolve paths explicitly supplied as attachments.
 
+use loom_workspace::mentions::file_mentions;
 use std::path::{Path, PathBuf};
 
 use crate::{AttachmentError, Result};
@@ -39,21 +40,8 @@ pub fn resolve_workspace_file(
 pub fn resolve_mentions(text: &str, workspace_root: impl AsRef<Path>) -> Vec<PathBuf> {
     let root = workspace_root.as_ref();
     let mut paths = Vec::new();
-    for candidate in mention_paths(text) {
-        let path = resolve_workspace_file(root, &candidate).or_else(|_| {
-            if !candidate.is_absolute() {
-                return Err(AttachmentError::Path(
-                    "relative attachments must stay inside the workspace".into(),
-                ));
-            }
-            let path = std::fs::canonicalize(&candidate).map_err(|error| {
-                AttachmentError::Path(format!("{}: {error}", candidate.display()))
-            })?;
-            path.is_file()
-                .then_some(path)
-                .ok_or_else(|| AttachmentError::Path("attachment is not a regular file".into()))
-        });
-        if let Ok(path) = path {
+    for mention in file_mentions(text) {
+        if let Some(path) = resolve_mention(root, &mention.path) {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -62,52 +50,25 @@ pub fn resolve_mentions(text: &str, workspace_root: impl AsRef<Path>) -> Vec<Pat
     paths
 }
 
-fn mention_paths(text: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative) = text[cursor..].find('@') {
-        let start = cursor + relative;
-        let previous = text[..start].chars().next_back();
-        if previous.is_some_and(|character| {
-            character.is_alphanumeric() || matches!(character, '_' | '-' | '.')
-        }) {
-            cursor = start + 1;
-            continue;
+pub fn remove_file_mentions(text: &str, root: &Path, target: &Path) -> String {
+    let mut output = text.to_owned();
+    for mention in file_mentions(text).into_iter().rev() {
+        if mention.path == target || resolve_mention(root, &mention.path).as_deref() == Some(target)
+        {
+            output.replace_range(mention.span, "");
         }
-
-        let after_at = start + 1;
-        let Some(first) = text[after_at..].chars().next() else {
-            break;
-        };
-        let (candidate, end) = if first == '"' || first == '\'' {
-            let content_start = after_at + first.len_utf8();
-            if let Some(relative_end) = text[content_start..].find(first) {
-                (
-                    text[content_start..content_start + relative_end]
-                        .replace("\\\"", "\"")
-                        .replace("\\'", "'"),
-                    content_start + relative_end + first.len_utf8(),
-                )
-            } else {
-                cursor = after_at;
-                continue;
-            }
-        } else {
-            let end = text[after_at..]
-                .find(|character: char| {
-                    character.is_whitespace()
-                        || matches!(character, ',' | ';' | '!' | '?' | ')' | ']' | '}')
-                })
-                .map_or(text.len(), |relative_end| after_at + relative_end);
-            (text[after_at..end].to_owned(), end)
-        };
-        // `@skill:<nama>` adalah mention skill, bukan path file.
-        if !candidate.is_empty() && !candidate.starts_with("skill:") {
-            paths.push(PathBuf::from(candidate));
-        }
-        cursor = end.max(after_at);
     }
-    paths
+    output
+}
+
+fn resolve_mention(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    resolve_workspace_file(root, candidate).ok().or_else(|| {
+        if !candidate.is_absolute() {
+            return None;
+        }
+        let path = std::fs::canonicalize(candidate).ok()?;
+        path.is_file().then_some(path)
+    })
 }
 
 #[cfg(test)]
@@ -161,21 +122,23 @@ mod tests {
     }
 
     #[test]
-    fn ignores_skill_mentions() {
-        assert_eq!(
-            mention_paths("use @skill:pdf and @src/main.rs"),
-            [PathBuf::from("src/main.rs")]
+    fn removes_only_the_target_file_mentions() {
+        let root = temp_dir();
+        let target = root.join("note!.txt");
+        let other = root.join("other.txt");
+        fs::write(&target, "a").unwrap();
+        fs::write(&other, "b").unwrap();
+        let target = target.canonicalize().unwrap();
+        let text = format!(
+            r#"keep @"{}" and @"note!.txt" and @other.txt"#,
+            target.display()
         );
-    }
-
-    #[test]
-    fn parses_quoted_mentions_with_spaces_and_ignores_email_addresses() {
+        let remaining = remove_file_mentions(&text, &root, &target);
         assert_eq!(
-            mention_paths(r#"mail a@example.com; see @"docs/my file.pdf" and @src/main.rs."#),
-            [
-                PathBuf::from("docs/my file.pdf"),
-                PathBuf::from("src/main.rs.")
-            ]
+            resolve_mentions(&remaining, &root),
+            [other.canonicalize().unwrap()]
         );
+        assert_eq!(remaining, "keep  and  and @other.txt");
+        fs::remove_dir_all(root).unwrap();
     }
 }

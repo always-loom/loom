@@ -1031,6 +1031,7 @@ impl TurnRunner for AgentRunner {
         if context.cancel.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
+        let mut skipped_attachment = false;
         if input
             .attachments
             .iter()
@@ -1050,7 +1051,16 @@ impl TurnRunner for AgentRunner {
                 let raw = path.to_str().ok_or_else(|| {
                     LoomError::Config("attachment path must be valid UTF-8".into())
                 })?;
-                let path = loom_tools::resolve_existing_path(&tools, raw, "attachment").await?;
+                let (path, allowed) = loom_tools::resolve_attachment_path(&tools, raw).await?;
+                if !allowed {
+                    skipped_attachment = true;
+                    input.text = loom_attachments::path_resolver::remove_file_mentions(
+                        &input.text,
+                        &self.workspace_root,
+                        &path,
+                    );
+                    continue;
+                }
                 if path.starts_with(&self.workspace_root) {
                     input.attachments.push(Attachment::File { path });
                     continue;
@@ -1071,6 +1081,13 @@ impl TurnRunner for AgentRunner {
                     prepared.into_attachment(capabilities.pdf && self.config.model.supports_pdf),
                 );
             }
+        }
+        if skipped_attachment && input.text.trim().is_empty() && input.attachments.is_empty() {
+            context.events.emit(Event::TextDelta {
+                turn_id: context.turn_id,
+                text: "The remaining prompt has no text or attachments.".into(),
+            });
+            return Ok(());
         }
         let message = self.user_message(input)?;
         let preflight = ChatRequest::new(self.config.model.id.clone(), vec![message]);

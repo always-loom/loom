@@ -74,7 +74,10 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
       (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
   - `/cd` dan `/dir` memilih subdirektori workspace aktif. `/workspace` memilih root baru.
-    Ketiganya memverifikasi tujuan sebelum memulai sesi dengan model aktif.
+    Picker mendukung navigasi induk dan anak. Ketiganya memverifikasi tujuan sebelum memulai sesi dengan model aktif.
+  - `/attachments` dan `Alt+A` menampilkan file dan gambar dari draf dan menghapus item yang dipilih.
+    Penolakan izin satu lampiran eksternal tetap melanjutkan pemrosesan prompt dan lampiran lain.
+  - Parser paste, mention, dan path direktori berargumen mendukung kutip dan nama file dengan tanda baca.
   - [ ] Verifikasi CI native tiga OS untuk dialog izin navigasi dan pembacaan file eksternal.
   - [ ] Verifikasi CI native tiga OS untuk picker `/permissions`, pertanyaan otomatis, dan approval edit workspace.
   - Bawaan editor memakai `Enter` untuk mengirim dan `Shift+Enter` untuk menambah baris, dengan cadangan `Alt+Enter`.

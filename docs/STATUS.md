@@ -219,12 +219,16 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
   Copy/paste diimplementasikan pada 2.3. Uji interaksi terminal dan clipboard dicatat pada checklist manual.
 - 2.4 lampiran sudah terhubung ke TUI: mention `@path` gambar/PDF/office/CSV disiapkan lewat `attachments`, sedangkan file teks/kode
   tetap dibaca agent lewat tool. Ekstensi kustom juga diterima sebagai referensi file, termasuk saat paste clipboard; path
-  dengan spasi dikutip agar mention tetap utuh. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
+  dengan spasi atau tanda baca dikutip agar mention tetap utuh. `/attachments` dan `Alt+A` mengelola file dan gambar di draf.
+  Jika izin satu file eksternal ditolak, Loom melewati file itu dan memproses sisa prompt. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
   yang dikirim. Riwayat sesi dapat menyimpan blok `Document`; resume dengan model/provider tanpa dukungan dokumen akan ditolak
   adapter (mis. OpenAI-compatible), jadi pilih model yang kompatibel atau mulai sesi baru.
 - 2.5 dialog sudah tersedia: approval menampilkan diff dari `write`/`edit`/`apply_patch`, `/model` mengganti runner untuk sesi
   aktif (tidak menulis config global), dan `/resume` memuat sesi tersimpan beserta riwayatnya. Uji manual lintas OS dan
   interaksi terminal nyata belum dilakukan.
+- Picker `/cd`, `/dir`, dan `/workspace` dapat membuka direktori bertingkat. Memilih tujuan memakai verifikasi yang sama dengan path ketikan.
+- Uji PTY Linux mencakup kutip dalam nama file, penghapusan satu lampiran,
+  penolakan file eksternal, dan navigasi direktori bertingkat hingga dialog izin.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
 - `loom mcp import <path>` mengimpor `mcpServers` JSON ke `loom.toml`; entri bernama sama ditolak, dan hasil divalidasi sebelum tulis. Env dan header dari sumber disalin apa adanya.
 - MCP 3.1a mendukung transport stdio, 3.1b menambahkan Streamable HTTP untuk server remote, dan 3.1c

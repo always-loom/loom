@@ -27,7 +27,7 @@ pub fn save(app: &mut App, core: &Core) {
 }
 
 pub fn paste(image_only: bool, app: &mut App, core: &Core, session: &CoreSession) {
-    match core.paste_from_clipboard(session) {
+    match core.paste_from_clipboard() {
         Ok(ClipboardPaste::Text(text)) if !image_only => {
             let text = core.resolve_pasted_paths(&text).unwrap_or(text);
             app.insert_paste(&text);
@@ -39,12 +39,8 @@ pub fn paste(image_only: bool, app: &mut App, core: &Core, session: &CoreSession
         Ok(ClipboardPaste::Image(data)) => {
             app.add_image_attachment(data, session.model_supports_images())
         }
-        Ok(ClipboardPaste::Files {
-            text,
-            attachments,
-            warnings,
-        }) if !image_only => {
-            app.add_pasted_files(&text, attachments, warnings);
+        Ok(ClipboardPaste::Files { text, paths }) if !image_only => {
+            app.add_pasted_files(&text, paths);
             app.clipboard_result("Pasted clipboard files as attachments.".into(), true);
         }
         Ok(ClipboardPaste::Files { .. }) => {

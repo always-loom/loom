@@ -91,7 +91,7 @@ diperluas saat dikirim. Menghapus placeholder = menghapus paste.
 
 - Jalur: `Ctrl+V` bila clipboard berisi gambar, `Alt+V`, dan perintah `/paste-image` (**jalur paling andal lintas terminal**).
 `@path` selalu bisa dipakai. Di macOS Terminal.app `Alt+V` bisa tidak sampai **[verifikasi manual]**, jadi `/paste-image` yang utama di sana.
-- Pipeline: clipboard RGBA → PNG (crate `image`) → batasi/resize (`attachments::image_resize`, `limits`) → input chip `@image-n.png`.
+- Pipeline: clipboard RGBA → PNG (crate `image`) → batasi/resize (`attachments::image_resize`, `limits`) → penanda `[Image #N]` di editor.
 - Linux: arboard butuh dukungan Wayland yang diaktifkan lewat feature bila sesi Wayland (periksa dokumentasi arboard);
   headless/SSH tidak punya clipboard → pesan jelas, arahkan ke `@path`. macOS dan Windows: native.
 - Model tanpa dukungan gambar (`provider::capabilities`) → peringatan + tawarkan abaikan/OCR.
@@ -101,22 +101,33 @@ diperluas saat dikirim. Menghapus placeholder = menghapus paste.
 Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Paste clipboard native
 memasukkan daftar file sebagai mention `@path` untuk semua ekstensi, termasuk ekstensi kustom; path ber-spasi
 dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. Saat prompt dikirim,
-Loom meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan membatalkan
-pengiriman lampiran beserta prompt. Batas lampiran 10 MiB per file tetap berlaku. Fungsi murni
+Loom meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan melewati
+file itu saja. Teks prompt dan lampiran lain tetap diproses. Jika keduanya kosong, Loom tidak memanggil model.
+Batas lampiran 10 MiB per file tetap berlaku. Fungsi murni
 `platform::paths::resolve_dropped(input, style) -> Vec<PathBuf>` menangani kutip tunggal dan
 ganda, spasi yang ditulis sebagai `\ `, beberapa path, serta URI `file://` dengan percent-decoding.
 Format Windows mencakup path drive dan UNC. Loom mencari path relatif dari workspace aktif.
+Path di editor harus valid UTF-8.
 Paste teks atau drag-drop mengubah path file yang dikenali menjadi `@path`, termasuk
 file di luar workspace. Loom juga mengenali path absolut di awal prompt dan
 mempertahankan pertanyaan setelahnya. Gunakan kutip jika path sebelum pertanyaan
 mengandung spasi.
+Untuk mention manual, gunakan kutip ganda atau tunggal jika nama file mengandung spasi atau tanda baca.
+Contoh `@"docs/notes [1].md"`. Di dalam kutip ganda, tulis `\"` untuk tanda kutip ganda dalam nama file.
+
+Buka pengelola draf lewat `/attachments` atau `Alt+A`. Pilih file atau gambar dengan `↑`/`↓`.
+Tekan `Delete` atau `Backspace` untuk menghapus item. Tekan `Enter` atau `Esc` untuk kembali ke editor.
+`/attachments` dikirim sebagai perintah tersendiri. Gunakan `Alt+A` saat draf sudah berisi teks.
 Tool baca juga meminta izin untuk file eksternal. Dialog memberi pilihan **Allow once**,
 **Trust this path (don’t ask again)**, dan **Deny**. Gunakan `y`, `s`, `n`, atau pilih dengan
 `↑`/`↓` dan `Enter`. **Deny** adalah pilihan awal, dan `Esc` juga menolak.
 Trust baca berlaku untuk satu file kanonis dari workspace asal yang sama.
 
-Tanpa argumen, `/cd` dan `/dir` membuka picker subdirektori workspace aktif,
-sedangkan `/workspace` menampilkan direktori di bawah induk workspace aktif.
+Tanpa argumen, `/cd` dan `/dir` membuka picker di root workspace aktif.
+`/workspace` membuka picker di induk workspace aktif dan dapat menjelajah ke atas.
+Tekan `→` untuk membuka subdirektori, `←` untuk naik, atau ketik untuk memfilter daftar.
+Tekan `Enter` pada subdirektori atau baris **Use this directory** untuk memilih tujuan.
+Picker hanya menampilkan metadata direktori selama menjelajah. Pemilihan tujuan memakai dialog izin.
 Path yang ditulis langsung juga meminta verifikasi jika tujuan belum dipercaya.
 Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG.md#trust-path-tui)
 
@@ -146,6 +157,7 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Interupsi / salin | `Ctrl+C` | salin bila ada seleksi; 2x untuk keluar |
 | Paste | `Ctrl+V` + paste bawaan terminal | lihat §4 |
 | Paste gambar | `Alt+V`, `/paste-image` | |
+| Kelola lampiran | `Alt+A`, `/attachments` | `↑`/`↓` pilih, `Delete`/`Backspace` hapus, `Enter`/`Esc` tutup |
 | Batal seleksi / tutup dialog | `Esc` | |
 | Salin balasan terakhir | `/copy` | |
 | Pilih kata / baris | klik 2x / 3x | |
@@ -155,6 +167,7 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
 | Direktori | `/cd <path>` atau `/dir <path>` | pilih subdirektori workspace aktif, lalu verifikasi tujuan |
 | Workspace | `/workspace <path>` | verifikasi tujuan, lalu mulai sesi dengan model aktif |
+| Picker direktori | `/cd`, `/dir`, `/workspace` | `←` naik, `→` buka, ketik untuk filter, `Enter` verifikasi tujuan |
 | Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
 | Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |
@@ -208,11 +221,14 @@ Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan
 - [ ] `Shift+Enter` menambah baris, `Enter` mengirim, dan `Alt+Enter` menambah baris pada pengaturan bawaan
 - [ ] `Ctrl+V` teks; `Ctrl+V` gambar; `Alt+V`; `/paste-image`
 - [ ] drag file ke terminal menjadi `@path` (dengan spasi di nama file)
+- [ ] mention manual dan paste mempertahankan tanda baca serta kutip dalam nama file yang didukung OS
+- [ ] `Alt+A` menghapus satu file atau gambar dari draf dan mempertahankan item lain
 - [ ] seleksi mouse + `Ctrl+C` menyalin; tanpa seleksi menginterupsi; 2x keluar
 - [ ] `/copy`; OSC 52 lewat SSH ke terminal lokal; perilaku di tmux
 - [ ] `/doctor` melaporkan kapabilitas dengan benar
 - [ ] approval file menampilkan diff yang sesuai; `y`/`s`/`n` bekerja
 - [ ] file eksternal dari clipboard, mention absolut, dan tool baca meminta izin sebelum dibaca
-- [ ] `/cd`, `/dir`, dan `/workspace` meminta izin untuk path yang diketik atau dipilih dari picker
+- [ ] menolak satu lampiran eksternal tetap melanjutkan prompt dan lampiran lain
+- [ ] `/cd`, `/dir`, dan `/workspace` bisa menjelajah folder dan meminta izin untuk tujuan yang dipilih atau diketik
 - [ ] opsi **Allow once** meminta izin lagi, **Deny** membatalkan aksi, dan **Trust this path** berlaku setelah Loom dibuka kembali
 - [ ] `/model` mengganti model sesi aktif; `/resume` memuat riwayat dan model tercatat

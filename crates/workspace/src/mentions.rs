@@ -1,5 +1,8 @@
 //! Rules for triggering and formatting workspace file mentions.
 
+use loom_platform::paths::{parse_quoted_path, parse_unquoted_path, quote_path};
+use std::{ops::Range, path::PathBuf};
+
 pub fn should_open_file_picker(previous: Option<char>) -> bool {
     previous.is_none_or(|character| {
         character.is_whitespace() || matches!(character, '(' | '[' | '{' | ':' | ',')
@@ -13,11 +16,57 @@ pub fn should_open_command_picker(previous: Option<char>) -> bool {
 }
 
 pub fn format_file_mention(path: &str) -> String {
-    if path.chars().any(char::is_whitespace) || path.contains('"') {
-        format!("@\"{}\" ", path.replace('"', "\\\""))
+    if path
+        .chars()
+        .any(|ch| mention_delimiter(ch) || matches!(ch, '"' | '\''))
+        || path.starts_with("skill:")
+    {
+        format!("@{} ", quote_path(path))
     } else {
         format!("@{path} ")
     }
+}
+
+fn mention_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, ',' | ';' | '!' | '?' | ')' | ']' | '}')
+}
+
+pub struct FileMention {
+    pub path: PathBuf,
+    pub span: Range<usize>,
+}
+
+pub fn file_mentions(text: &str) -> Vec<FileMention> {
+    let mut mentions = Vec::new();
+    let mut cursor = 0;
+    while let Some(relative) = text[cursor..].find('@') {
+        let start = cursor + relative;
+        cursor = start + 1;
+        if text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        {
+            continue;
+        }
+        let input = &text[cursor..];
+        let (path, rest) = if input.starts_with(['"', '\'']) {
+            let Some(parsed) = parse_quoted_path(input) else {
+                continue;
+            };
+            parsed
+        } else {
+            parse_unquoted_path(input, mention_delimiter)
+        };
+        cursor = text.len() - rest.len();
+        if !path.is_empty() && !input.starts_with("skill:") {
+            mentions.push(FileMention {
+                path: path.into(),
+                span: start..cursor,
+            });
+        }
+    }
+    mentions
 }
 
 #[cfg(test)]
@@ -49,5 +98,27 @@ mod tests {
             format_file_mention("configs/my custom.configx"),
             "@\"configs/my custom.configx\" "
         );
+    }
+
+    #[test]
+    fn formatted_mentions_round_trip_with_special_characters() {
+        for path in [
+            r#"docs/notes "July" [1]!.md"#,
+            r#"docs/it's ready.md"#,
+            "skill:pdf",
+            r#"\\server\share\a b.txt"#,
+            r#"docs/backslash \path\"#,
+        ] {
+            let input = format!("read {}please", format_file_mention(path));
+            let mentions = file_mentions(&input);
+            assert_eq!(mentions.len(), 1);
+            assert_eq!(mentions[0].path, PathBuf::from(path));
+            assert_eq!(&input[mentions[0].span.end..], " please");
+        }
+        assert_eq!(
+            file_mentions(r#"read @docs/my\ file.md"#)[0].path,
+            PathBuf::from("docs/my file.md")
+        );
+        assert!(file_mentions(r#"mail a@example.com or use @skill:pdf"#).is_empty());
     }
 }

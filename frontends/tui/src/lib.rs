@@ -4,6 +4,7 @@ mod app;
 mod clipboard_bridge;
 mod dialogs;
 mod diff_view;
+mod directory_picker;
 mod file_picker;
 mod image_chip;
 mod input;
@@ -20,7 +21,7 @@ mod spinner;
 mod statusbar;
 mod theme;
 
-use app::{App, AppAction, PickerTrigger};
+use app::{App, AppAction, DraftAttachment, PickerTrigger};
 use crossterm::{
     event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -299,7 +300,7 @@ async fn dispatch_action(
                     };
                     let mut attachments = app.take_attachments();
                     let (mention_attachments, warnings) =
-                        core.prepare_session_mentions(session, &task);
+                        core.prepare_session_mentions(session, &task, &app.take_pasted_files());
                     attachments.extend(mention_attachments);
                     for warning in warnings {
                         app.attachment_warning(warning);
@@ -322,7 +323,7 @@ async fn dispatch_action(
                     };
                     let mut attachments = app.take_attachments();
                     let (mention_attachments, warnings) =
-                        core.prepare_session_mentions(session, &prompt);
+                        core.prepare_session_mentions(session, &prompt, &app.take_pasted_files());
                     attachments.extend(mention_attachments);
                     for warning in warnings {
                         app.attachment_warning(warning);
@@ -490,10 +491,29 @@ async fn dispatch_action(
         AppAction::CopyText(text) => clipboard_bridge::copy(app, core, &text),
         AppAction::PasteFromClipboard => clipboard_bridge::paste(false, app, core, session),
         AppAction::PasteImage => clipboard_bridge::paste(true, app, core, session),
+        AppAction::ManageAttachments => {
+            app.open_attachment_picker(core.draft_file_mentions(&app.draft_text()));
+        }
+        AppAction::RemoveAttachment(attachment) => {
+            match attachment {
+                DraftAttachment::File(path) => {
+                    let text = core.remove_draft_file(&app.draft_text(), &path);
+                    app.replace_draft_text(&text);
+                }
+                DraftAttachment::Image(index) => app.remove_draft_image(index),
+            }
+            app.open_attachment_picker(core.draft_file_mentions(&app.draft_text()));
+        }
         AppAction::SwitchModel(model) => {
             switch_model(core, app, session, events, &model).await?;
         }
         AppAction::SetDecisionMode(mode) => session.set_decision_mode(mode),
+        AppAction::BrowseDirectory { path, workspace } => {
+            match core.browse_directories(&path, workspace) {
+                Ok(listing) => app.open_directory_picker(listing, workspace),
+                Err(error) => app.input_error(error.to_string()),
+            }
+        }
         AppAction::ChangeDirectory { path, workspace } => {
             request_directory_change(&path, workspace, app, core, session, events).await;
         }
@@ -599,26 +619,33 @@ async fn run_tui_command(
     events: &mut broadcast::Receiver<Event>,
 ) -> Result<()> {
     match command {
+        "attachments" => app.open_attachment_picker(core.draft_file_mentions(&app.draft_text())),
         "permissions" => app.open_permissions_picker(session.decision_mode()),
         "cd" | "dir" | "workspace" => {
             let argument = input
                 .split_once(char::is_whitespace)
-                .map(|(_, argument)| argument.trim().trim_matches(['"', '\'']))
+                .map(|(_, argument)| argument.trim())
                 .unwrap_or_default();
+            let workspace = command == "workspace";
             if argument.is_empty() {
-                let base = if command == "workspace" {
-                    core.workspace_root()
-                        .parent()
-                        .unwrap_or(core.workspace_root())
+                let root = core.workspace_root();
+                let base = if workspace {
+                    root.parent().unwrap_or(root)
                 } else {
-                    core.workspace_root()
+                    root
                 };
-                let directories = list_directories(base);
-                app.open_directory_picker(directories, command == "workspace");
-                return Ok(());
+                match core.browse_directories(base, workspace) {
+                    Ok(listing) => app.open_directory_picker(listing, workspace),
+                    Err(error) => app.input_error(error.to_string()),
+                }
+            } else {
+                match core.directory_argument(argument) {
+                    Ok(path) => {
+                        request_directory_change(&path, workspace, app, core, session, events).await
+                    }
+                    Err(error) => app.input_error(error.to_string()),
+                }
             }
-            request_directory_change(argument, command == "workspace", app, core, session, events)
-                .await;
         }
         "compact" => {
             session.handle().submit(Op::Compact).await?;
@@ -766,24 +793,6 @@ async fn run_tui_command(
     Ok(())
 }
 
-fn list_directories(root: &std::path::Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut directories: Vec<String> = entries
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            path.is_dir()
-                .then(|| std::fs::canonicalize(path).ok())
-                .flatten()
-                .map(|path| path.display().to_string())
-        })
-        .collect();
-    directories.sort();
-    directories
-}
-
 async fn switch_model(
     core: &mut loom_core::Core,
     app: &mut App,
@@ -806,7 +815,7 @@ async fn switch_model(
 }
 
 async fn request_directory_change(
-    path: &str,
+    path: &Path,
     workspace: bool,
     app: &mut App,
     core: &mut loom_core::Core,

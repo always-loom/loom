@@ -2,6 +2,7 @@
 
 use crate::{
     dialogs,
+    directory_picker::{DirectoryAction, DirectoryPicker},
     file_picker::{FilePickerState, PickerAction, PickerItem},
     image_chip,
     input::InputBuffer,
@@ -22,8 +23,8 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use loom_core::{
-    BuiltinCommand, DecisionMode, DiscoveredModel, Invocable, InvocableKind, ModelMetadata,
-    ProviderChoice, SubmitKey, TuiConfig,
+    BuiltinCommand, DecisionMode, DirectoryListing, DiscoveredModel, Invocable, InvocableKind,
+    ModelMetadata, ProviderChoice, SubmitKey, TuiConfig,
 };
 use loom_protocol::{
     attachment::Attachment,
@@ -81,6 +82,17 @@ struct PendingQuestion {
     custom: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftAttachment {
+    File(PathBuf),
+    Image(usize),
+}
+
+struct AttachmentPicker {
+    items: Vec<DraftAttachment>,
+    dialog: dialogs::DialogState,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum AppAction {
     None,
@@ -101,6 +113,8 @@ pub enum AppAction {
     CopyText(String),
     PasteFromClipboard,
     PasteImage,
+    ManageAttachments,
+    RemoveAttachment(DraftAttachment),
     SwitchModel(String),
     SetDecisionMode(DecisionMode),
     AddModel,
@@ -110,8 +124,12 @@ pub enum AppAction {
         path: PathBuf,
         decision: Approval,
     },
+    BrowseDirectory {
+        path: PathBuf,
+        workspace: bool,
+    },
     ChangeDirectory {
-        path: String,
+        path: PathBuf,
         workspace: bool,
     },
     Quit,
@@ -119,6 +137,7 @@ pub enum AppAction {
 
 /// Command yang hanya ada di TUI dan tidak melewati `Core`.
 pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
+    ("attachments", "Review and remove draft attachments"),
     ("compact", "Summarize older conversation history"),
     ("copy", "Copy the last assistant response"),
     ("cd", "Change directory inside the current workspace"),
@@ -265,8 +284,7 @@ pub struct App {
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
     permissions_picker: Option<dialogs::DialogState>,
-    directory_picker: bool,
-    directory_picker_workspace: bool,
+    directory_picker: Option<DirectoryPicker>,
     session_picker: Option<SessionPickerState>,
     provider_dialog: Option<ProviderDialog>,
     provider_request_id: u64,
@@ -279,7 +297,9 @@ pub struct App {
     pending_question: Option<PendingQuestion>,
     tool_calls: HashMap<String, usize>,
     paste_buffer: PasteBuffer,
-    pending_attachments: Vec<Attachment>,
+    pending_attachments: Vec<Option<Attachment>>,
+    pasted_files: Vec<PathBuf>,
+    attachment_picker: Option<AttachmentPicker>,
     toast: Option<(String, bool, Instant)>,
     last_ctrl_c: Option<Instant>,
     copy_on_select: bool,
@@ -314,8 +334,7 @@ impl App {
             mcp_start_requested: false,
             model_picker: None,
             permissions_picker: None,
-            directory_picker: false,
-            directory_picker_workspace: false,
+            directory_picker: None,
             session_picker: None,
             provider_dialog: None,
             provider_request_id: 0,
@@ -329,6 +348,8 @@ impl App {
             tool_calls: HashMap::new(),
             paste_buffer: PasteBuffer::default(),
             pending_attachments: Vec::new(),
+            pasted_files: Vec::new(),
+            attachment_picker: None,
             toast: None,
             last_ctrl_c: None,
             copy_on_select: config.copy_on_select,
@@ -384,7 +405,13 @@ impl App {
                 return AppAction::Quit;
             }
             self.last_ctrl_c = Some(Instant::now());
+            if self.attachment_picker.take().is_some() && self.pending_approval.is_none() {
+                return AppAction::None;
+            }
             if self.permissions_picker.take().is_some() && self.pending_approval.is_none() {
+                return AppAction::None;
+            }
+            if self.directory_picker.take().is_some() && self.pending_approval.is_none() {
                 return AppAction::None;
             }
             if self.directory_approval.take().is_some() && self.pending_approval.is_none() {
@@ -513,6 +540,24 @@ impl App {
             return AppAction::None;
         }
 
+        if let Some(picker) = self.attachment_picker.as_mut() {
+            if let Some(action) = keymap::map_key(key, SubmitKey::default()) {
+                if matches!(action, KeyAction::Delete | KeyAction::Backspace) {
+                    return picker
+                        .items
+                        .get(picker.dialog.selected())
+                        .cloned()
+                        .map_or(AppAction::None, AppAction::RemoveAttachment);
+                }
+                if matches!(action, KeyAction::Submit | KeyAction::Newline)
+                    || picker.dialog.handle_key(action) == dialogs::DialogAction::Cancel
+                {
+                    self.attachment_picker = None;
+                }
+            }
+            return AppAction::None;
+        }
+
         if let Some(picker) = self.permissions_picker.as_mut() {
             if let Some(action) = keymap::map_key(key, SubmitKey::default()) {
                 match picker.handle_key(action) {
@@ -529,6 +574,25 @@ impl App {
             return AppAction::None;
         }
 
+        if let Some(picker) = self.directory_picker.as_mut() {
+            let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
+                return AppAction::None;
+            };
+            let workspace = picker.workspace;
+            return match picker.handle_key(action) {
+                DirectoryAction::Browse(path) => AppAction::BrowseDirectory { path, workspace },
+                DirectoryAction::Select(path) => {
+                    self.directory_picker = None;
+                    AppAction::ChangeDirectory { path, workspace }
+                }
+                DirectoryAction::Cancel => {
+                    self.directory_picker = None;
+                    AppAction::None
+                }
+                DirectoryAction::None => AppAction::None,
+            };
+        }
+
         if self.model_picker.is_some() || self.session_picker.is_some() {
             let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
                 return AppAction::None;
@@ -542,6 +606,17 @@ impl App {
 
         if self.busy {
             return AppAction::None;
+        }
+        if key.code == KeyCode::Char('a') && key.modifiers == KeyModifiers::ALT {
+            if let Some(picker) = self
+                .file_picker
+                .take()
+                .or_else(|| self.command_picker.take())
+            {
+                self.input.insert_text(picker.query());
+                self.reset_history_navigation();
+            }
+            return AppAction::ManageAttachments;
         }
         if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return AppAction::PasteFromClipboard;
@@ -762,11 +837,21 @@ impl App {
     }
 
     fn handle_picker_key(&mut self, action: KeyAction) -> AppAction {
-        let picker_action = self
-            .file_picker
-            .as_mut()
-            .map(|picker| picker.handle_key(action))
-            .unwrap_or(PickerAction::None);
+        let Some(picker) = self.file_picker.as_mut() else {
+            return AppAction::None;
+        };
+        let picker_action = match action {
+            KeyAction::Insert(character @ ('"' | '\'' | '\\'))
+                if character == '\\' || picker.query().is_empty() =>
+            {
+                self.input.insert_text(picker.query());
+                self.input.insert_char(character);
+                self.file_picker = None;
+                self.reset_history_navigation();
+                return AppAction::None;
+            }
+            _ => picker.handle_key(action),
+        };
         match picker_action {
             PickerAction::None => AppAction::None,
             PickerAction::Search(query) => AppAction::SearchFiles(query),
@@ -793,7 +878,10 @@ impl App {
             return AppAction::None;
         }
         if action == KeyAction::Submit
-            && matches!(picker.query(), "cd" | "dir" | "permissions" | "workspace")
+            && matches!(
+                picker.query(),
+                "attachments" | "cd" | "dir" | "permissions" | "workspace"
+            )
         {
             self.input.insert_text(picker.query());
             self.command_picker = None;
@@ -824,15 +912,6 @@ impl App {
             ModelPickerAction::None => AppAction::None,
             ModelPickerAction::Select(model) => {
                 self.model_picker = None;
-                if self.directory_picker {
-                    let workspace = self.directory_picker_workspace;
-                    self.directory_picker = false;
-                    return AppAction::ChangeDirectory {
-                        path: model,
-                        workspace,
-                    };
-                }
-                self.directory_picker = false;
                 if model == ADD_MODEL_ENTRY {
                     AppAction::AddModel
                 } else {
@@ -841,7 +920,6 @@ impl App {
             }
             ModelPickerAction::Cancel => {
                 self.model_picker = None;
-                self.directory_picker = false;
                 AppAction::None
             }
         }
@@ -882,7 +960,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
                     self.submit_key,
                     self.newline_shortcut(),
                     if self.submit_key == SubmitKey::Enter {
@@ -947,14 +1025,8 @@ impl App {
         self.directory_approval = Some((path, approval));
     }
 
-    pub fn open_directory_picker(&mut self, directories: Vec<String>, workspace: bool) {
-        if directories.is_empty() {
-            self.push_notice("No directories available to select.".into());
-            return;
-        }
-        self.directory_picker = true;
-        self.model_picker = Some(ModelPickerState::new(directories, ""));
-        self.directory_picker_workspace = workspace;
+    pub fn open_directory_picker(&mut self, listing: DirectoryListing, workspace: bool) {
+        self.directory_picker = Some(DirectoryPicker::new(listing, workspace));
     }
 
     pub fn open_session_picker(&mut self, sessions: Vec<loom_core::SessionSummary>) {
@@ -1073,6 +1145,8 @@ impl App {
         self.pending_approval = None;
         self.pending_question = None;
         self.pending_attachments.clear();
+        self.pasted_files.clear();
+        self.attachment_picker = None;
         self.selection = None;
         self.selection_anchor = None;
         self.busy = false;
@@ -1146,27 +1220,64 @@ impl App {
             data,
         };
         let label = image_chip::label(index, &attachment);
-        self.pending_attachments.push(attachment);
+        self.pending_attachments.push(Some(attachment));
         self.input.insert_text(&format!("{label} "));
         self.reset_history_navigation();
         self.show_toast(format!("{label} attached"), true);
     }
 
-    pub fn add_pasted_files(
-        &mut self,
-        text: &str,
-        attachments: Vec<Attachment>,
-        warnings: Vec<String>,
-    ) {
-        self.pending_attachments.extend(attachments);
+    pub fn add_pasted_files(&mut self, text: &str, paths: Vec<PathBuf>) {
+        self.pasted_files.extend(paths);
         self.insert_paste(text);
-        for warning in warnings {
-            self.attachment_warning(warning);
-        }
+    }
+
+    pub fn take_pasted_files(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.pasted_files)
     }
 
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
         std::mem::take(&mut self.pending_attachments)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    pub fn draft_text(&self) -> String {
+        self.paste_buffer.preview(&self.input.text())
+    }
+
+    pub fn replace_draft_text(&mut self, text: &str) {
+        self.paste_buffer = PasteBuffer::default();
+        self.input.set_text(text);
+        self.reset_history_navigation();
+    }
+
+    pub fn remove_draft_image(&mut self, index: usize) {
+        if let Some(attachment) = self
+            .pending_attachments
+            .get_mut(index)
+            .and_then(Option::take)
+        {
+            let label = image_chip::label(index + 1, &attachment);
+            let visible = self.input.text().replace(&label, "");
+            self.input.set_text(&visible);
+            self.reset_history_navigation();
+        }
+    }
+
+    pub fn open_attachment_picker(&mut self, files: Vec<PathBuf>) {
+        let selected = self
+            .attachment_picker
+            .as_ref()
+            .map_or(0, |picker| picker.dialog.selected());
+        let mut items: Vec<_> = files.into_iter().map(DraftAttachment::File).collect();
+        items.extend(self.pending_attachments.iter().enumerate().filter_map(
+            |(index, attachment)| attachment.as_ref().map(|_| DraftAttachment::Image(index)),
+        ));
+        self.attachment_picker = Some(AttachmentPicker {
+            dialog: dialogs::DialogState::new(items.len(), selected),
+            items,
+        });
     }
 
     pub fn last_assistant_text(&self) -> Option<String> {
@@ -1635,25 +1746,35 @@ impl App {
         }
         if let Some(picker) = &self.model_picker {
             let visible = picker.visible_models();
-            let (title, select_verb) = if self.directory_picker {
-                ("Directory", "open")
-            } else {
-                ("Model", "switch")
-            };
             let hint = if picker.query().is_empty() {
-                format!("Type to filter · ↑↓ select · Enter {select_verb} · Esc cancel")
+                "Type to filter · ↑↓ select · Enter switch · Esc cancel".to_owned()
             } else {
                 format!(
-                    "Filter: {} · ↑↓ select · Enter {select_verb} · Esc cancel",
+                    "Filter: {} · ↑↓ select · Enter switch · Esc cancel",
                     picker.query()
                 )
             };
             dialogs::render_list(
                 frame,
                 frame.area(),
-                title,
+                "Model",
                 &hint,
                 &visible,
+                picker.selected(),
+                &theme,
+            );
+        }
+        if let Some(picker) = self
+            .directory_picker
+            .as_ref()
+            .filter(|_| self.pending_approval.is_none() && self.pending_question.is_none())
+        {
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                &picker.title(),
+                &picker.hint(),
+                &picker.labels(),
                 picker.selected(),
                 &theme,
             );
@@ -1675,6 +1796,29 @@ impl App {
                 &hint,
                 &labels,
                 picker.selected(),
+                &theme,
+            );
+        }
+        if let Some(picker) = self
+            .attachment_picker
+            .as_ref()
+            .filter(|_| self.pending_approval.is_none() && self.pending_question.is_none())
+        {
+            let items: Vec<_> = picker
+                .items
+                .iter()
+                .map(|item| match item {
+                    DraftAttachment::File(path) => path.display().to_string(),
+                    DraftAttachment::Image(index) => format!("[Image #{}]", index + 1),
+                })
+                .collect();
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                "Draft attachments",
+                "↑↓ select · Delete remove · Enter/Esc close",
+                &items,
+                picker.dialog.selected(),
                 &theme,
             );
         }
@@ -2554,10 +2698,11 @@ mod tests {
         assert!(app.take_attachments().is_empty());
         assert!(app.input.text().is_empty());
         app.add_image_attachment(vec![1, 2, 3], true);
-        assert_eq!(app.input.text(), "@image-1.png ");
-        assert!(app.toast.as_ref().is_some_and(|(message, success, _)| {
-            message == "@image-1.png attached" && *success
-        }));
+        assert_eq!(app.input.text(), "[Image #1] ");
+        assert!(app
+            .toast
+            .as_ref()
+            .is_some_and(|(message, success, _)| { message == "[Image #1] attached" && *success }));
         assert_eq!(
             app.take_attachments(),
             [Attachment::Image {
@@ -2770,26 +2915,84 @@ mod tests {
     }
 
     #[test]
-    fn directory_picker_returns_selected_path_and_workspace_mode() {
+    fn directory_picker_browses_filters_and_selects_without_switching_early() {
         let mut app = App::new();
-        app.open_directory_picker(vec!["/work/project/src".into()], false);
-
+        let root = PathBuf::from("/work/project");
+        let nested = root.join("nested");
+        let base = || DirectoryListing {
+            directory: root.clone(),
+            parent: Some(PathBuf::from("/work")),
+            children: vec![root.join("docs"), nested.clone()],
+        };
+        app.open_directory_picker(base(), true);
+        type_text(&mut app, "nest");
         assert_eq!(
-            app.handle_key(key(KeyCode::Enter)),
-            AppAction::ChangeDirectory {
-                path: "/work/project/src".into(),
-                workspace: false,
+            app.handle_key(key(KeyCode::Right)),
+            AppAction::BrowseDirectory {
+                path: nested.clone(),
+                workspace: true
             }
         );
 
-        app.open_directory_picker(vec!["/work/other".into()], true);
+        app.open_directory_picker(
+            DirectoryListing {
+                directory: nested.clone(),
+                parent: Some(root.clone()),
+                children: vec![],
+            },
+            true,
+        );
+        assert_eq!(
+            app.handle_key(key(KeyCode::Left)),
+            AppAction::BrowseDirectory {
+                path: root,
+                workspace: true
+            }
+        );
         assert_eq!(
             app.handle_key(key(KeyCode::Enter)),
             AppAction::ChangeDirectory {
-                path: "/work/other".into(),
-                workspace: true,
+                path: nested,
+                workspace: true
             }
         );
+    }
+
+    #[test]
+    fn attachment_picker_removes_an_image_without_consuming_the_draft() {
+        let mut app = App::new();
+        app.insert_paste("Review @notes.txt ");
+        app.add_image_attachment(vec![1], true);
+        app.add_image_attachment(vec![2], true);
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT)),
+            AppAction::ManageAttachments,
+        );
+        app.open_attachment_picker(vec![PathBuf::from("/tmp/notes.txt")]);
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Delete)),
+            AppAction::RemoveAttachment(DraftAttachment::Image(0))
+        );
+        app.remove_draft_image(0);
+        assert!(app.draft_text().contains("@notes.txt"));
+        assert!(!app.draft_text().contains("[Image #1]"));
+        assert!(app.draft_text().contains("[Image #2]"));
+        assert_eq!(
+            app.take_attachments(),
+            [Attachment::Image {
+                mime: "image/png".into(),
+                data: vec![2],
+            }]
+        );
+    }
+
+    #[test]
+    fn enter_closes_an_empty_attachment_picker() {
+        let mut app = App::new();
+        app.open_attachment_picker(vec![]);
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), AppAction::None);
+        assert!(app.attachment_picker.is_none());
     }
 
     #[test]

@@ -9,54 +9,97 @@ use crate::os::PathStyle;
 /// Paths containing spaces must be quoted or use `\ ` to avoid ambiguity
 /// when multiple paths are pasted together.
 pub fn resolve_dropped(input: &str, style: PathStyle) -> Vec<PathBuf> {
-    tokenize(input)
-        .into_iter()
-        .map(|token| normalize_path(token, style))
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .collect()
+    let mut paths = Vec::new();
+    let mut remaining = input.trim_start();
+    while !remaining.is_empty() {
+        let Some((path, rest)) = dropped_path_prefix(remaining, style) else {
+            return Vec::new();
+        };
+        paths.push(path);
+        remaining = rest.trim_start();
+    }
+    paths
 }
 
-fn tokenize(input: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut characters = input.chars().peekable();
+/// Parse one pasted path and return the remaining input.
+pub fn dropped_path_prefix(input: &str, style: PathStyle) -> Option<(PathBuf, &str)> {
+    let input = input.trim_start();
+    let (path, remaining) = if input.starts_with(['"', '\'']) {
+        parse_quoted_path(input)?
+    } else {
+        parse_unquoted_path(input, char::is_whitespace)
+    };
+    if path.is_empty() || (!remaining.is_empty() && !remaining.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    Some((PathBuf::from(normalize_path(path, style)), remaining))
+}
 
-    while let Some(character) = characters.next() {
-        if character == '\\'
-            && characters
-                .peek()
-                .is_some_and(|next| next.is_whitespace() || *next == '"' || *next == '\'')
-        {
-            if let Some(escaped) = characters.next() {
-                current.push(escaped);
-            }
+/// Parse a quoted path, preserving Windows separators except when escaping the quote.
+pub fn parse_quoted_path(input: &str) -> Option<(String, &str)> {
+    let quote = input.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+    let mut path = String::new();
+    let mut slashes = 0usize;
+    for (index, ch) in input.char_indices().skip(1) {
+        if ch == '\\' {
+            slashes += 1;
             continue;
         }
-
-        if let Some(active_quote) = quote {
-            if character == active_quote {
-                quote = None;
-            } else {
-                current.push(character);
+        if ch == quote {
+            path.extend(std::iter::repeat_n('\\', slashes / 2));
+            if slashes.is_multiple_of(2) {
+                return Some((path, &input[index + quote.len_utf8()..]));
             }
-        } else if character == '"' || character == '\'' {
-            quote = Some(character);
-        } else if character.is_whitespace() {
-            push_token(&mut tokens, &mut current);
         } else {
-            current.push(character);
+            path.extend(std::iter::repeat_n('\\', slashes));
         }
+        slashes = 0;
+        path.push(ch);
     }
-    push_token(&mut tokens, &mut current);
-    tokens
+    None
 }
 
-fn push_token(tokens: &mut Vec<String>, current: &mut String) {
-    if !current.is_empty() {
-        tokens.push(std::mem::take(current));
+/// Encode a path for use inside double quotes.
+pub fn quote_path(path: &str) -> String {
+    let mut quoted = String::from("\"");
+    for segment in path.split_inclusive('"') {
+        if let Some(prefix) = segment.strip_suffix('"') {
+            quoted.push_str(prefix);
+            quoted.extend(std::iter::repeat_n('\\', trailing_backslashes(prefix) + 1));
+            quoted.push('"');
+        } else {
+            quoted.push_str(segment);
+        }
     }
+    quoted.extend(std::iter::repeat_n('\\', trailing_backslashes(path)));
+    quoted.push('"');
+    quoted
+}
+
+fn trailing_backslashes(text: &str) -> usize {
+    text.bytes().rev().take_while(|byte| *byte == b'\\').count()
+}
+
+pub fn parse_unquoted_path(input: &str, delimiter: impl Fn(char) -> bool) -> (String, &str) {
+    let mut path = String::new();
+    let mut chars = input.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        if delimiter(ch) {
+            return (path, &input[index..]);
+        }
+        if ch == '\\'
+            && chars
+                .peek()
+                .is_some_and(|(_, next)| next.is_whitespace() || matches!(next, '"' | '\''))
+        {
+            if let Some((_, escaped)) = chars.next() {
+                path.push(escaped);
+            }
+        } else {
+            path.push(ch);
+        }
+    }
+    (path, "")
 }
 
 fn normalize_path(mut path: String, style: PathStyle) -> String {
