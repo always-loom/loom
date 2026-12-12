@@ -328,17 +328,8 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
         for choice in choices {
             let delta = choice.get("delta").unwrap_or(&Value::Null);
             if let Some(content) = delta.get("content") {
-                if !content.is_null() && !content.is_string() {
-                    return Err(LoomError::Provider(
-                        "OpenAI content delta must be text".into(),
-                    ));
-                }
-                if let Some(text) = content.as_str() {
-                    if !text.is_empty() {
-                        events.push(StreamEvent::TextDelta {
-                            text: text.to_owned(),
-                        });
-                    }
+                if let Some(text) = content_text(content)? {
+                    events.push(StreamEvent::TextDelta { text });
                 }
             }
             if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
@@ -370,6 +361,29 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
         }
     }
     Ok(events)
+}
+
+fn content_text(content: &Value) -> Result<Option<String>> {
+    match content {
+        Value::Null => Ok(None),
+        Value::String(text) if !text.is_empty() => Ok(Some(text.clone())),
+        Value::String(_) => Ok(None),
+        Value::Array(parts) => {
+            let text = parts
+                .iter()
+                .filter(|part| {
+                    part.get("type")
+                        .and_then(Value::as_str)
+                        .is_none_or(|kind| kind == "text" || kind == "output_text")
+                })
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect::<String>();
+            Ok((!text.is_empty()).then_some(text))
+        }
+        _ => Err(LoomError::Provider(
+            "OpenAI content delta must be text or text parts".into(),
+        )),
+    }
 }
 
 fn read_u32(value: &Value, key: &str) -> u32 {
@@ -490,6 +504,13 @@ mod tests {
             ))
             .unwrap(),
             [StreamEvent::TextDelta { text: "hi".into() }]
+        );
+        assert_eq!(
+            parse_event(event(
+                r#"{"choices":[{"delta":{"content":[{"type":"text","text":"df "},{"type":"text","text":"-h"}]},"finish_reason":null}]}"#
+            ))
+            .unwrap(),
+            [StreamEvent::TextDelta { text: "df -h".into() }]
         );
         assert_eq!(
             parse_event(event(

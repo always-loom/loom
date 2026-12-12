@@ -25,7 +25,7 @@
 # submit_key = "enter"
 # paste_burst = "auto"
 # osc52 = "auto"
-# copy_on_select = false
+# copy_on_select = true
 
 # [sandbox]
 # policy = "workspace-write"

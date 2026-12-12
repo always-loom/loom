@@ -13,7 +13,11 @@ pub fn should_open_command_picker(previous: Option<char>) -> bool {
 }
 
 pub fn format_file_mention(path: &str) -> String {
-    format!("@{path} ")
+    if path.chars().any(char::is_whitespace) || path.contains('"') {
+        format!("@\"{}\" ", path.replace('"', "\\\""))
+    } else {
+        format!("@{path} ")
+    }
 }
 
 #[cfg(test)]
@@ -41,5 +45,9 @@ mod tests {
     #[test]
     fn formats_selected_path_as_a_file_mention() {
         assert_eq!(format_file_mention("src/main.rs"), "@src/main.rs ");
+        assert_eq!(
+            format_file_mention("configs/my custom.configx"),
+            "@\"configs/my custom.configx\" "
+        );
     }
 }

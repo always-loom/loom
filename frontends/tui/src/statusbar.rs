@@ -65,7 +65,7 @@ impl StatusBar {
             ));
         }
         let hints = if self.activity == Activity::WaitingForApproval {
-            "  y allow · s allow for session · n deny"
+            "  ↑↓ choose · Enter confirm · Esc deny"
         } else {
             "  Enter send · ↑/↓ scroll · Ctrl+C interrupt · Esc quit"
         };

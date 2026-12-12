@@ -73,6 +73,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - `loom` tanpa subcommand membuka TUI. Subcommand seperti `loom config` tetap tersedia dari binary yang sama.
 - [x] **2.2 input** *(implementasi lokal selesai; menunggu CI native 3 OS)*: editor multi-baris, riwayat, `@` picker
       (`workspace/file_index`, fuzzy), `!cmd` melalui jalur agent permission/sandbox, slash commands.
+  - `/cd` dan `/dir` mengganti direktori kerja di dalam workspace; `/workspace <path>` mengganti root dan sesi.
   - Bawaan editor memakai `Enter` untuk mengirim dan `Shift+Enter` untuk menambah baris, dengan cadangan `Alt+Enter`.
 - [x] **2.3 copy/paste** *(implementasi lokal; menunggu CI native tiga OS dan uji manual §10)* (WAJIB baca `docs/KEYBINDINGS.md`; desain sudah mempertimbangkan Windows tanpa `Event::Paste`):
   - [x] 2.3a `InputNormalizer` murni: filter `Press/Repeat`, bracketed paste (Linux/macOS), deteksi paste-burst (Windows dan
@@ -81,7 +82,8 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - [x] 2.3c `clipboard`: backend native (arboard) + OSC 52 dengan allowlist dari env + rantai fallback + toast hasil;
         `Ctrl+C` salin/interupsi/keluar 2x; `/copy`. *Selesai bila*: tes rantai fallback dengan backend palsu.
   - [x] 2.3d `paste`: placeholder `[Pasted ~N lines]`, `Ctrl+V` membaca clipboard (file list → gambar → teks), `platform::paths`
-        menjadi `@path`. *Selesai bila*: tes per `PathStyle`.
+        menjadi `@path`; file list native boleh menunjuk workspace lain dan diproses sebagai lampiran terbatas ukuran.
+        *Selesai bila*: tes per `PathStyle` dan file eksplisit luar workspace.
   - [x] 2.3e gambar: `Alt+V`, `/paste-image`, pipeline RGBA→PNG→resize, peringatan kapabilitas model.
   - [x] 2.3f `/doctor` melaporkan kapabilitas terminal/clipboard/sandbox.
   - [ ] 2.3g **uji manual** di macOS, Windows, Linux, SSH, tmux (daftar di `docs/KEYBINDINGS.md` §10) — dijalankan manusia;

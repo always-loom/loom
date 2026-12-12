@@ -287,6 +287,14 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
         .await
         .unwrap();
 
+    let output = next_event(&mut events, |event| {
+        matches!(event, Event::ToolOutput { .. })
+    })
+    .await;
+    assert!(matches!(
+        output,
+        Event::ToolOutput { text, .. } if text.contains("answer.txt")
+    ));
     next_event(&mut events, |event| {
         matches!(event, Event::ToolCallEnd { ok: true, .. })
     })

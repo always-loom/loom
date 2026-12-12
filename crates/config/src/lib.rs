@@ -638,7 +638,7 @@ impl Default for TuiConfig {
         Self {
             paste_burst: PasteBurstMode::Auto,
             osc52: Osc52Mode::Auto,
-            copy_on_select: false,
+            copy_on_select: true,
             submit_key: keybinds::SubmitKey::default(),
         }
     }

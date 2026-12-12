@@ -3,7 +3,8 @@
 Status: implementasi lokal tersedia; **CI native tiga OS dan checklist manual §10 belum dijalankan**.
 Yang bertanda **[verifikasi manual]** berasal dari pengetahuan umum dan harus dicoba langsung di terminalnya.
 Implementasi menggunakan `loom-clipboard` untuk normalisasi, seleksi, resolusi path, clipboard native/OSC 52,
-dan normalisasi gambar. TUI mengaktifkan bracketed paste di Linux/macOS, mouse capture, serta burst detection
+dan normalisasi gambar. Semua ekstensi file yang lolos kebijakan workspace menjadi mention `@path`; ekstensi
+tak dikenal tetap diteruskan sebagai referensi file untuk diperiksa agent. TUI mengaktifkan bracketed paste di Linux/macOS, mouse capture, serta burst detection
 di Windows/fallback. Clipboard file list hanya menjadi mention bila seluruh path adalah file di dalam workspace.
 
 Konfigurasi opsional:
@@ -12,7 +13,7 @@ Konfigurasi opsional:
 [tui]
 paste_burst = "auto" # auto | off
 osc52 = "auto"       # auto | always | never
-copy_on_select = false
+copy_on_select = true
 ```
 
 ## 1. Masalah yang harus diselesaikan
@@ -89,19 +90,23 @@ diperluas saat dikirim. Menghapus placeholder = menghapus paste.
 ## 5. Gambar
 
 - Jalur: `Ctrl+V` bila clipboard berisi gambar, `Alt+V`, dan perintah `/paste-image` (**jalur paling andal lintas terminal**).
-  `@path` selalu bisa dipakai. Di macOS Terminal.app `Alt+V` bisa tidak sampai **[verifikasi manual]**, jadi `/paste-image` yang utama di sana.
-- Pipeline: clipboard RGBA → PNG (crate `image`) → batasi/resize (`attachments::image_resize`, `limits`) → chip `[Image #n]`.
+`@path` selalu bisa dipakai. Di macOS Terminal.app `Alt+V` bisa tidak sampai **[verifikasi manual]**, jadi `/paste-image` yang utama di sana.
+- Pipeline: clipboard RGBA → PNG (crate `image`) → batasi/resize (`attachments::image_resize`, `limits`) → input chip `@image-n.png`.
 - Linux: arboard butuh dukungan Wayland yang diaktifkan lewat feature bila sesi Wayland (periksa dokumentasi arboard);
   headless/SSH tidak punya clipboard → pesan jelas, arahkan ke `@path`. macOS dan Windows: native.
 - Model tanpa dukungan gambar (`provider::capabilities`) → peringatan + tawarkan abaikan/OCR.
 
 ## 6. Path dari paste atau drag-drop
 
-Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Fungsi murni
+Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Paste clipboard native
+memasukkan daftar file sebagai mention `@path` untuk semua ekstensi, termasuk ekstensi kustom; path ber-spasi
+dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. File pilihan dibaca sebagai
+lampiran langsung dengan batas 10 MiB per file; ini tidak membuka akses shell/tool ke luar workspace. Fungsi murni
 `platform::paths::resolve_dropped(input, PathStyle, cwd, home) -> Vec<Candidate>` menangani:
 kutip tunggal/ganda, spasi ter-escape (`\ `), banyak path (per baris atau berkutip), `file://` + percent-decoding,
 `~`, path relatif ke cwd, `C:\...` dan UNC `\\server\share` (spasi dan kutip), `\\?\`.
-Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; jika tidak, tetap teks asli.
+Path yang diketik atau di-drag menjadi `@path` hanya bila file ada di dalam workspace; jika tidak, tetap teks asli.
+File dari daftar clipboard native disertakan karena pengguna memilih file secara eksplisit.
 
 ## 7. Copy
 
@@ -110,7 +115,8 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 - Model seleksi: sel layar → rentang teks sumber (hormati wrap dan lebar karakter lebar/emoji; jangan ikut menyalin border/gutter);
   klik 2x = kata, 3x = baris; drag ke tepi = scroll otomatis.
 - `Ctrl+C`: ada seleksi → salin dan hapus seleksi; tanpa seleksi → interupsi (`Op::Interrupt`); tekan 2x berturut → keluar.
-- `/copy` menyalin balasan terakhir (jalur andal tanpa seleksi). Opsi `tui.copy_on_select` (default false).
+- Seleksi mouse otomatis menyalin teks (`tui.copy_on_select`, default true); set false untuk menonaktifkan.
+- `/copy` menyalin balasan terakhir (jalur andal tanpa seleksi).
 - **Backend, berurutan:**
   1. Native (arboard) bila sesi lokal dan clipboard tersedia.
   2. OSC 52 bila SSH/headless/tmux **dan** terminal ada di allowlist (deteksi `WT_SESSION`, `TERM_PROGRAM` ∈ {iTerm.app, WezTerm, ghostty, vscode},
@@ -133,6 +139,8 @@ Menjadi `@path` **hanya** bila file ada dan lolos kebijakan workspace/sandbox; j
 | Pilih kata / baris | klik 2x / 3x | |
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
 | Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
+| Direktori | `/cd <path>` atau `/dir <path>` | pindah ke subdirektori workspace aktif; tanpa argumen tampilkan root aktif |
+| Workspace | `/workspace <path>` | pindah workspace dan mulai sesi baru dengan model aktif |
 | Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
 | Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |

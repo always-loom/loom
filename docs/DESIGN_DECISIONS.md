@@ -345,3 +345,19 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 `Op::QuestionResponse`. Runtime menunggu jawaban melalui broker terpisah dari
 approval tool. Pembatalan turn mengakhiri penantian tanpa jawaban. Pemisahan
 ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.
+
+50. **11 Des 2026 — Model baru mengaktifkan tool secara default.** Metadata discovery provider
+    tidak selalu mencerminkan dukungan tool pada route aktual, sehingga tidak boleh otomatis
+    menonaktifkannya. Pengguna tetap dapat menulis `supports_tools = false` secara eksplisit.
+
+51. **11 Des 2026 — Progress tool TUI digabung per pemanggilan dan dapat di-expand.** Output tool
+    otomatis dikirim sebagai event agar pengguna bisa memeriksa hasilnya tanpa menambahkannya ke
+    pesan percakapan model. Label role dan progress memakai gaya muted agar isi chat tetap utama.
+
+52. **12 Des 2026 — TUI memakai warna netral untuk teks, folder hijau, dan file biru bergaris bawah.**
+    OpenAI-compatible adapter juga menggabungkan text parts dalam `delta.content`; provider yang
+    mengirim bentuk array tidak lagi memutus respons dengan error.
+
+53. **12 Des 2026 — Modal TUI memakai frame dan navigasi pilihan yang konsisten.** Approval
+    menampilkan allow once, allow for session, dan deny. Deny menjadi pilihan awal; shortcut
+    `y`/`s`/`n` tetap tersedia, Escape menolak, dan Page Up/Down menggulir diff.

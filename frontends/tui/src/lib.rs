@@ -238,6 +238,7 @@ async fn dispatch_input_actions(
                 } else {
                     let text = core.resolve_pasted_paths(&text).unwrap_or(text);
                     app.insert_paste(&text);
+                    app.clipboard_result("Pasted clipboard text.".into(), true);
                 }
             }
             InputAction::Mouse(mouse) => {
@@ -275,7 +276,7 @@ async fn dispatch_action(
             // Command khusus TUI menang atas builtin/tool/MCP/skill (custom
             // command tetap di atasnya), jadi diperiksa sebelum `Core`.
             if let Some(name) = app::tui_command_name(&input, &core.command_names()) {
-                return run_tui_command(name, app, core, session).await;
+                return run_tui_command(name, &input, app, core, session, events).await;
             }
             let command = match core.resolve_input(&input) {
                 Ok(command) => command,
@@ -402,7 +403,15 @@ async fn dispatch_action(
                     if let Some(tui) =
                         app::tui_command_name(&format!("/{name}"), &core.command_names())
                     {
-                        return run_tui_command(tui, app, core, session).await;
+                        return run_tui_command(
+                            tui,
+                            &format!("/{name}"),
+                            app,
+                            core,
+                            session,
+                            events,
+                        )
+                        .await;
                     }
                     let custom = core.command_names();
                     if custom.is_empty() {
@@ -562,11 +571,58 @@ async fn dispatch_action(
 /// `TUI_COMMANDS` dan bukan custom command.
 async fn run_tui_command(
     command: &str,
+    input: &str,
     app: &mut App,
-    core: &loom_core::Core,
+    core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
 ) -> Result<()> {
     match command {
+        "cd" | "dir" | "workspace" => {
+            let argument = input
+                .split_once(char::is_whitespace)
+                .map(|(_, argument)| argument.trim().trim_matches(['"', '\'']))
+                .unwrap_or_default();
+            if argument.is_empty() {
+                if command == "workspace" {
+                    app.push_notice("Usage: /workspace <directory>".into());
+                } else {
+                    app.push_notice(format!(
+                        "Current directory: {}",
+                        core.workspace_root().display()
+                    ));
+                }
+                return Ok(());
+            }
+            let requested = std::path::Path::new(argument);
+            let candidate = if requested.is_absolute() {
+                requested.to_path_buf()
+            } else {
+                core.workspace_root().join(requested)
+            };
+            let target = match std::fs::canonicalize(&candidate) {
+                Ok(path) if path.is_dir() => path,
+                Ok(_) => {
+                    app.input_error(format!("Not a directory: {}", candidate.display()));
+                    return Ok(());
+                }
+                Err(error) => {
+                    app.input_error(format!(
+                        "Cannot open directory {}: {error}",
+                        candidate.display()
+                    ));
+                    return Ok(());
+                }
+            };
+            if command != "workspace" && !target.starts_with(core.workspace_root()) {
+                app.input_error("/cd and /dir must stay inside the current workspace; use /workspace to switch roots.".into());
+                return Ok(());
+            }
+            match switch_workspace(target, app, core, session, events).await {
+                Ok(()) => {}
+                Err(error) => app.input_error(format!("Could not switch workspace: {error}")),
+            }
+        }
         "compact" => {
             session.handle().submit(Op::Compact).await?;
         }
@@ -730,6 +786,25 @@ async fn switch_model(
         }
         Err(error) => app.input_error(format!("Could not switch model: {error}")),
     }
+    Ok(())
+}
+
+async fn switch_workspace(
+    target: std::path::PathBuf,
+    app: &mut App,
+    core: &mut loom_core::Core,
+    session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+) -> Result<()> {
+    let model = session.model_id().to_owned();
+    let next_core = CoreBuilder::discover_at(&target)?.build()?;
+    let next_session = next_core.new_session(Some(model)).await?;
+    let next_events = next_session.handle().subscribe();
+    session.handle().submit(Op::Shutdown).await?;
+    *core = next_core;
+    *session = next_session;
+    *events = next_events;
+    app.workspace_switched(core.workspace_root());
     Ok(())
 }
 

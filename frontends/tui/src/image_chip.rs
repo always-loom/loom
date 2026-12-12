@@ -4,7 +4,7 @@ use loom_protocol::attachment::Attachment;
 
 pub fn label(index: usize, attachment: &Attachment) -> String {
     let kind = match attachment {
-        Attachment::Image { .. } => "Image",
+        Attachment::Image { .. } => return format!("@image-{index}.png"),
         Attachment::Document { .. } => "Document",
         Attachment::Text { .. } => "Text",
         Attachment::File { .. } => "File",
@@ -26,7 +26,7 @@ mod tests {
                     data: vec![1],
                 }
             ),
-            "[Image #1]"
+            "@image-1.png"
         );
         assert_eq!(
             label(

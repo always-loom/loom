@@ -73,6 +73,25 @@ pub fn resolve_workspace_file_paths(
         .collect()
 }
 
+/// Resolve exact file paths supplied by the native clipboard, including paths outside workspace.
+pub fn resolve_explicit_file_paths(
+    candidates: impl IntoIterator<Item = PathBuf>,
+    base: &Path,
+) -> Option<Vec<PathBuf>> {
+    candidates
+        .into_iter()
+        .map(|path| {
+            let candidate = if path.is_absolute() {
+                path
+            } else {
+                base.join(path)
+            };
+            let canonical = fs::canonicalize(candidate).ok()?;
+            canonical.is_file().then_some(canonical)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +127,24 @@ mod tests {
         let paths =
             resolve_workspace_paths(r#""file name.txt""#, &temp.0, PathStyle::Unix).unwrap();
         assert_eq!(paths, [PathBuf::from("file name.txt")]);
+    }
+
+    #[test]
+    fn resolves_custom_extension_files_as_paste_candidates() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("payload.customext"), b"opaque data").unwrap();
+        let paths = resolve_workspace_paths("payload.customext", &temp.0, PathStyle::Unix).unwrap();
+        assert_eq!(paths, [PathBuf::from("payload.customext")]);
+    }
+
+    #[test]
+    fn explicit_clipboard_files_can_come_from_another_workspace() {
+        let workspace = TempDir::new();
+        let external = TempDir::new();
+        let file = external.0.join("outside.customext");
+        fs::write(&file, b"opaque").unwrap();
+        let paths = resolve_explicit_file_paths([file.clone()], &workspace.0).unwrap();
+        assert_eq!(paths, [fs::canonicalize(file).unwrap()]);
     }
 
     #[test]

@@ -56,5 +56,9 @@ mod tests {
             detect(Path::new("archive.bin")),
             AttachmentKind::Unsupported
         );
+        assert_eq!(
+            detect(Path::new("design.customext")),
+            AttachmentKind::Unsupported
+        );
     }
 }

@@ -111,6 +111,11 @@ pub struct Core {
 pub enum ClipboardPaste {
     Text(String),
     Image(Vec<u8>),
+    Files {
+        text: String,
+        attachments: Vec<Attachment>,
+        warnings: Vec<String>,
+    },
 }
 
 /// One saved session shown by the session picker.
@@ -378,24 +383,77 @@ impl Core {
         save_copy_to_directory(&self.workspace_root, text)
     }
 
-    pub fn paste_from_clipboard(&self) -> Result<ClipboardPaste> {
+    pub fn paste_from_clipboard(&self, session: &CoreSession) -> Result<ClipboardPaste> {
         let mut clipboard = self
             .clipboard
             .lock()
             .map_err(|_| LoomError::Internal("clipboard lock is poisoned".into()))?;
         match paste_with_fallback(&mut *clipboard).map_err(LoomError::Internal)? {
             ClipboardContent::Files(paths) => {
-                let paths = loom_clipboard::paste::resolve_workspace_file_paths(
-                    paths,
-                    &self.workspace_root,
-                )
-                .ok_or_else(|| {
-                    LoomError::Internal(
-                        "clipboard file paths must refer to existing files inside the workspace"
-                            .into(),
-                    )
-                })?;
-                Ok(ClipboardPaste::Text(self.format_path_mentions(paths)))
+                let paths =
+                    loom_clipboard::paste::resolve_explicit_file_paths(paths, &self.workspace_root)
+                        .ok_or_else(|| {
+                            LoomError::Internal(
+                                "clipboard file paths must refer to existing files".into(),
+                            )
+                        })?;
+                let text = self.format_path_mentions(paths.clone());
+                let capabilities = session.route.capabilities();
+                let limits = AttachmentLimits::default();
+                let mut attachments = Vec::new();
+                let mut warnings = Vec::new();
+                for path in paths {
+                    match loom_attachments::prepare_explicit_file(&path, &limits) {
+                        Ok(prepared) => {
+                            let attachment = match prepared {
+                                PreparedAttachment::Reference { path } => {
+                                    let filename = path
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "attachment".into());
+                                    let bytes = fs::read(&path).map_err(|error| {
+                                        LoomError::Internal(format!(
+                                            "could not read pasted file '{}': {error}",
+                                            path.display()
+                                        ))
+                                    })?;
+                                    let sample = bytes
+                                        .iter()
+                                        .take(32_768)
+                                        .map(|byte| format!("{byte:02x}"))
+                                        .collect::<String>();
+                                    Attachment::Text {
+                                        filename,
+                                        content: format!(
+                                            "Hex data ({} bytes; first {} bytes encoded): {sample}",
+                                            bytes.len(),
+                                            bytes.len().min(32_768)
+                                        ),
+                                    }
+                                }
+                                prepared => map_prepared_attachment(prepared, capabilities.pdf),
+                            };
+                            if matches!(attachment, Attachment::Image { .. })
+                                && !capabilities.images
+                            {
+                                warnings.push(format!(
+                                    "Skipped attachment {}: the active model does not accept images",
+                                    path.display()
+                                ));
+                            } else {
+                                attachments.push(attachment);
+                            }
+                        }
+                        Err(error) => {
+                            warnings.push(format!("Skipped attachment {}: {error}", path.display()))
+                        }
+                    }
+                }
+                Ok(ClipboardPaste::Files {
+                    text,
+                    attachments,
+                    warnings,
+                })
             }
             ClipboardContent::Image(image) => encode_resized_png(image, 2048)
                 .map(ClipboardPaste::Image)
@@ -1263,6 +1321,30 @@ impl CoreBuilder {
         let workspace_root = std::env::current_dir().map_err(|error| {
             LoomError::Config(format!("working directory is unavailable: {error}"))
         })?;
+        Self::discover_at_with_environment(workspace_root, environment)
+    }
+
+    /// Load configuration for a selected workspace path.
+    pub fn discover_at(workspace_root: impl Into<PathBuf>) -> Result<Self> {
+        Self::discover_at_with_environment(workspace_root, std::env::vars().collect())
+    }
+
+    fn discover_at_with_environment(
+        workspace_root: impl Into<PathBuf>,
+        environment: Environment,
+    ) -> Result<Self> {
+        let workspace_root = workspace_root.into();
+        let workspace_root = fs::canonicalize(&workspace_root).map_err(|error| {
+            LoomError::Config(format!(
+                "workspace {} could not be opened: {error}",
+                workspace_root.display()
+            ))
+        })?;
+        if !workspace_root.is_dir() {
+            return Err(LoomError::Config(
+                "workspace path is not a directory".into(),
+            ));
+        }
         let config_paths = ConfigPaths::discover(&environment, Some(&workspace_root))?;
         let config = ConfigLoader::new(config_paths.clone()).load_with_env(&environment)?;
         let data_home = Os::current().and_then(|os| loom_home(os, &environment));

@@ -77,16 +77,26 @@ fn inline_spans(line: &str, base: Style, theme: &Theme) -> Vec<Span<'static>> {
             let content_start = cursor + marker.len();
             if let Some(relative_end) = line[content_start..].find(marker) {
                 if !plain.is_empty() {
-                    spans.push(Span::styled(std::mem::take(&mut plain), base));
+                    append_text_spans(&mut spans, &plain, base, theme);
+                    plain.clear();
                 }
                 let content_end = content_start + relative_end;
                 let content = &line[content_start..content_end];
-                let style = match marker {
-                    "`" => theme.code,
-                    "**" => base.add_modifier(Modifier::BOLD),
-                    _ => base.add_modifier(Modifier::ITALIC),
-                };
-                spans.push(Span::styled(content.to_owned(), style));
+                match marker {
+                    "`" => append_text_spans(&mut spans, content, theme.code, theme),
+                    "**" => append_text_spans(
+                        &mut spans,
+                        content,
+                        base.add_modifier(Modifier::BOLD),
+                        theme,
+                    ),
+                    _ => append_text_spans(
+                        &mut spans,
+                        content,
+                        base.add_modifier(Modifier::ITALIC),
+                        theme,
+                    ),
+                }
                 cursor = content_end + marker.len();
                 continue;
             }
@@ -102,12 +112,75 @@ fn inline_spans(line: &str, base: Style, theme: &Theme) -> Vec<Span<'static>> {
     }
 
     if !plain.is_empty() {
-        spans.push(Span::styled(plain, base));
+        append_text_spans(&mut spans, &plain, base, theme);
     }
     if spans.is_empty() {
         spans.push(Span::styled(String::new(), base));
     }
     spans
+}
+
+fn append_text_spans(spans: &mut Vec<Span<'static>>, text: &str, base: Style, theme: &Theme) {
+    for segment in text.split_inclusive(char::is_whitespace) {
+        let word_end = segment.find(char::is_whitespace).unwrap_or(segment.len());
+        let (word, whitespace) = segment.split_at(word_end);
+        let prefix_len = word.len() - word.trim_start_matches(is_path_prefix_punctuation).len();
+        let (prefix, candidate) = word.split_at(prefix_len);
+        let path_len = candidate.trim_end_matches(is_path_suffix_punctuation).len();
+        let (path, suffix) = candidate.split_at(path_len);
+
+        if !prefix.is_empty() {
+            spans.push(Span::styled(prefix.to_owned(), base));
+        }
+        if let Some(style) = path_style(path, theme) {
+            spans.push(Span::styled(path.to_owned(), style));
+        } else if !path.is_empty() {
+            spans.push(Span::styled(path.to_owned(), base));
+        }
+        if !suffix.is_empty() {
+            spans.push(Span::styled(suffix.to_owned(), base));
+        }
+        if !whitespace.is_empty() {
+            spans.push(Span::styled(whitespace.to_owned(), base));
+        }
+    }
+}
+
+fn path_style(token: &str, theme: &Theme) -> Option<Style> {
+    if token.is_empty() || token.contains('@') || token.contains("://") {
+        return None;
+    }
+    if matches!(token, "." | "..") || token.ends_with('/') || token.ends_with('\\') {
+        return Some(theme.path_directory);
+    }
+
+    let has_separator = token.contains('/') || token.contains('\\');
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let has_extension = name
+        .strip_prefix('.')
+        .filter(|name| !name.contains('.'))
+        .is_some()
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(base, extension)| !base.is_empty() && !extension.is_empty());
+    if has_extension {
+        Some(theme.path_file)
+    } else if has_separator {
+        Some(theme.path_directory)
+    } else {
+        None
+    }
+}
+
+fn is_path_prefix_punctuation(character: char) -> bool {
+    matches!(character, '(' | '[' | '{' | '<' | '"' | '\'')
+}
+
+fn is_path_suffix_punctuation(character: char) -> bool {
+    matches!(
+        character,
+        ')' | ']' | '}' | '>' | '"' | '\'' | ',' | '.' | ':' | ';' | '!' | '?'
+    )
 }
 
 #[cfg(test)]
@@ -128,7 +201,7 @@ mod tests {
         assert!(lines[1]
             .spans
             .iter()
-            .any(|span| span.content == "code" && span.style.fg == Some(Color::LightYellow)));
+            .any(|span| span.content == "code" && span.style.fg == Some(Color::Gray)));
     }
 
     #[test]
@@ -139,5 +212,24 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].spans[0].content, "let answer = 42;");
         assert_eq!(lines[0].spans[0].style, theme.code);
+    }
+
+    #[test]
+    fn styles_directory_and_file_paths() {
+        let theme = Theme::default();
+        let lines = render_markdown(
+            "Open crates/agent, then edit `src/main.rs`.",
+            theme.assistant,
+            &theme,
+        );
+
+        assert!(lines[0]
+            .spans
+            .iter()
+            .any(|span| span.content == "crates/agent" && span.style == theme.path_directory));
+        assert!(lines[0]
+            .spans
+            .iter()
+            .any(|span| { span.content == "src/main.rs" && span.style == theme.path_file }));
     }
 }

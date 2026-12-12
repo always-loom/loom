@@ -49,6 +49,29 @@ pub fn prepare_file(
     limits: &limits::AttachmentLimits,
 ) -> Result<PreparedAttachment> {
     let path = path_resolver::resolve_workspace_file(workspace_root, path)?;
+    prepare_resolved_file(path, limits)
+}
+
+/// Siapkan file yang path pastinya dipilih pengguna.
+pub fn prepare_explicit_file(
+    path: impl AsRef<std::path::Path>,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
+    let path = std::fs::canonicalize(path.as_ref())
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.as_ref().display())))?;
+    if !path.is_file() {
+        return Err(AttachmentError::Path(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    prepare_resolved_file(path, limits)
+}
+
+fn prepare_resolved_file(
+    path: PathBuf,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
     let metadata = std::fs::metadata(&path)
         .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
     limits.validate_file_size(metadata.len())?;
@@ -152,5 +175,59 @@ pub mod text {
             );
             assert!(extract_text(&[0xff], 10).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn preserves_custom_extension_as_a_file_reference() {
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "loom-custom-attachment-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("sample.customext");
+        fs::write(&file, b"custom format").unwrap();
+
+        let prepared = prepare_file(&file, &root, &limits::AttachmentLimits::default()).unwrap();
+        assert_eq!(
+            prepared,
+            PreparedAttachment::Reference {
+                path: fs::canonicalize(&file).unwrap(),
+            }
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_file_preparation_accepts_selected_files_outside_workspace() {
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "loom-explicit-attachment-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("external.txt");
+        fs::write(&file, b"selected text").unwrap();
+        let prepared = prepare_explicit_file(&file, &limits::AttachmentLimits::default()).unwrap();
+        assert_eq!(
+            prepared,
+            PreparedAttachment::Text {
+                filename: "external.txt".into(),
+                content: "selected text".into(),
+            }
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

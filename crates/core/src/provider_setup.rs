@@ -373,7 +373,9 @@ pub fn metadata_from_discovered(model: &DiscoveredModel) -> ModelMetadata {
         max_output: model.max_output,
         supports_images: model.supports_images,
         supports_pdf: model.supports_pdf,
-        supports_tools: model.supports_tools,
+        // Discovery gateway kerap tidak mencantumkan tool support secara andal.
+        // Model baru memakai default config (true); pengguna tetap bisa mematikan lewat TOML.
+        supports_tools: None,
     }
 }
 
@@ -899,6 +901,18 @@ mod tests {
             Mutex,
         },
     };
+
+    #[test]
+    fn discovered_tool_support_uses_enabled_default() {
+        let metadata = metadata_from_discovered(&DiscoveredModel {
+            id: "solar-mini4".into(),
+            supports_tools: Some(false),
+            ..DiscoveredModel::default()
+        });
+
+        assert_eq!(metadata.supports_tools, None);
+        assert!(loom_config::ModelConfig::default().supports_tools);
+    }
 
     struct TempDir(PathBuf);
 

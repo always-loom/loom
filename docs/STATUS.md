@@ -1,6 +1,6 @@
 # Status proyek
 
-Terakhir diperbarui: 11 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 12 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
@@ -9,6 +9,11 @@ serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`,
 `/export`, dan `/diff` sudah tersedia. Discovery mendeteksi metadata model, mengikuti
 paginasi, dan mendukung `custom-anthropic`. Judul sesi otomatis diisi dari pesan pertama;
 `evals/` sudah lulus terhadap 9router lokal (`nous/upstage/solar-mini4:free`).
+Model yang baru ditambahkan memakai `supports_tools = true` secara default; discovery provider tidak lagi mematikan tool secara otomatis.
+
+TUI mendukung `/cd` dan `/dir` untuk subdirektori workspace aktif, serta `/workspace <path>` untuk pindah root.
+Paste daftar file clipboard dapat melampirkan file pilihan dari workspace lain dengan batas 10 MiB per file;
+izin shell dan tool tetap terikat ke root workspace.
 
 ## Perbaikan major audit deployment
 
@@ -59,7 +64,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent`, `RunTool`/`StartMcp`/`ToolOutput`/`McpStartFinished` | 4 |
 | Runtime sesi | `crates/runtime` | `spawn_session`, antrean input, `Interrupt`, `ApprovalBroker`, `EventSink`, antrean tool langsung dan start MCP | 9 |
 | Katalog model | `crates/models` | `Catalog`, `ModelInfo`, `Catalog::from_config`, `estimate_tokens` (bobot tanda baca + media), `should_compact`, `cost_usd` | 6 |
-| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible, parser SSE, HTTP error mapping, retry, discovery daftar model + metadata & paginasi | 52 |
+| Provider LLM | `crates/provider` | trait streaming, mock, capabilities, registry, Anthropic Messages (termasuk dokumen inline), OpenAI-compatible termasuk text parts dalam `delta.content`, parser SSE, HTTP error mapping, retry, discovery daftar model + metadata & paginasi | 52 |
 | Router model/provider | `crates/provider/src/router.rs`, `crates/config`, `crates/core`, TUI | resolusi ID model, adapter sesuai provider, penggunaan ulang adapter, rute yang konsisten untuk sesi baru, switch, resume, dan lampiran | 4 baru |
 | Fallback provider | `crates/provider/src/fallback.rs`, `crates/config`, `crates/agent`, `crates/core`, CLI/TUI | daftar model cadangan, fallback sebelum event pertama, guard per tujuan, laporan perpindahan, dan usage per model | 7 baru |
 | Prompt caching | `crates/provider/src/cache.rs`, adapter Anthropic dan OpenAI, `crates/config`, TUI | pengaturan per provider, cache otomatis Anthropic, statistik cache streaming, serta penghitung baca dan tulis di TUI | 5 baru |
@@ -68,7 +73,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Fondasi lintas OS | `crates/platform` | tipe OS/path/shell, direktori dari env, pemilihan dan quoting shell, deteksi terminal, parsing path drag-drop, antarmuka kill pohon proses, resolver executable/PATHEXT | 22 |
 | Parser input | `crates/commands/src/builtin.rs` | klasifikasi task, permintaan shell `!cmd`, dan slash command bawaan | 1 |
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.loomignore` | 6 |
-| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, impor JSON `mcpServers`, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`) | 54 |
+| Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, impor JSON `mcpServers`, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`); model baru default mengaktifkan tools | 54 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
 | Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
@@ -91,7 +96,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
 | CLI | `frontends/cli` | `loom` membuka TUI, `setup`, `provider add|list|test|remove`, `model list|default|remove`, `config --schema`, `export`, `diff`, `usage`, `resume [--search]`, `exec`, `config`, `auth`, dan subcommand administrasi | 21 |
 | Exec | `frontends/exec` | `loom-exec` dan `loom exec` memakai runner bersama, prompt dari argumen atau stdin UTF-8, keluaran teks/JSON/stream-JSON | 4 |
-| TUI | `frontends/tui` | terminal app, stream event sesi, Markdown dasar, tema, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), approval tool dengan diff, picker model/sesi dengan filter, dialog `/provider` & `/model → Add model…`, `/compact`, `/usage`/`/cost`, `/export`, `/diff`, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 66 |
+| TUI | `frontends/tui` | terminal app, stream event sesi, chat ringkas, warna Markdown netral dengan path folder hijau dan file biru bergaris bawah, statusbar, scroll, spinner, editor multiline, riwayat input, picker `/` terpadu (command/tool/MCP/skill) dan `@` (file/skill), modal konsisten, picker approval (allow once/session/deny), progress tool abu-abu yang bisa expand/collapse, picker model/sesi dengan filter, dialog `/provider` & `/model → Add model…`, `/compact`, `/usage`/`/cost`, `/export`, `/diff`, resume riwayat, paste/copy, seleksi mouse, lampiran gambar/dokumen, pintasan kirim prompt yang dapat diubah, dan `/doctor` | 72 |
 | LSP dan Git | `crates/lsp`, `crates/git`, CLI | diagnostik/simbol, tool LSP opsional melalui sandbox, status/branch/commit/PR | 1 |
 | Kredensial dan log | `crates/auth`, `crates/logging` | keyring OS, OAuth device flow, tracing dengan redaksi ke stderr | 5 |
 | Server dan integrasi IDE | `frontends/server`, `crates/acp` | WebSocket bearer-auth + E2E tes, stream Op/Event, ACP stdio dengan pembatalan dan approval + E2E tes, serta parity `/provider`, `/model`, `/compact` | 6 |
@@ -204,7 +209,8 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
   perintah berada di `commands`, mention/index di `workspace`, dan frontend tidak mengeksekusi proses secara langsung.
   Copy/paste diimplementasikan pada 2.3. Uji interaksi terminal dan clipboard dicatat pada checklist manual.
 - 2.4 lampiran sudah terhubung ke TUI: mention `@path` gambar/PDF/office/CSV disiapkan lewat `attachments`, sedangkan file teks/kode
-  tetap dibaca agent lewat tool. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
+  tetap dibaca agent lewat tool. Ekstensi kustom juga diterima sebagai referensi file, termasuk saat paste clipboard; path
+  dengan spasi dikutip agar mention tetap utuh. PDF dikirim inline hanya bila model **dan** provider mendukung; jika tidak, teks hasil ekstraksi
   yang dikirim. Riwayat sesi dapat menyimpan blok `Document`; resume dengan model/provider tanpa dukungan dokumen akan ditolak
   adapter (mis. OpenAI-compatible), jadi pilih model yang kompatibel atau mulai sesi baru.
 - 2.5 dialog sudah tersedia: approval menampilkan diff dari `write`/`edit`/`apply_patch`, `/model` mengganti runner untuk sesi

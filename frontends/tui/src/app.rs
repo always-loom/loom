@@ -35,7 +35,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
 use std::{
@@ -49,6 +49,7 @@ pub struct PendingApproval {
     pub tool: String,
     pub summary: String,
     pub diff: Option<String>,
+    selected: usize,
     scroll: u16,
 }
 
@@ -91,6 +92,7 @@ pub enum AppAction {
 pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("compact", "Summarize older conversation history"),
     ("copy", "Copy the last assistant response"),
+    ("cd", "Change directory inside the current workspace"),
     ("cost", "Show session token usage and estimated cost"),
     ("diff", "Show uncommitted git changes in the workspace"),
     ("doctor", "Show workspace and configuration diagnostics"),
@@ -109,6 +111,11 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("commands", "List available slash commands"),
     ("memory", "List saved workspace memories"),
     ("usage", "Show session token usage and estimated cost"),
+    (
+        "dir",
+        "Show or change directory inside the current workspace",
+    ),
+    ("workspace", "Switch to another workspace"),
 ];
 
 /// Nama command TUI yang harus menang atas builtin/tool/MCP/skill bernama sama.
@@ -205,6 +212,7 @@ pub enum PickerTrigger {
 enum MessageRole {
     User,
     Assistant,
+    Activity,
     Notice,
     Error,
 }
@@ -212,6 +220,8 @@ enum MessageRole {
 struct ChatMessage {
     role: MessageRole,
     content: String,
+    detail: Option<String>,
+    expanded: bool,
 }
 
 pub struct App {
@@ -233,15 +243,17 @@ pub struct App {
     spinner: Spinner,
     pending_approval: Option<PendingApproval>,
     pending_question: Option<PendingQuestion>,
-    tool_calls: HashMap<String, String>,
+    tool_calls: HashMap<String, usize>,
     paste_buffer: PasteBuffer,
     pending_attachments: Vec<Attachment>,
+    toast: Option<(String, bool, Instant)>,
     last_ctrl_c: Option<Instant>,
     copy_on_select: bool,
     submit_key: SubmitKey,
     transcript_area: Option<Rect>,
     transcript_lines: Vec<String>,
     transcript_map: Option<ScreenMap>,
+    activity_lines: HashMap<usize, usize>,
     transcript_scroll: usize,
     selection: Option<Selection>,
     selection_anchor: Option<TextPosition>,
@@ -279,12 +291,14 @@ impl App {
             tool_calls: HashMap::new(),
             paste_buffer: PasteBuffer::default(),
             pending_attachments: Vec::new(),
+            toast: None,
             last_ctrl_c: None,
             copy_on_select: config.copy_on_select,
             submit_key: config.submit_key,
             transcript_area: None,
             transcript_lines: Vec::new(),
             transcript_map: None,
+            activity_lines: HashMap::new(),
             transcript_scroll: 0,
             selection: None,
             selection_anchor: None,
@@ -402,15 +416,28 @@ impl App {
 
         if let Some(approval) = self.pending_approval.as_mut() {
             if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
-                match key.code {
-                    KeyCode::Up => approval.scroll = approval.scroll.saturating_sub(1),
-                    KeyCode::Down => approval.scroll = approval.scroll.saturating_add(1),
-                    _ => {}
-                }
                 let decision = match key.code {
-                    KeyCode::Char('y') | KeyCode::Char('Y') => Some(Approval::Allow),
-                    KeyCode::Char('s') | KeyCode::Char('S') => Some(Approval::AllowForSession),
-                    KeyCode::Char('n') | KeyCode::Char('N') => Some(Approval::Deny),
+                    KeyCode::Up => {
+                        approval.selected = approval.selected.saturating_sub(1);
+                        None
+                    }
+                    KeyCode::Down => {
+                        approval.selected = (approval.selected + 1).min(2);
+                        None
+                    }
+                    KeyCode::PageUp => {
+                        approval.scroll = approval.scroll.saturating_sub(5);
+                        None
+                    }
+                    KeyCode::PageDown => {
+                        approval.scroll = approval.scroll.saturating_add(5);
+                        None
+                    }
+                    KeyCode::Enter => Some(approval_for_choice(approval.selected)),
+                    KeyCode::Esc => Some(Approval::Deny),
+                    KeyCode::Char('y' | 'Y') => Some(Approval::Allow),
+                    KeyCode::Char('s' | 'S') => Some(Approval::AllowForSession),
+                    KeyCode::Char('n' | 'N') => Some(Approval::Deny),
                     _ => None,
                 };
                 if let Some(decision) = decision {
@@ -547,6 +574,19 @@ impl App {
         let Some(position) = self.mouse_position(event.column, event.row) else {
             return AppAction::None;
         };
+        if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
+            if let Some(message) = self
+                .activity_lines
+                .get(&position.line)
+                .and_then(|index| self.messages.get_mut(*index))
+            {
+                message.expanded = !message.expanded;
+                self.selection = None;
+                self.selection_anchor = None;
+                self.last_click = None;
+                return AppAction::None;
+            }
+        }
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 let now = Instant::now();
@@ -597,12 +637,12 @@ impl App {
                         anchor,
                         focus: position,
                     });
-                    if self.copy_on_select {
-                        return self
-                            .selected_text()
-                            .map(AppAction::CopyText)
-                            .unwrap_or(AppAction::None);
-                    }
+                }
+                if self.copy_on_select {
+                    return self
+                        .selected_text()
+                        .map(AppAction::CopyText)
+                        .unwrap_or(AppAction::None);
                 }
                 AppAction::None
             }
@@ -892,6 +932,19 @@ impl App {
         self.push_notice(format!("Resumed session using model {model}."));
     }
 
+    pub fn workspace_switched(&mut self, path: &std::path::Path) {
+        self.messages.clear();
+        self.tool_calls.clear();
+        self.pending_approval = None;
+        self.pending_question = None;
+        self.pending_attachments.clear();
+        self.selection = None;
+        self.selection_anchor = None;
+        self.busy = false;
+        self.status.set_activity(Activity::Ready);
+        self.push_notice(format!("Workspace: {}", path.display()));
+    }
+
     fn load_history(&mut self, messages: Vec<Message>) {
         for message in messages {
             let content = flatten_blocks(&message.content);
@@ -946,9 +999,22 @@ impl App {
         };
         let label = image_chip::label(index, &attachment);
         self.pending_attachments.push(attachment);
-        self.push_notice(format!(
-            "{label} attached. It will be sent with the next task."
-        ));
+        self.input.insert_text(&format!("{label} "));
+        self.reset_history_navigation();
+        self.show_toast(format!("{label} attached"), true);
+    }
+
+    pub fn add_pasted_files(
+        &mut self,
+        text: &str,
+        attachments: Vec<Attachment>,
+        warnings: Vec<String>,
+    ) {
+        self.pending_attachments.extend(attachments);
+        self.insert_paste(text);
+        for warning in warnings {
+            self.attachment_warning(warning);
+        }
     }
 
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
@@ -965,11 +1031,7 @@ impl App {
     }
 
     pub fn clipboard_result(&mut self, message: String, success: bool) {
-        if success {
-            self.push_notice(message);
-        } else {
-            self.input_error(message);
-        }
+        self.show_toast(message, success);
     }
 
     pub fn show_doctor_report(&mut self, checks: Vec<loom_core::DoctorCheck>) {
@@ -1099,6 +1161,8 @@ impl App {
         self.messages.push(ChatMessage {
             role: MessageRole::User,
             content: task,
+            detail: None,
+            expanded: false,
         });
     }
 
@@ -1125,20 +1189,34 @@ impl App {
                     self.messages.push(ChatMessage {
                         role: MessageRole::Assistant,
                         content: text,
+                        detail: None,
+                        expanded: false,
                     });
                 }
             }
             Event::ToolCallBegin { call_id, name, .. } => {
-                self.tool_calls.insert(call_id, name.clone());
-                self.push_notice(format!("Running tool: {name}"));
+                let message = self.messages.len();
+                self.messages.push(ChatMessage {
+                    role: MessageRole::Activity,
+                    content: format!("Running tool: {name}…"),
+                    detail: None,
+                    expanded: false,
+                });
+                self.tool_calls.insert(call_id, message);
             }
             Event::ToolCallEnd { call_id, ok, .. } => {
-                let name = self
-                    .tool_calls
-                    .remove(&call_id)
-                    .unwrap_or_else(|| "tool".into());
-                let result = if ok { "completed" } else { "failed" };
-                self.push_notice(format!("Tool {name} {result}."));
+                let message_index = self.tool_calls.remove(&call_id);
+                if let Some(message) = message_index.and_then(|index| self.messages.get_mut(index))
+                {
+                    let name = message
+                        .content
+                        .strip_prefix("Running tool: ")
+                        .unwrap_or("tool")
+                        .trim_end_matches('…')
+                        .to_owned();
+                    message.content =
+                        format!("{name} · {}", if ok { "completed" } else { "failed" });
+                }
             }
             Event::ApprovalRequested {
                 call_id,
@@ -1151,6 +1229,7 @@ impl App {
                     tool: tool.clone(),
                     summary: summary.clone(),
                     diff,
+                    selected: 2,
                     scroll: 0,
                 });
                 self.status.set_activity(Activity::WaitingForApproval);
@@ -1172,14 +1251,29 @@ impl App {
                 self.status.set_activity(Activity::WaitingForApproval);
             }
             Event::ToolOutput {
-                text, truncated, ..
+                call_id,
+                text,
+                truncated,
+                ..
             } => {
                 let text = if truncated {
                     format!("{text}\n[output truncated]")
                 } else {
                     text
                 };
-                self.push_notice(text);
+                if let Some(message) = self
+                    .tool_calls
+                    .get(&call_id)
+                    .and_then(|index| self.messages.get_mut(*index))
+                {
+                    message.detail = Some(if text.is_empty() {
+                        "(no output)".into()
+                    } else {
+                        text
+                    });
+                } else {
+                    self.push_notice(text);
+                }
             }
             Event::McpStartFinished { .. } => {}
             Event::Compacted { before, after } => {
@@ -1224,6 +1318,13 @@ impl App {
     pub fn tick(&mut self) {
         if self.busy {
             self.spinner.tick();
+        }
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, _, created)| created.elapsed() >= Duration::from_secs(3))
+        {
+            self.toast = None;
         }
     }
 
@@ -1272,7 +1373,8 @@ impl App {
             areas[0],
         );
 
-        let transcript = self.transcript(&theme);
+        let (transcript, activity_lines) = self.transcript(&theme);
+        self.activity_lines = activity_lines;
         let transcript_block = Block::default()
             .title(" Conversation ")
             .borders(Borders::ALL)
@@ -1309,22 +1411,16 @@ impl App {
         } else if let Some(picker) = &self.command_picker {
             self.render_command_picker(frame, areas[2], picker, &theme);
         }
-        let attachments = self
-            .pending_attachments
-            .iter()
-            .enumerate()
-            .map(|(index, attachment)| image_chip::label(index + 1, attachment))
-            .collect::<Vec<_>>()
-            .join(" ");
         let input_title = if self.busy {
             " Task ".to_owned()
         } else {
             format!(
-                " Task · {} submits · {} adds a line {attachments} ",
+                " Task · {} submits · {} adds a line ",
                 self.submit_key,
                 self.newline_shortcut()
             )
         };
+        let input_title = Line::from(input_title);
         let input_block = Block::default()
             .title(input_title)
             .borders(Borders::ALL)
@@ -1338,8 +1434,8 @@ impl App {
             Text::from("Use ↑↓ and Enter to answer, or Esc to cancel.")
         } else if self.pending_approval.is_some() {
             Text::from(Line::from(Span::styled(
-                "Choose y to allow, s to allow for this session, or n to deny.",
-                theme.notice,
+                "↑↓ select · Enter confirm · Esc deny",
+                theme.muted,
             )))
         } else if self.busy {
             Text::from(Line::from(Span::styled("Working…", theme.muted)))
@@ -1362,6 +1458,7 @@ impl App {
                 &approval.tool,
                 &approval.summary,
                 approval.diff.as_deref(),
+                approval.selected,
                 &mut approval.scroll,
                 &theme,
             );
@@ -1423,6 +1520,29 @@ impl App {
         }
         if let Some(dialog) = &self.provider_dialog {
             dialog.render(frame, frame.area(), &theme);
+        }
+        if let Some((message, success, _)) = &self.toast {
+            let area = frame.area();
+            let width = (message.chars().count() as u16 + 4).min(area.width.saturating_sub(2));
+            if width > 0 && area.height >= 3 {
+                let toast_area = Rect {
+                    x: area.x + (area.width - width) / 2,
+                    y: area.y + area.height - 3,
+                    width,
+                    height: 1,
+                };
+                frame.render_widget(Clear, toast_area);
+                frame.render_widget(
+                    Paragraph::new(format!(" {message} ")).style(
+                        Style::default().fg(Color::White).bg(if *success {
+                            Color::DarkGray
+                        } else {
+                            Color::Red
+                        }),
+                    ),
+                    toast_area,
+                );
+            }
         }
     }
 
@@ -1603,24 +1723,44 @@ impl App {
         );
     }
 
-    fn transcript(&self, theme: &Theme) -> Text<'static> {
+    fn transcript(&self, theme: &Theme) -> (Text<'static>, HashMap<usize, usize>) {
         let mut lines = Vec::new();
-        for message in &self.messages {
-            let (label, style): (&str, Style) = match message.role {
-                MessageRole::User => ("You", theme.user),
-                MessageRole::Assistant => ("Loom", theme.title),
-                MessageRole::Notice => ("Info", theme.notice),
-                MessageRole::Error => ("Error", theme.error),
+        let mut activity_lines = HashMap::new();
+        for (index, message) in self.messages.iter().enumerate() {
+            if matches!(message.role, MessageRole::Activity) {
+                activity_lines.insert(lines.len(), index);
+                let marker = if message.expanded { "▾" } else { "▸" };
+                lines.push(Line::from(Span::styled(
+                    format!("{marker} {}", message.content),
+                    theme.muted,
+                )));
+                if message.expanded {
+                    let detail = message.detail.as_deref().unwrap_or("Tool is running…");
+                    for detail_line in render_markdown(detail, theme.muted, theme) {
+                        let mut spans = vec![Span::styled("  ", theme.muted)];
+                        spans.extend(detail_line.spans);
+                        lines.push(Line::from(spans));
+                    }
+                }
+                continue;
+            }
+            let (label, label_style, body_style): (&str, Style, Style) = match message.role {
+                MessageRole::User => ("You", theme.muted, theme.assistant),
+                MessageRole::Assistant => ("Loom", theme.muted, theme.assistant),
+                MessageRole::Notice => ("Info", theme.muted, theme.muted),
+                MessageRole::Activity => unreachable!("activity messages rendered above"),
+                MessageRole::Error => ("Error", theme.error, theme.error),
             };
-            lines.push(Line::from(Span::styled(label, style)));
-            let body_style = match message.role {
-                MessageRole::User => theme.user,
-                MessageRole::Assistant => theme.assistant,
-                MessageRole::Notice => theme.notice,
-                MessageRole::Error => theme.error,
-            };
-            lines.extend(render_markdown(&message.content, body_style, theme));
-            lines.push(Line::default());
+            let mut body = render_markdown(&message.content, body_style, theme).into_iter();
+            let mut first_line = vec![
+                Span::styled(label, label_style),
+                Span::styled("  ", theme.muted),
+            ];
+            if let Some(line) = body.next() {
+                first_line.extend(line.spans);
+            }
+            lines.push(Line::from(first_line));
+            lines.extend(body);
         }
 
         if lines.is_empty() {
@@ -1633,7 +1773,7 @@ impl App {
                 theme.muted,
             )));
         }
-        Text::from(lines)
+        (Text::from(lines), activity_lines)
     }
 
     fn newline_shortcut(&self) -> &'static str {
@@ -1647,6 +1787,10 @@ impl App {
         self.push_message(MessageRole::Notice, content);
     }
 
+    fn show_toast(&mut self, message: String, success: bool) {
+        self.toast = Some((message, success, Instant::now()));
+    }
+
     #[cfg(test)]
     fn transcript_contains(&self, needle: &str) -> bool {
         self.messages
@@ -1655,7 +1799,12 @@ impl App {
     }
 
     fn push_message(&mut self, role: MessageRole, content: String) {
-        self.messages.push(ChatMessage { role, content });
+        self.messages.push(ChatMessage {
+            role,
+            content,
+            detail: None,
+            expanded: false,
+        });
     }
 }
 
@@ -1680,6 +1829,14 @@ fn flatten_blocks(blocks: &[ContentBlock]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn approval_for_choice(choice: usize) -> Approval {
+    match choice {
+        0 => Approval::Allow,
+        1 => Approval::AllowForSession,
+        _ => Approval::Deny,
+    }
 }
 
 #[cfg(test)]
@@ -1792,6 +1949,86 @@ mod tests {
         });
         assert!(app.transcript_contains("hello"));
         assert!(app.transcript_contains("[output truncated]"));
+    }
+
+    #[test]
+    fn tool_progress_collapses_and_expands_on_click() {
+        let mut app = App::new();
+        app.apply_event(Event::ToolCallBegin {
+            turn_id: 1,
+            call_id: "call-1".into(),
+            name: "shell".into(),
+        });
+        app.apply_event(Event::ToolOutput {
+            turn_id: 1,
+            call_id: "call-1".into(),
+            text: "Filesystem  Size  Used  Avail  Use%  Mounted on".into(),
+            truncated: false,
+        });
+        app.apply_event(Event::ToolCallEnd {
+            turn_id: 1,
+            call_id: "call-1".into(),
+            ok: true,
+        });
+
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].content, "shell · completed");
+        assert!(!app.messages[0].expanded);
+
+        let theme = Theme::default();
+        let (transcript, activity_lines) = app.transcript(&theme);
+        let lines = transcript
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect::<Vec<String>>();
+        app.activity_lines = activity_lines;
+        app.transcript_map = Some(ScreenMap::new(&lines, 80));
+        app.transcript_lines = lines;
+        app.transcript_area = Some(Rect::new(0, 0, 80, 10));
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+
+        assert!(app.messages[0].expanded);
+        let (expanded, _) = app.transcript(&theme);
+        assert!(expanded
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .any(|span| span.content.contains("Filesystem")));
+    }
+
+    #[test]
+    fn conversation_messages_keep_role_and_first_text_on_one_line() {
+        let mut app = App::new();
+        app.begin_turn("hai".into());
+        app.apply_event(Event::TextDelta {
+            turn_id: 1,
+            text: "halo".into(),
+        });
+
+        let (transcript, _) = app.transcript(&Theme::default());
+        let rendered = transcript
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect::<Vec<String>>();
+
+        assert_eq!(rendered, ["You  hai", "Loom  halo"]);
     }
 
     #[test]
@@ -2010,6 +2247,43 @@ mod tests {
     }
 
     #[test]
+    fn approval_picker_defaults_to_deny_and_confirms_selection() {
+        let mut app = App::new();
+        app.begin_turn("task".into());
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "call-2".into(),
+            tool: "shell".into(),
+            summary: "Run a command".into(),
+            diff: None,
+        });
+
+        assert_eq!(app.pending_approval.as_ref().unwrap().selected, 2);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ApprovalDecision {
+                call_id: "call-2".into(),
+                decision: Approval::Deny,
+            }
+        );
+
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "call-3".into(),
+            tool: "write".into(),
+            summary: "Write a file".into(),
+            diff: None,
+        });
+        app.handle_key(key(KeyCode::Up));
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ApprovalDecision {
+                call_id: "call-3".into(),
+                decision: Approval::Allow,
+            }
+        );
+    }
+
+    #[test]
     fn ctrl_c_interrupts_while_waiting_for_approval() {
         let mut app = App::new();
         app.begin_turn("task".into());
@@ -2060,6 +2334,36 @@ mod tests {
     }
 
     #[test]
+    fn mouse_selection_copies_by_default() {
+        let mut app = App::new();
+        assert!(app.copy_on_select);
+        app.transcript_lines = vec!["hello world".into()];
+        app.transcript_map = Some(ScreenMap::new(&app.transcript_lines, 20));
+        app.transcript_area = Some(Rect::new(0, 0, 20, 1));
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 4,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: 4,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppAction::CopyText("hello".into())
+        );
+    }
+
+    #[test]
     fn expands_long_paste_when_submitting_and_attaches_only_supported_images() {
         let mut app = App::new();
         let original = (0..21)
@@ -2072,7 +2376,12 @@ mod tests {
 
         app.add_image_attachment(vec![1, 2, 3], false);
         assert!(app.take_attachments().is_empty());
+        assert!(app.input.text().is_empty());
         app.add_image_attachment(vec![1, 2, 3], true);
+        assert_eq!(app.input.text(), "@image-1.png ");
+        assert!(app.toast.as_ref().is_some_and(|(message, success, _)| {
+            message == "@image-1.png attached" && *success
+        }));
         assert_eq!(
             app.take_attachments(),
             [Attachment::Image {
@@ -2330,7 +2639,7 @@ mod tests {
         assert_eq!(app.pending_approval.as_ref().unwrap().scroll, 0);
 
         for _ in 0..24 {
-            app.handle_key(key(KeyCode::Down));
+            app.handle_key(key(KeyCode::PageDown));
         }
         terminal.draw(|frame| app.render(frame)).unwrap();
         let displayed: String = terminal
@@ -2340,7 +2649,11 @@ mod tests {
             .iter()
             .map(ratatui::buffer::Cell::symbol)
             .collect();
-        assert!(displayed.contains("END-OF-NOTE"));
+        assert!(
+            displayed.contains("END-OF-NOTE"),
+            "approval scroll {}: {displayed:?}",
+            app.pending_approval.as_ref().unwrap().scroll
+        );
         assert!(app.pending_approval.as_ref().unwrap().scroll > 0);
     }
 

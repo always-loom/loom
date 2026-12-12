@@ -27,16 +27,28 @@ pub fn save(app: &mut App, core: &Core) {
 }
 
 pub fn paste(image_only: bool, app: &mut App, core: &Core, session: &CoreSession) {
-    match core.paste_from_clipboard() {
+    match core.paste_from_clipboard(session) {
         Ok(ClipboardPaste::Text(text)) if !image_only => {
             let text = core.resolve_pasted_paths(&text).unwrap_or(text);
             app.insert_paste(&text);
+            app.clipboard_result("Pasted clipboard text.".into(), true);
         }
         Ok(ClipboardPaste::Text(_)) => {
             app.input_error("The clipboard does not contain an image.".into())
         }
         Ok(ClipboardPaste::Image(data)) => {
             app.add_image_attachment(data, session.model_supports_images())
+        }
+        Ok(ClipboardPaste::Files {
+            text,
+            attachments,
+            warnings,
+        }) if !image_only => {
+            app.add_pasted_files(&text, attachments, warnings);
+            app.clipboard_result("Pasted clipboard files as attachments.".into(), true);
+        }
+        Ok(ClipboardPaste::Files { .. }) => {
+            app.input_error("The clipboard does not contain an image.".into())
         }
         Err(error) => app.input_error(format!(
             "Could not read the clipboard: {error}. Use terminal paste or @path."

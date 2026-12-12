@@ -379,7 +379,7 @@ impl AgentRunner {
                     let result = if context.cancel.is_cancelled() {
                         Err(LoomError::Cancelled)
                     } else {
-                        self.run_tool_call(context, call, &definitions, false).await
+                        self.run_tool_call(context, call, &definitions, true).await
                     };
                     match result {
                         Ok((content, is_error)) => {

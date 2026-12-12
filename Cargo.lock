@@ -2900,6 +2900,7 @@ dependencies = [
  "loom-runtime",
  "ratatui",
  "tokio",
+ "unicode-width",
 ]
 
 [[package]]

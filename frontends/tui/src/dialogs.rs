@@ -3,10 +3,12 @@
 use crate::{diff_view, keymap::KeyAction, theme::Theme};
 use ratatui::{
     layout::Rect,
+    style::{Color, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 const MAX_VISIBLE_ITEMS: usize = 8;
 const MAX_DIFF_LINES: usize = 14;
@@ -104,15 +106,7 @@ pub fn render_list_with_error(
     if let Some(error) = error {
         lines.push(Line::from(Span::styled(error.to_owned(), theme.notice)));
     }
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .title(format!(" {title} "))
-                .borders(Borders::ALL)
-                .border_style(theme.border),
-        ),
-        rect,
-    );
+    frame.render_widget(Paragraph::new(lines).block(modal_block(title, theme)), rect);
 }
 
 /// Draw a centered single-line input prompt with optional masking and error.
@@ -144,30 +138,35 @@ pub fn render_prompt(
         lines.push(Line::from(Span::styled(error.to_owned(), theme.notice)));
     }
     frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-            Block::default()
-                .title(format!(" {title} "))
-                .borders(Borders::ALL)
-                .border_style(theme.border),
-        ),
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .block(modal_block(title, theme)),
         rect,
     );
 }
 
 /// Draw the approval dialog, including an optional diff preview.
+#[allow(clippy::too_many_arguments)]
 pub fn render_approval(
     frame: &mut Frame,
     area: Rect,
     tool: &str,
     summary: &str,
     diff: Option<&str>,
+    selected: usize,
     scroll: &mut u16,
     theme: &Theme,
 ) {
     let mut body = Vec::new();
+    let modal_width = width_at(area, 72);
+    let width = modal_width.saturating_sub(2) as usize;
     let mut summary_lines = summary.lines();
     for line in summary_lines.by_ref().take(4) {
-        body.push(Line::from(Span::styled(line.to_owned(), theme.notice)));
+        body.extend(
+            wrap_text(line, width)
+                .into_iter()
+                .map(|line| Line::from(Span::styled(line, theme.assistant))),
+        );
     }
     if summary_lines.next().is_some() {
         body.push(Line::from(Span::styled("…", theme.muted)));
@@ -183,38 +182,110 @@ pub fn render_approval(
             theme.muted,
         ))),
     }
-    body.push(Line::from(Span::styled(
-        "y allow · s allow for session · n deny",
-        theme.muted,
-    )));
-
-    let paragraph = Paragraph::new(body).wrap(Wrap { trim: false });
-    let width = centered(area, 86, 0).width.saturating_sub(2);
-    let height = u16::try_from(paragraph.line_count(width).saturating_add(2)).unwrap_or(u16::MAX);
-    let rect = centered(area, 86, height);
-    let max_scroll = height.saturating_sub(rect.height);
-    *scroll = (*scroll).min(max_scroll);
-    let title = if max_scroll > 0 {
-        format!(" Approval · {tool} · ↑↓ ")
-    } else {
-        format!(" Approval · {tool} ")
-    };
+    let content_height = u16::try_from(body.len()).unwrap_or(u16::MAX);
+    let desired_height = content_height.saturating_add(6).max(8).min(area.height);
+    let max_height = (area.height.saturating_mul(72) / 100)
+        .max(8)
+        .min(area.height);
+    let rect = centered(area, 72, desired_height.min(max_height));
     frame.render_widget(Clear, rect);
-    frame.render_widget(
+    let block = modal_block(&format!("Approval · {tool}"), theme);
+    let inner = block.inner(rect);
+    let footer_height = inner.height.min(4);
+    let body_height = inner.height.saturating_sub(footer_height);
+    let body_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: body_height,
+    };
+    let footer_area = Rect {
+        x: inner.x,
+        y: inner.y.saturating_add(body_height),
+        width: inner.width,
+        height: footer_height,
+    };
+    let paragraph = Paragraph::new(body);
+    let max_scroll = u16::try_from(
         paragraph
-            .block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_style(theme.notice),
-            )
-            .scroll((*scroll, 0)),
-        rect,
-    );
+            .line_count(body_area.width)
+            .saturating_sub(usize::from(body_area.height)),
+    )
+    .unwrap_or(u16::MAX);
+    *scroll = (*scroll).min(max_scroll);
+    frame.render_widget(block, rect);
+    frame.render_widget(paragraph.scroll((*scroll, 0)), body_area);
+
+    let options = ["Allow once", "Allow for session", "Deny"];
+    let mut footer = options
+        .iter()
+        .enumerate()
+        .take(usize::from(footer_height))
+        .map(|(index, option)| {
+            let (marker, style) = if index == selected {
+                ("› ", theme.user)
+            } else {
+                ("  ", theme.assistant)
+            };
+            Line::from(Span::styled(format!("{marker}{option}"), style))
+        })
+        .collect::<Vec<_>>();
+    if footer_height > 3 {
+        footer.push(Line::from(Span::styled(
+            "↑↓ move · Enter select · y/s/n shortcut · Esc deny",
+            theme.muted,
+        )));
+    }
+    frame.render_widget(Paragraph::new(footer), footer_area);
+}
+
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let separator = usize::from(!line.is_empty());
+        if !line.is_empty() && line.width() + separator + word.width() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        if word.width() <= width {
+            line.push_str(word);
+        } else {
+            for character in word.chars() {
+                if line.width() >= width {
+                    lines.push(std::mem::take(&mut line));
+                }
+                line.push(character);
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+fn modal_block(title: &str, theme: &Theme) -> Block<'static> {
+    Block::default()
+        .style(Style::default().bg(Color::Reset))
+        .title(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(title.to_owned(), theme.title),
+            Span::raw(" "),
+        ]))
+        .borders(Borders::ALL)
+        .border_style(theme.border)
+}
+
+fn width_at(area: Rect, width_percent: u16) -> u16 {
+    (area.width * width_percent / 100).max(20).min(area.width)
 }
 
 fn centered(area: Rect, width_percent: u16, height: u16) -> Rect {
-    let width = (area.width * width_percent / 100).max(20).min(area.width);
+    let width = width_at(area, width_percent);
     let height = height.min(area.height);
     Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
@@ -267,6 +338,7 @@ mod tests {
                     "write",
                     "Replace one line",
                     Some("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"),
+                    2,
                     &mut 0,
                     &theme,
                 );
@@ -286,7 +358,7 @@ mod tests {
                     0,
                     &theme,
                 );
-                render_approval(frame, frame.area(), "write", "", None, &mut 0, &theme);
+                render_approval(frame, frame.area(), "write", "", None, 2, &mut 0, &theme);
             })
             .unwrap();
     }
