@@ -655,7 +655,7 @@ async fn approved_memory_is_recalled_across_sessions_and_builder_restarts() {
         };
         assert!(summary.contains(note));
         assert!(builder(project.path()).memory_notes().unwrap().is_empty());
-        let (operation, expected) = match decision {
+        let (operation, expected) = match decision.clone() {
             Some(decision) => (
                 Op::ApprovalDecision { call_id, decision },
                 FinishReason::Completed,

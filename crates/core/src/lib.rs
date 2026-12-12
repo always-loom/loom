@@ -43,7 +43,9 @@ use loom_workspace::file_index::FileIndex;
 mod input;
 mod invocables;
 pub mod provider_setup;
+mod session_transfer;
 use provider_setup::{KeyStore, KeyringStore};
+pub use session_transfer::ForkPoint;
 use std::{
     collections::HashMap,
     fs,
@@ -2660,6 +2662,139 @@ provider = "ollama"
                 && check.status == CheckStatus::Warning
                 && check.detail.contains("plain http")
         }));
+    }
+
+    #[tokio::test]
+    async fn forks_saved_history_and_imports_it_as_a_new_local_session() {
+        use loom_protocol::{ContentBlock, Message, Role};
+        let dir = TestDir::new();
+        let mut store = SessionStore::in_memory().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        store
+            .create_session_in_mode(
+                NewSession {
+                    id: "original".into(),
+                    cwd: root.to_string_lossy().into(),
+                    model: None,
+                    title: Some("Example".into()),
+                },
+                loom_session::SessionMode::Plan,
+            )
+            .unwrap();
+        let messages = store
+            .append_messages(
+                "original",
+                [
+                    Message::new(Role::System, "earlier context"),
+                    Message::new(Role::User, "first question"),
+                    Message::with_content(
+                        Role::Assistant,
+                        vec![ContentBlock::ToolUse {
+                            id: "call".into(),
+                            name: "read".into(),
+                            input: serde_json::json!({}),
+                        }],
+                    ),
+                    Message::with_content(
+                        Role::Tool,
+                        vec![ContentBlock::ToolResult {
+                            tool_call_id: "call".into(),
+                            content: "result".into(),
+                            is_error: false,
+                        }],
+                    ),
+                    Message::new(Role::Assistant, "answer"),
+                    Message::new(Role::User, "later question"),
+                ],
+            )
+            .unwrap();
+        store
+            .record_usage(
+                "original",
+                None,
+                loom_protocol::TokenUsage {
+                    input_tokens: 12,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let config = ConfigLoader::new(ConfigPaths::default()).load_with_overrides(
+            Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
+            None, &Environment::new(),
+        ).unwrap();
+        let core = CoreBuilder::from_config(config, &root)
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_session_store(store)
+            .build()
+            .unwrap();
+
+        let points = core.fork_points("original").await.unwrap();
+        assert_eq!(
+            points
+                .iter()
+                .map(|point| point.message_id)
+                .collect::<Vec<_>>(),
+            [messages[5].id, messages[4].id, messages[1].id]
+        );
+        assert!(core.fork_session("original", messages[2].id).await.is_err());
+        let fork = core.fork_session("original", messages[4].id).await.unwrap();
+        assert_ne!(fork.session.session_id(), "original");
+        assert_eq!(
+            fork.messages.last().unwrap(),
+            &Message::new(Role::Assistant, "answer")
+        );
+        assert_eq!(fork.messages.len(), 5);
+        let fork_json = core
+            .export_session(fork.session.session_id())
+            .await
+            .unwrap();
+        let fork_data: loom_session::SessionExport = serde_json::from_str(&fork_json).unwrap();
+        assert_eq!(fork_data.session.mode, loom_session::SessionMode::Plan);
+        assert!(fork_data.usage.is_empty());
+
+        let mut original: loom_session::SessionExport =
+            serde_json::from_str(&core.export_session("original").await.unwrap()).unwrap();
+        assert_eq!(original.messages.len(), 6);
+        assert_eq!(original.usage.len(), 1);
+        original.session.cwd = "another-machine".into();
+        original.session.model = Some("unconfigured-model".into());
+        fs::write(
+            root.join("session copy.json"),
+            serde_json::to_vec(&original).unwrap(),
+        )
+        .unwrap();
+        let imported = core
+            .import_session(Path::new("session copy.json"))
+            .await
+            .unwrap();
+        assert_ne!(imported.session.session_id(), "original");
+        assert_ne!(imported.session.session_id(), fork.session.session_id());
+        assert_eq!(imported.model, "local");
+        assert_eq!(
+            imported.messages[0],
+            Message::new(Role::User, "earlier context")
+        );
+        assert_eq!(imported.messages.len(), original.messages.len());
+        let imported_json = core
+            .export_session(imported.session.session_id())
+            .await
+            .unwrap();
+        let local: loom_session::SessionExport = serde_json::from_str(&imported_json).unwrap();
+        assert_eq!(Path::new(&local.session.cwd), root);
+        assert!(local.usage.is_empty());
+        assert_eq!(local.session.mode, loom_session::SessionMode::Plan);
+
+        original.messages[0].session_id = "another-session".into();
+        fs::write(
+            root.join("invalid.json"),
+            serde_json::to_vec(&original).unwrap(),
+        )
+        .unwrap();
+        assert!(core
+            .import_session(Path::new("invalid.json"))
+            .await
+            .is_err());
+        assert_eq!(core.list_sessions().await.unwrap().len(), 3);
     }
 
     #[test]

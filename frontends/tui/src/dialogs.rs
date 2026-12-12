@@ -153,6 +153,7 @@ pub fn render_approval(
     tool: &str,
     summary: &str,
     diff: Option<&str>,
+    hunks: Option<&diff_view::HunkReview>,
     selected: usize,
     scroll: &mut u16,
     theme: &Theme,
@@ -176,10 +177,20 @@ pub fn render_approval(
         tool,
         loom_protocol::op::EXTERNAL_FILE_APPROVAL | crate::app::WORKSPACE_APPROVAL
     );
+    let active_review = hunks.filter(|review| review.active);
+    let diff = diff.map(|diff| active_review.map_or(diff, |review| review.preview(diff)));
+    if let Some(review) = active_review {
+        body.push(Line::from(Span::styled(review.label(), theme.title)));
+    }
     match diff {
         Some(diff) if !diff.is_empty() => {
             body.push(Line::default());
-            body.extend(diff_view::lines(diff, theme, MAX_DIFF_LINES));
+            let limit = if active_review.is_some() {
+                usize::MAX
+            } else {
+                MAX_DIFF_LINES
+            };
+            body.extend(diff_view::lines(diff, theme, limit));
         }
         _ if !path_approval => body.push(Line::from(Span::styled(
             "No diff preview is available for this change.",
@@ -221,6 +232,16 @@ pub fn render_approval(
     frame.render_widget(block, rect);
     frame.render_widget(paragraph.scroll((*scroll, 0)), body_area);
 
+    if active_review.is_some() {
+        frame.render_widget(
+            Paragraph::new(
+                "↑↓ hunk · Space toggle · PgUp/PgDn scroll\nEnter apply selected · Esc back",
+            ),
+            footer_area,
+        );
+        return;
+    }
+
     let repeat = if path_approval {
         "Trust this path (don’t ask again)"
     } else {
@@ -242,7 +263,11 @@ pub fn render_approval(
         .collect::<Vec<_>>();
     if footer_height > 3 {
         footer.push(Line::from(Span::styled(
-            "↑↓ move · Enter select · y/s/n shortcut · Esc deny",
+            if hunks.is_some() {
+                "↑↓ move · Enter select · h review hunks · Esc deny"
+            } else {
+                "↑↓ move · Enter select · y/s/n shortcut · Esc deny"
+            },
             theme.muted,
         )));
     }
@@ -348,6 +373,7 @@ mod tests {
                     "write",
                     "Replace one line",
                     Some("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"),
+                    None,
                     2,
                     &mut 0,
                     &theme,
@@ -368,7 +394,17 @@ mod tests {
                     0,
                     &theme,
                 );
-                render_approval(frame, frame.area(), "write", "", None, 2, &mut 0, &theme);
+                render_approval(
+                    frame,
+                    frame.area(),
+                    "write",
+                    "",
+                    None,
+                    None,
+                    2,
+                    &mut 0,
+                    &theme,
+                );
             })
             .unwrap();
     }

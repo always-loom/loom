@@ -157,7 +157,10 @@ impl PermissionManager {
             PermissionOutcome::Allowed => return PermissionOutcome::Allowed,
             PermissionOutcome::RequiresApproval(reason) => reason,
         };
-        if matches!(decision, Approval::Deny | Approval::TrustPath) {
+        if matches!(
+            decision,
+            Approval::Deny | Approval::TrustPath | Approval::AllowHunks(_)
+        ) {
             return PermissionOutcome::Denied("approval denied".into());
         }
         let key = self.approval_key(request);
@@ -173,6 +176,20 @@ impl PermissionManager {
             }
             Err(_) => PermissionOutcome::Denied(format!("could not store approval: {reason}")),
         }
+    }
+
+    /// Periksa aturan tulis untuk pilihan hunk yang sudah disetujui pengguna.
+    /// Pilihan ini tidak menambah izin umum pada path.
+    pub fn authorize_selected_hunks(&self, request: &PermissionRequest) -> Result<()> {
+        let reason = match self.evaluate_base(request) {
+            PermissionOutcome::Denied(reason) => reason,
+            _ if request.action == PermissionAction::Write => return Ok(()),
+            _ => "hunk approval is only valid for file changes".into(),
+        };
+        Err(LoomError::Tool {
+            name: request.tool.clone(),
+            message: format!("access denied: {reason}"),
+        })
     }
 
     pub fn authorize(&self, request: &PermissionRequest) -> Result<()> {

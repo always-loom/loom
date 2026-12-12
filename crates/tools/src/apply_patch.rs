@@ -113,15 +113,30 @@ impl Tool for ApplyPatchTool {
             });
         }
 
-        for operation in &prepared {
-            let diff = crate::diff_preview(
-                &operation.display_path,
-                operation.before.as_deref().unwrap_or_default(),
-                operation.contents.as_deref().unwrap_or_default(),
-            );
-            context
-                .authorize_file_write_preview(NAME, &operation.path, diff)
+        let mut partially_approved = Vec::new();
+        for (index, operation) in prepared.iter_mut().enumerate() {
+            let selected = context
+                .authorize_file_write_preview(
+                    NAME,
+                    &operation.path,
+                    &operation.display_path,
+                    Some(operation.before.as_deref().unwrap_or_default()),
+                    operation.contents.as_deref(),
+                )
                 .await?;
+            if let Some(selected) = selected {
+                operation.contents = Some(selected);
+                partially_approved.push(index);
+            }
+        }
+        for index in &partially_approved {
+            let operation = &prepared[*index];
+            crate::verify_preview_source(
+                NAME,
+                &operation.path,
+                operation.before.as_deref().unwrap_or_default(),
+            )
+            .await?;
         }
 
         for operation in &prepared {
@@ -141,8 +156,16 @@ impl Tool for ApplyPatchTool {
                 }
             }
         }
+        let detail = if partially_approved.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Applied selected hunks in {} file(s).",
+                partially_approved.len()
+            )
+        };
         Ok(ToolOutput::new(format!(
-            "Applied {} patch operation(s) successfully.",
+            "Applied {} patch operation(s) successfully.{detail}",
             prepared.len()
         )))
     }

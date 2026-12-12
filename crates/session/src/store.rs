@@ -84,6 +84,18 @@ pub struct StoredMessage {
     pub created_at: i64,
 }
 
+impl StoredMessage {
+    pub fn can_fork_after(&self) -> bool {
+        matches!(self.message.role, Role::User | Role::Assistant)
+            && !self.message.content.iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. }
+                )
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
     pub id: i64,
@@ -154,32 +166,30 @@ impl SessionStore {
         parent: Option<&str>,
         mode: SessionMode,
     ) -> Result<Session> {
-        if new_session.id.trim().is_empty() {
-            return Err(SessionError::InvalidInput(
-                "session ID must not be empty".into(),
-            ));
-        }
-        if new_session.cwd.trim().is_empty() {
-            return Err(SessionError::InvalidInput(
-                "session working directory must not be empty".into(),
-            ));
-        }
-        let now = timestamp_now()?;
-        self.connection.execute(
-            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at, parent_session_id, mode)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
-            params![
-                new_session.id,
-                new_session.title,
-                new_session.cwd,
-                new_session.model,
-                now,
-                parent,
-                mode.as_db(),
-            ],
-        )?;
+        insert_session(&self.connection, &new_session, parent, mode)?;
         self.get_session(&new_session.id)?
             .ok_or_else(|| SessionError::SessionNotFound(new_session.id))
+    }
+
+    /// Simpan metadata dan riwayat dalam satu transaksi dengan ID lokal baru.
+    pub fn create_history_session(
+        &mut self,
+        new_session: NewSession,
+        mode: SessionMode,
+        messages: Vec<StoredMessage>,
+    ) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        insert_session(&transaction, &new_session, None, mode)?;
+        for message in messages {
+            insert_message(
+                &transaction,
+                &new_session.id,
+                message.message,
+                message.created_at,
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
@@ -320,6 +330,39 @@ impl SessionStore {
         transaction.commit()?;
         Ok(stored)
     }
+}
+
+fn insert_session(
+    connection: &Connection,
+    new_session: &NewSession,
+    parent: Option<&str>,
+    mode: SessionMode,
+) -> Result<()> {
+    if new_session.id.trim().is_empty() {
+        return Err(SessionError::InvalidInput(
+            "session ID must not be empty".into(),
+        ));
+    }
+    if new_session.cwd.trim().is_empty() {
+        return Err(SessionError::InvalidInput(
+            "session working directory must not be empty".into(),
+        ));
+    }
+    let now = timestamp_now()?;
+    connection.execute(
+            "INSERT INTO sessions(id, title, cwd, model, created_at, updated_at, parent_session_id, mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+            params![
+                new_session.id,
+                new_session.title,
+                new_session.cwd,
+                new_session.model,
+                now,
+                parent,
+                mode.as_db(),
+            ],
+        )?;
+    Ok(())
 }
 
 fn insert_message(

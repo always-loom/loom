@@ -595,17 +595,30 @@ async fn dispatch_action(
             ProviderDialogAction::None | ProviderDialogAction::Cancel => {}
         },
         AppAction::ResumeSession(session_id) => match core.resume_session(&session_id).await {
-            Ok(resumed) => {
-                let _ = session.handle().submit(Op::Shutdown).await;
-                *session = resumed.session;
-                *events = session.handle().subscribe();
-                app.session_resumed(&resumed.model, resumed.messages);
-            }
+            Ok(resumed) => activate_session(resumed, app, session, events).await,
             Err(error) => app.input_error(format!("Could not resume session: {error}")),
         },
+        AppAction::ForkSession(message_id) => {
+            match core.fork_session(session.session_id(), message_id).await {
+                Ok(resumed) => activate_session(resumed, app, session, events).await,
+                Err(error) => app.input_error(format!("Could not fork session: {error}")),
+            }
+        }
         AppAction::Quit => app.set_should_quit(),
     }
     Ok(())
+}
+
+async fn activate_session(
+    resumed: loom_core::ResumedCoreSession,
+    app: &mut App,
+    session: &mut loom_core::CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+) {
+    let _ = session.handle().submit(Op::Shutdown).await;
+    *session = resumed.session;
+    *events = session.handle().subscribe();
+    app.session_resumed(&resumed.model, resumed.messages);
 }
 
 /// Jalankan command yang hanya ada di TUI. Pemanggil memastikan namanya ada di
@@ -763,6 +776,28 @@ async fn run_tui_command(
             )),
             Err(error) => app.input_error(format!("Could not list memories: {error}")),
         },
+        "fork" => match core.fork_points(session.session_id()).await {
+            Ok(points) => app.open_fork_picker(points),
+            Err(error) => app.input_error(format!("Could not list fork points: {error}")),
+        },
+        "import" => {
+            let argument = input
+                .trim()
+                .strip_prefix("/import")
+                .unwrap_or_default()
+                .trim();
+            if argument.is_empty() {
+                app.input_error("Usage: /import <path-to-session.json>".into());
+            } else {
+                match core.directory_argument(argument) {
+                    Ok(path) => match core.import_session(&path).await {
+                        Ok(resumed) => activate_session(resumed, app, session, events).await,
+                        Err(error) => app.input_error(format!("Could not import session: {error}")),
+                    },
+                    Err(error) => app.input_error(error.to_string()),
+                }
+            }
+        }
         "export" => match core.export_session(session.session_id()).await {
             Ok(json) => {
                 let short: String = session.session_id().chars().take(8).collect();

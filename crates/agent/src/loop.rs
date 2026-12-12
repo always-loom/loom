@@ -203,7 +203,7 @@ impl AgentRunner {
 
         match request_plan_approval(context, &response.text).await {
             Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
-            Approval::Deny | Approval::TrustPath => {
+            Approval::Deny | Approval::TrustPath | Approval::AllowHunks(_) => {
                 let message = "Plan denied; no changes were applied.";
                 context.events.emit(Event::TextDelta {
                     turn_id: context.turn_id,

@@ -226,6 +226,9 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - 2.5 dialog sudah tersedia: approval menampilkan diff dari `write`/`edit`/`apply_patch`, `/model` mengganti runner untuk sesi
   aktif (tidak menulis config global), dan `/resume` memuat sesi tersimpan beserta riwayatnya. Uji manual lintas OS dan
   interaksi terminal nyata belum dilakukan.
+- Review diff TUI mendukung pemilihan hunk untuk `write`, `edit`, dan pembaruan file lewat `apply_patch`.
+  `/fork` menyalin riwayat sampai pesan yang dipilih. `/import` membuka hasil ekspor Loom sebagai sesi
+  baru di workspace aktif. Kedua fitur membuat ID sesi lokal baru.
 - Picker `/cd`, `/dir`, dan `/workspace` dapat membuka direktori bertingkat. Memilih tujuan memakai verifikasi yang sama dengan path ketikan.
 - Uji PTY Linux mencakup kutip dalam nama file, penghapusan satu lampiran,
   penolakan file eksternal, dan navigasi direktori bertingkat hingga dialog izin.

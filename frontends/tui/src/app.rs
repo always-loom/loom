@@ -70,6 +70,7 @@ pub struct PendingApproval {
     pub tool: String,
     pub summary: String,
     pub diff: Option<String>,
+    hunks: Option<crate::diff_view::HunkReview>,
     selected: usize,
     scroll: u16,
 }
@@ -120,6 +121,7 @@ pub enum AppAction {
     AddModel,
     Provider(ProviderDialogAction),
     ResumeSession(String),
+    ForkSession(i64),
     DirectoryDecision {
         path: PathBuf,
         decision: Approval,
@@ -144,6 +146,8 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("cost", "Show session token usage and estimated cost"),
     ("diff", "Show uncommitted git changes in the workspace"),
     ("doctor", "Show workspace and configuration diagnostics"),
+    ("fork", "Continue from a saved message in a new session"),
+    ("import", "Open a session from a Loom JSON export"),
     ("export", "Export the current session to JSON"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
@@ -286,6 +290,7 @@ pub struct App {
     permissions_picker: Option<dialogs::DialogState>,
     directory_picker: Option<DirectoryPicker>,
     session_picker: Option<SessionPickerState>,
+    fork_picker: Option<(Vec<loom_core::ForkPoint>, dialogs::DialogState)>,
     provider_dialog: Option<ProviderDialog>,
     provider_request_id: u64,
     messages: Vec<ChatMessage>,
@@ -336,6 +341,7 @@ impl App {
             permissions_picker: None,
             directory_picker: None,
             session_picker: None,
+            fork_picker: None,
             provider_dialog: None,
             provider_request_id: 0,
             messages: Vec::new(),
@@ -406,6 +412,9 @@ impl App {
             }
             self.last_ctrl_c = Some(Instant::now());
             if self.attachment_picker.take().is_some() && self.pending_approval.is_none() {
+                return AppAction::None;
+            }
+            if self.fork_picker.take().is_some() && self.pending_approval.is_none() {
                 return AppAction::None;
             }
             if self.permissions_picker.take().is_some() && self.pending_approval.is_none() {
@@ -500,29 +509,69 @@ impl App {
                 Approval::AllowForSession
             };
             if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
-                let decision = match key.code {
-                    KeyCode::Up => {
-                        approval.selected = approval.selected.saturating_sub(1);
-                        None
+                let review = approval.hunks.as_mut();
+                let decision = if let Some(review) = review.filter(|review| review.active) {
+                    match key.code {
+                        KeyCode::Up | KeyCode::Down => {
+                            review.advance(key.code == KeyCode::Down);
+                            approval.scroll = 0;
+                            None
+                        }
+                        KeyCode::Char(' ') => {
+                            review.toggle();
+                            None
+                        }
+                        KeyCode::PageUp => {
+                            approval.scroll = approval.scroll.saturating_sub(5);
+                            None
+                        }
+                        KeyCode::PageDown => {
+                            approval.scroll = approval.scroll.saturating_add(5);
+                            None
+                        }
+                        KeyCode::Enter => {
+                            let selected = review.selected();
+                            (!selected.is_empty()).then_some(Approval::AllowHunks(selected))
+                        }
+                        KeyCode::Esc => {
+                            review.active = false;
+                            approval.scroll = 0;
+                            None
+                        }
+                        _ => None,
                     }
-                    KeyCode::Down => {
-                        approval.selected = (approval.selected + 1).min(2);
-                        None
+                } else {
+                    match key.code {
+                        KeyCode::Char('h' | 'H') => {
+                            if let Some(review) = approval.hunks.as_mut() {
+                                review.active = true;
+                                approval.scroll = 0;
+                            }
+                            None
+                        }
+                        KeyCode::Up => {
+                            approval.selected = approval.selected.saturating_sub(1);
+                            None
+                        }
+                        KeyCode::Down => {
+                            approval.selected = (approval.selected + 1).min(2);
+                            None
+                        }
+                        KeyCode::PageUp => {
+                            approval.scroll = approval.scroll.saturating_sub(5);
+                            None
+                        }
+                        KeyCode::PageDown => {
+                            approval.scroll = approval.scroll.saturating_add(5);
+                            None
+                        }
+                        KeyCode::Enter => Some(approval_for_choice(approval.selected, repeat)),
+                        KeyCode::Esc => Some(Approval::Deny),
+                        KeyCode::Char('y' | 'Y') => Some(Approval::Allow),
+                        KeyCode::Char('s' | 'S') => Some(repeat),
+                        KeyCode::Char('n' | 'N') => Some(Approval::Deny),
+                        _ => None,
                     }
-                    KeyCode::PageUp => {
-                        approval.scroll = approval.scroll.saturating_sub(5);
-                        None
-                    }
-                    KeyCode::PageDown => {
-                        approval.scroll = approval.scroll.saturating_add(5);
-                        None
-                    }
-                    KeyCode::Enter => Some(approval_for_choice(approval.selected, repeat)),
-                    KeyCode::Esc => Some(Approval::Deny),
-                    KeyCode::Char('y' | 'Y') => Some(Approval::Allow),
-                    KeyCode::Char('s' | 'S') => Some(repeat),
-                    KeyCode::Char('n' | 'N') => Some(Approval::Deny),
-                    _ => None,
                 };
                 if let Some(decision) = decision {
                     if let Some(approval) = self.pending_approval.take() {
@@ -590,6 +639,24 @@ impl App {
                     AppAction::None
                 }
                 DirectoryAction::None => AppAction::None,
+            };
+        }
+
+        if let Some((points, picker)) = self.fork_picker.as_mut() {
+            let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
+                return AppAction::None;
+            };
+            return match picker.handle_key(action) {
+                dialogs::DialogAction::Select => {
+                    let id = points[picker.selected()].message_id;
+                    self.fork_picker = None;
+                    AppAction::ForkSession(id)
+                }
+                dialogs::DialogAction::Cancel => {
+                    self.fork_picker = None;
+                    AppAction::None
+                }
+                dialogs::DialogAction::None => AppAction::None,
             };
         }
 
@@ -880,7 +947,7 @@ impl App {
         if action == KeyAction::Submit
             && matches!(
                 picker.query(),
-                "attachments" | "cd" | "dir" | "permissions" | "workspace"
+                "attachments" | "cd" | "dir" | "fork" | "permissions" | "workspace"
             )
         {
             self.input.insert_text(picker.query());
@@ -960,7 +1027,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /fork, /import, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
                     self.submit_key,
                     self.newline_shortcut(),
                     if self.submit_key == SubmitKey::Enter {
@@ -1019,6 +1086,7 @@ impl App {
             tool: WORKSPACE_APPROVAL.into(),
             summary: format!("Open {path:?} as the active workspace? Loom will load its project configuration and tools."),
             diff: None,
+            hunks: None,
             selected: 2,
             scroll: 0,
         };
@@ -1027,6 +1095,15 @@ impl App {
 
     pub fn open_directory_picker(&mut self, listing: DirectoryListing, workspace: bool) {
         self.directory_picker = Some(DirectoryPicker::new(listing, workspace));
+    }
+
+    pub fn open_fork_picker(&mut self, points: Vec<loom_core::ForkPoint>) {
+        if points.is_empty() {
+            self.push_notice("There are no saved messages to fork from.".into());
+            return;
+        }
+        let picker = dialogs::DialogState::new(points.len(), 0);
+        self.fork_picker = Some((points, picker));
     }
 
     pub fn open_session_picker(&mut self, sessions: Vec<loom_core::SessionSummary>) {
@@ -1131,6 +1208,10 @@ impl App {
         self.messages.clear();
         self.tool_calls.clear();
         self.pending_approval = None;
+        self.pending_attachments.clear();
+        self.pasted_files.clear();
+        self.attachment_picker = None;
+        self.fork_picker = None;
         self.selection = None;
         self.selection_anchor = None;
         self.busy = false;
@@ -1487,6 +1568,7 @@ impl App {
                     call_id,
                     tool: tool.clone(),
                     summary: summary.clone(),
+                    hunks: diff.as_deref().and_then(crate::diff_view::HunkReview::new),
                     diff,
                     selected: 2,
                     scroll: 0,
@@ -1724,6 +1806,7 @@ impl App {
                 &approval.tool,
                 &approval.summary,
                 approval.diff.as_deref(),
+                approval.hunks.as_ref(),
                 approval.selected,
                 &mut approval.scroll,
                 &theme,
@@ -1775,6 +1858,21 @@ impl App {
                 &picker.title(),
                 &picker.hint(),
                 &picker.labels(),
+                picker.selected(),
+                &theme,
+            );
+        }
+        if let Some((points, picker)) = &self.fork_picker {
+            let labels = points
+                .iter()
+                .map(|point| point.label.clone())
+                .collect::<Vec<_>>();
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                "Fork after message",
+                "↑↓ choose message · Enter fork · Esc close",
+                &labels,
                 picker.selected(),
                 &theme,
             );
@@ -3029,6 +3127,48 @@ mod tests {
                 call_id: "file-1".into(),
                 decision: Approval::TrustPath,
             }
+        );
+    }
+
+    #[test]
+    fn review_diff_submits_only_checked_hunks() {
+        let mut app = App::new();
+        app.apply_event(Event::ApprovalRequested {
+            call_id: "write-1".into(),
+            tool: "write".into(),
+            summary: "Write notes.txt?".into(),
+            diff: Some(
+                "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n@@ -9 +9 @@\n-old\n+new\n".into(),
+            ),
+        });
+        assert_eq!(app.handle_key(key(KeyCode::Char('h'))), AppAction::None);
+        assert_eq!(app.handle_key(key(KeyCode::Char(' '))), AppAction::None);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ApprovalDecision {
+                call_id: "write-1".into(),
+                decision: Approval::AllowHunks(vec![1]),
+            }
+        );
+    }
+
+    #[test]
+    fn fork_picker_selects_a_saved_message_id() {
+        let mut app = App::new();
+        app.open_fork_picker(vec![
+            loom_core::ForkPoint {
+                message_id: 35,
+                label: "Latest answer".into(),
+            },
+            loom_core::ForkPoint {
+                message_id: 12,
+                label: "First question".into(),
+            },
+        ]);
+        assert_eq!(app.handle_key(key(KeyCode::Down)), AppAction::None);
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::ForkSession(12)
         );
     }
 

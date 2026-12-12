@@ -3,6 +3,72 @@
 use crate::theme::Theme;
 use ratatui::text::{Line, Span};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkReview {
+    starts: Vec<usize>,
+    included: Vec<bool>,
+    current: usize,
+    pub active: bool,
+}
+
+impl HunkReview {
+    pub fn new(diff: &str) -> Option<Self> {
+        let starts = diff
+            .match_indices("\n@@ -")
+            .map(|(index, _)| index + 1)
+            .collect::<Vec<_>>();
+        (starts.len() > 1).then(|| Self {
+            included: vec![true; starts.len()],
+            starts,
+            current: 0,
+            active: false,
+        })
+    }
+
+    pub fn preview<'a>(&self, diff: &'a str) -> &'a str {
+        &diff[self.starts[self.current]
+            ..self
+                .starts
+                .get(self.current + 1)
+                .copied()
+                .unwrap_or(diff.len())]
+    }
+
+    pub fn label(&self) -> String {
+        let state = if self.included[self.current] {
+            "included"
+        } else {
+            "excluded"
+        };
+        let count = self.included.iter().filter(|selected| **selected).count();
+        format!(
+            "Hunk {}/{} · {state} · {count} selected",
+            self.current + 1,
+            self.starts.len()
+        )
+    }
+
+    pub fn advance(&mut self, next: bool) {
+        self.current = if next {
+            (self.current + 1).min(self.starts.len() - 1)
+        } else {
+            self.current.saturating_sub(1)
+        };
+    }
+
+    pub fn toggle(&mut self) {
+        self.included[self.current] = !self.included[self.current];
+    }
+
+    pub fn selected(&self) -> Vec<usize> {
+        self.included
+            .iter()
+            .enumerate()
+            .filter_map(|(index, included)| included.then_some(index))
+            .collect()
+    }
+}
+
 /// Convert a unified diff into styled lines, keeping the first `max_lines`.
 pub fn lines(diff: &str, theme: &Theme, max_lines: usize) -> Vec<Line<'static>> {
     let all = diff.lines().collect::<Vec<_>>();
@@ -37,7 +103,10 @@ fn styled_line(line: &str, theme: &Theme) -> Line<'static> {
     } else {
         theme.assistant
     };
-    Line::from(Span::styled(line.to_owned(), style))
+    Line::from(Span::styled(
+        line.replace(|ch: char| ch.is_control() && ch != '\t', "�"),
+        style,
+    ))
 }
 
 #[cfg(test)]

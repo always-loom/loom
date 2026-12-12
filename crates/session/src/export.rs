@@ -23,6 +23,37 @@ impl From<ResumedSession> for SessionExport {
     }
 }
 
+impl SessionExport {
+    /// Baca format ekspor Loom. Metadata keamanan dan biaya tidak ikut diaktifkan.
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        let mut exported: Self = serde_json::from_slice(bytes)?;
+        if exported.session.id.trim().is_empty()
+            || exported
+                .messages
+                .iter()
+                .any(|message| message.session_id != exported.session.id)
+            || exported
+                .messages
+                .windows(2)
+                .any(|pair| pair[0].id >= pair[1].id)
+            || exported
+                .usage
+                .iter()
+                .any(|usage| usage.session_id != exported.session.id)
+        {
+            return Err(SessionError::InvalidInput(
+                "export contains inconsistent session history".into(),
+            ));
+        }
+        for stored in &mut exported.messages {
+            if stored.message.role == loom_protocol::Role::System {
+                stored.message.role = loom_protocol::Role::User;
+            }
+        }
+        Ok(exported)
+    }
+}
+
 impl SessionStore {
     pub fn export_json(&self, session_id: &str) -> Result<String> {
         let resumed = self

@@ -165,7 +165,7 @@ impl ToolContext {
             };
             let decision = handler.request_approval(&request, &reason, None).await?;
             ensure_not_cancelled(self)?;
-            if decision == Approval::Deny {
+            if matches!(decision, Approval::Deny | Approval::AllowHunks(_)) {
                 return Ok(false);
             }
             if tokio::fs::canonicalize(path).await.ok().as_deref() != Some(path) || !path.is_file()
@@ -278,26 +278,52 @@ impl ToolContext {
         &self,
         tool: &str,
         path: &Path,
-        diff: Option<String>,
-    ) -> Result<()> {
+        display_path: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<Option<String>> {
+        let diff = before.and_then(|before| {
+            loom_permission::diff::TextDiff::new(before, after.unwrap_or_default()).ok()
+        });
+        let preview = diff
+            .as_ref()
+            .map(|diff| diff.preview(Path::new(display_path)))
+            .filter(|diff| !diff.is_empty());
+        let supports_hunks = after.is_some()
+            && diff
+                .as_ref()
+                .is_some_and(loom_permission::diff::TextDiff::is_selectable);
         let request = PermissionRequest::file(tool, PermissionAction::Write, path);
-        self.authorize_permission_preview(request, diff).await
+        let selected = self
+            .authorize_permission_preview(request, preview, supports_hunks)
+            .await?;
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let contents = diff
+            .ok_or_else(|| tool_error(tool, "no diff preview is available"))?
+            .apply_hunks(&selected)?;
+        verify_preview_source(tool, path, before.unwrap_or_default()).await?;
+        Ok(Some(contents))
     }
 
     pub async fn authorize_permission(&self, request: PermissionRequest) -> Result<()> {
-        self.authorize_permission_preview(request, None).await
+        self.authorize_permission_preview(request, None, false)
+            .await
+            .map(|_| ())
     }
 
     async fn authorize_permission_preview(
         &self,
         request: PermissionRequest,
         diff: Option<String>,
-    ) -> Result<()> {
+        supports_hunks: bool,
+    ) -> Result<Option<Vec<usize>>> {
         if self.cancellation.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
         match self.permissions.precheck(&request) {
-            PermissionOutcome::Allowed => self.permissions.authorize(&request),
+            PermissionOutcome::Allowed => self.permissions.authorize(&request).map(|_| None),
             PermissionOutcome::Denied(reason) => Err(permission_error(&request, reason)),
             PermissionOutcome::RequiresApproval(reason) => {
                 let Some(handler) = &self.approval_handler else {
@@ -313,8 +339,17 @@ impl ToolContext {
                 if self.cancellation.is_cancelled() {
                     return Err(LoomError::Cancelled);
                 }
+                if let Approval::AllowHunks(hunks) = decision {
+                    if !supports_hunks || diff.is_none() {
+                        return Err(permission_error(&request, "no selectable diff".into()));
+                    }
+                    self.permissions.authorize_selected_hunks(&request)?;
+                    return Ok(Some(hunks));
+                }
                 match self.permissions.resolve(&request, decision) {
-                    PermissionOutcome::Allowed => self.permissions.authorize(&request),
+                    PermissionOutcome::Allowed => {
+                        self.permissions.authorize(&request).map(|_| None)
+                    }
                     PermissionOutcome::RequiresApproval(reason) => Err(tool_error(
                         &request.tool,
                         format!("approval required: {reason}"),
@@ -346,11 +381,26 @@ pub trait QuestionHandler: Send + Sync {
     ) -> Result<Option<String>>;
 }
 
-/// Build a unified diff preview for a file mutation, ignoring display-only failures.
-pub(crate) fn diff_preview(display_path: &str, before: &str, after: &str) -> Option<String> {
-    loom_permission::diff::unified_diff(Path::new(display_path), before, after)
-        .ok()
-        .filter(|diff| !diff.is_empty())
+pub(crate) async fn verify_preview_source(tool: &str, path: &Path, before: &str) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let changed = || tool_error(tool, "file changed during diff approval");
+    if tokio::fs::canonicalize(path).await.ok().as_deref() != Some(path)
+        || !tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
+    {
+        return Err(changed());
+    }
+    let file = tokio::fs::File::open(path).await.map_err(|_| changed())?;
+    let mut contents = Vec::with_capacity(before.len());
+    file.take(before.len() as u64 + 1)
+        .read_to_end(&mut contents)
+        .await
+        .map_err(|_| changed())?;
+    if contents != before.as_bytes() {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 fn permission_error(request: &PermissionRequest, reason: String) -> LoomError {

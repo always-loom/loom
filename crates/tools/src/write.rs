@@ -1,8 +1,8 @@
 //! Workspace file-writing tool with atomic replacement.
 
 use crate::{
-    diff_preview, ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error,
-    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+    ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error, write_file_atomically,
+    Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::Result;
@@ -42,24 +42,28 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        let preview = match tokio::fs::metadata(&path).await {
+        let before = match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_file() && metadata.len() <= 1_000_000 => {
-                match tokio::fs::read(&path).await {
-                    Ok(bytes) => String::from_utf8(bytes).ok().and_then(|before| {
-                        diff_preview(&arguments.path, &before, &arguments.content)
-                    }),
-                    Err(_) => None,
-                }
+                tokio::fs::read_to_string(&path).await.ok()
             }
-            Ok(_) => None,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                diff_preview(&arguments.path, "", &arguments.content)
-            }
-            Err(_) => None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+            _ => None,
         };
-        context
-            .authorize_file_write_preview(NAME, &path, preview)
+        let selected = context
+            .authorize_file_write_preview(
+                NAME,
+                &path,
+                &arguments.path,
+                before.as_deref(),
+                Some(&arguments.content),
+            )
             .await?;
+        let result = if selected.is_some() {
+            "updated with selected diff hunks"
+        } else {
+            "written"
+        };
+        let contents = selected.as_deref().unwrap_or(&arguments.content);
         match tokio::fs::metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => {
                 return Err(tool_error(NAME, "destination path is a directory"));
@@ -74,9 +78,9 @@ impl Tool for WriteTool {
                 ));
             }
         }
-        write_file_atomically(context, &path, arguments.content.as_bytes(), NAME).await?;
+        write_file_atomically(context, &path, contents.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
-            "File '{}' was written successfully.",
+            "File '{}' was {result} successfully.",
             arguments.path
         )))
     }
@@ -160,6 +164,59 @@ mod tests {
             fs::read_to_string(temp.path().join("approved.txt")).unwrap(),
             "first"
         );
+    }
+
+    #[tokio::test]
+    async fn writes_only_approved_hunks_and_rejects_a_changed_source() {
+        struct ApproveHunks(Option<std::path::PathBuf>);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for ApproveHunks {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                diff: Option<&str>,
+            ) -> Result<Approval> {
+                assert_eq!(diff.unwrap().matches("\n@@ -").count(), 2);
+                if let Some(path) = &self.0 {
+                    fs::write(path, "changed while waiting").unwrap();
+                }
+                Ok(Approval::AllowHunks(vec![1]))
+            }
+        }
+
+        let temp = TempDir::new();
+        let path = temp.path().join("notes.txt");
+        let middle = "context\n".repeat(8);
+        let before = format!("first\n{middle}last");
+        let after = format!("changed\n{middle}updated");
+        let arguments = json!({"path": "notes.txt", "content": after});
+        fs::write(&path, &before).unwrap();
+
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(ApproveHunks(None)));
+        WriteTool
+            .execute(arguments.clone(), &context)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("first\n{middle}updated")
+        );
+
+        fs::write(&path, &before).unwrap();
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(ApproveHunks(Some(path.clone()))));
+        assert!(WriteTool
+            .execute(arguments, &context)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("file changed"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "changed while waiting");
     }
 
     #[tokio::test]

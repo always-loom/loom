@@ -142,7 +142,7 @@ mod tests {
                 _diff: Option<&str>,
             ) -> Result<Approval> {
                 assert_eq!(request.tool, EXTERNAL_FILE_APPROVAL);
-                Ok(self.0)
+                Ok(self.0.clone())
             }
         }
 
@@ -157,13 +157,18 @@ mod tests {
         let base = context(workspace.path()).with_external_file_trust(Some(trust));
         let args = json!({"path": file});
 
-        for decision in [Approval::Deny, Approval::Allow, Approval::TrustPath] {
+        for decision in [
+            Approval::Deny,
+            Approval::AllowHunks(vec![0]),
+            Approval::Allow,
+            Approval::TrustPath,
+        ] {
             let interactive = base
                 .clone()
-                .with_approval_handler(Arc::new(Decide(decision)));
+                .with_approval_handler(Arc::new(Decide(decision.clone())));
             assert!(ReadTool.execute(args.clone(), &base).await.is_err());
             let result = ReadTool.execute(args.clone(), &interactive).await;
-            if decision == Approval::Deny {
+            if matches!(decision, Approval::Deny | Approval::AllowHunks(_)) {
                 assert!(result.unwrap_err().to_string().contains("access denied"));
             } else {
                 assert_eq!(result.unwrap().text, "approved content");

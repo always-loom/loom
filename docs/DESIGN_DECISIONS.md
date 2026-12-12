@@ -386,3 +386,11 @@ ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.
 izin sebelum menyetujui edit otomatis. Pertanyaan yang dilewati memberi tahu model
 untuk memilih sendiri. Mode ini tidak menyimpan jawaban atau izin atas nama pengguna.
 Runtime dan frontend tetap menggunakan kontrak approval yang sama.
+
+- **13 Des 2026 — Pilihan hunk terikat pada satu izin.** Tool membentuk diff dari konten yang
+  akan diubah, mencocokkan indeks dari dialog, dan memeriksa isi file lagi sebelum menulis.
+  Pilihan hunk berlaku sekali. Dialog utama tetap menyediakan persetujuan perubahan penuh.
+- **13 Des 2026 — Fork dan impor membuat sesi lokal baru.** Penyimpanan riwayat memakai transaksi
+  SQLite. Impor memakai workspace aktif dan model bawaan saat model sumber tidak tersedia.
+  Data pemakaian, checkpoint, dan izin dari sesi sumber tetap terpisah. Saat mengimpor, pesan
+  berperan sistem diperlakukan sebagai riwayat pengguna.

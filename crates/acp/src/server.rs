@@ -437,6 +437,11 @@ async fn run_prompt(
                         }
                     }
                 };
+                let status = if decision == Approval::Allow {
+                    ToolCallStatus::Completed
+                } else {
+                    ToolCallStatus::Failed
+                };
                 handle
                     .submit(Op::ApprovalDecision {
                         call_id: call_id.clone(),
@@ -444,11 +449,6 @@ async fn run_prompt(
                     })
                     .await
                     .map_err(|_| Error::internal_error())?;
-                let status = if decision == Approval::Allow {
-                    ToolCallStatus::Completed
-                } else {
-                    ToolCallStatus::Failed
-                };
                 notify(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                     call_id,
                     ToolCallUpdateFields::new().status(status),

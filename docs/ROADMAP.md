@@ -102,6 +102,10 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] **2.5 dialog** *(implementasi lokal selesai; uji manual lintas OS ditunda ke Fase 5)*: approval dengan `diff_view`
       (diff dihitung tool `write`/`edit`/`apply_patch` lalu dikirim lewat `Event::ApprovalRequested`), picker sesi/model,
       dan resume yang memuat riwayat serta model tercatat.
+  - Review per hunk pada dialog izin perubahan file. Pilihan berlaku untuk satu operasi.
+  - `/fork` meneruskan percakapan dari pesan tersimpan sebagai sesi baru.
+  - `/import <path.json>` membuka hasil `/export` pada workspace aktif.
+  - [ ] Verifikasi review hunk, fork, dan impor JSON pada CI native tiga OS.
 
 ## Fase 3 — Ekstensibilitas
 - [x] **3.1 mcp** (dipecah menjadi tiga sub-iterasi):
