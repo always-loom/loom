@@ -1422,6 +1422,79 @@ async fn direct_tool_call_unknown_tool_is_a_failed_output() {
 }
 
 #[tokio::test]
+async fn decision_modes_control_questions_and_workspace_edits() {
+    use loom_agent::DecisionMode;
+    use loom_protocol::op::EXTERNAL_FILE_APPROVAL;
+    use loom_tools::{ask_question::AskQuestionTool, read::ReadTool};
+    use std::time::Duration;
+
+    let workspace = TestDir::new();
+    let outside = TestDir::new();
+    let external = outside.path().join("external.txt");
+    fs::write(&external, "outside").unwrap();
+    let mut tools = ToolRegistry::new();
+    tools.register(AskQuestionTool).unwrap();
+    tools.register(WriteTool).unwrap();
+    tools.register(ReadTool).unwrap();
+    let runner = runner(
+        Arc::new(MockProvider::new()),
+        shared_store(workspace.path()),
+        workspace.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    );
+    let mode = runner.decision_mode().clone();
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let ask = Op::RunTool {
+            name: "ask_question".into(),
+            arguments: r#"{"question":"Choose a greeting","options":["Hi","Hello"]}"#.into(),
+        };
+        session.submit(ask.clone()).await.unwrap();
+        let event = next_event(&mut events, |event| matches!(event, Event::QuestionRequested { .. })).await;
+        let Event::QuestionRequested { call_id, .. } = event else { unreachable!() };
+        session.submit(Op::QuestionResponse { call_id, answer: Some("Hi".into()) }).await.unwrap();
+        assert!(collect_direct_events(&mut events).await.iter().any(|event| matches!(
+            event, Event::ToolOutput { text, .. } if text == "User answered: Hi"
+        )));
+
+        mode.send_replace(DecisionMode::Continue);
+        session.submit(ask).await.unwrap();
+        assert!(collect_direct_events(&mut events).await.iter().any(|event| matches!(
+            event, Event::ToolOutput { text, .. } if text.contains("Automatic decisions are enabled")
+        )));
+
+        let write = Op::RunTool {
+            name: "write".into(),
+            arguments: r#"{"path":"new.txt","content":"allowed"}"#.into(),
+        };
+        for (tool, operation) in [
+            ("write", write.clone()),
+            (EXTERNAL_FILE_APPROVAL, Op::RunTool {
+                name: "read".into(),
+                arguments: serde_json::json!({"path": external}).to_string(),
+            }),
+        ] {
+            session.submit(operation).await.unwrap();
+            let event = next_event(&mut events, |event| matches!(event, Event::ApprovalRequested { tool: requested, .. } if requested == tool)).await;
+            let Event::ApprovalRequested { call_id, .. } = event else { unreachable!() };
+            session.submit(Op::ApprovalDecision { call_id, decision: Approval::Deny }).await.unwrap();
+            let finished = collect_direct_events(&mut events).await;
+            assert!(finished.iter().any(|event| matches!(event, Event::ToolCallEnd { ok: false, .. })));
+            mode.send_replace(DecisionMode::AutoApproveEdits);
+        }
+        assert!(!workspace.path().join("new.txt").exists());
+        session.submit(write).await.unwrap();
+        let finished = collect_direct_events(&mut events).await;
+        assert!(finished.iter().any(|event| matches!(event, Event::ToolCallEnd { ok: true, .. })));
+        assert_eq!(fs::read_to_string(workspace.path().join("new.txt")).unwrap(), "allowed");
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn direct_tool_denial_marks_failed_without_writing() {
     let temp = TestDir::new();
     let mut tools = ToolRegistry::new();

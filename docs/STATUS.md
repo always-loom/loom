@@ -14,7 +14,15 @@ Model yang baru ditambahkan memakai `supports_tools = true` secara default; disc
 TUI meminta verifikasi sebelum `/cd`, `/dir`, atau `/workspace` membuka tujuan baru.
 Lampiran clipboard, mention `@path` absolut, dan tool baca meminta izin untuk file di luar
 workspace. Dialog menawarkan izin sekali, trust persisten per path, dan penolakan.
+Commit `5476f3b` di `origin/main` lulus `just check` di Linux dengan 641 tes lulus dan empat dilewati.
+Binary debug lokal melaporkan hash commit yang sama melalui `--version`.
 Verifikasi native macOS dan Windows masih menunggu.
+Perbaikan lokal mengenali path absolut pada awal pertanyaan dan mengubah path file hasil
+paste menjadi mention. Picker command meneruskan argumen `/cd`, `/dir`, dan `/workspace`
+ke dialog tujuan. Uji terminal Linux mencakup dialog baca dan navigasi.
+TUI menyediakan `/permissions` untuk memilih mode keputusan sesi. Mode otomatis
+melewati pertanyaan pilihan, dengan opsi tambahan untuk menyetujui edit workspace
+yang lolos kebijakan izin.
 
 ## Perbaikan major audit deployment
 

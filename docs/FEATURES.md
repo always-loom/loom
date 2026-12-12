@@ -19,6 +19,8 @@
 - Resume sesi, pencarian FTS5, auto-judul, ekspor JSON, & rekap biaya per model: `crates/session/{resume,history,export,cost,store}.rs`, `frontends/cli/src/resume_cmd.rs`, `frontends/cli/src/main.rs` (`loom resume --search`, `loom export`, `loom usage`)
 - Diff workspace (`loom diff`, `/diff`): `crates/git/src/lib.rs`, `frontends/cli/src/main.rs`, `frontends/tui/src/{app,lib}.rs`
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
+- Approval baca file eksternal dan navigasi `/cd`, `/dir`, `/workspace`: `crates/permission/src/path_trust.rs`, `crates/tools/src/lib.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, dan `frontends/tui/src/{app,dialogs,lib}.rs`.
+- Picker `/permissions` dan mode keputusan sesi: `frontends/tui/src/{app,lib}.rs`, `crates/core/src/lib.rs`, dan `crates/agent/src/{definitions,loop}.rs`.
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
 - Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model → Add model…`): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
 - Compaction manual & ringkasan pemakaian sesi (`/compact`, `/usage`, `/cost`): `crates/protocol/src/{op,event}.rs`, `crates/runtime/src/session.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, `frontends/tui/src/{app,lib}.rs`
@@ -28,14 +30,14 @@
 - Memori lintas sesi: crates/memory
 - Ambil teks HTTPS publik dengan `web_fetch` dan cari lewat Brave atau Firecrawl dengan `web_search` di `crates/tools/src`
 - Daftar tugas selama sesi aktif: `crates/tools/src/todo.rs`
-- Ekstraksi teks lampiran di workspace: `crates/tools/src/read_media.rs`
+- Ekstraksi teks lampiran di workspace atau dari file eksternal yang disetujui: `crates/tools/src/read_media.rs`
 - ACP/IDE: `loom acp`, `crates/acp`
 - Mode server Axum/WebSocket: `frontends/server`
 - Gateway Telegram/Discord: `frontends/gateway`, mode Plan
 - Git workflow: crates/git
 - Secret scan, audit log, batas biaya: crates/security
 - Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
-- Lampiran (gambar/PDF/office/path): crates/attachments, protocol/attachment.rs, tui/{paste,mentions,image_chip}.rs; pemetaan `Document`/`Text` di crate core
+- Lampiran (gambar/PDF/office/path): `crates/attachments`, `crates/protocol/src/attachment.rs`, dan `frontends/tui/src/{paste,mentions,image_chip}.rs`. Core meneruskan referensi eksternal ke agent untuk approval sebelum membaca isi file.
 - Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
 - Indeks file, watcher, `.gitignore` dan `.loomignore`: `crates/workspace`
 - Log & redaksi: crates/logging

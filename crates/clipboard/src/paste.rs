@@ -1,4 +1,4 @@
-//! Resolve pasted path candidates against the workspace boundary.
+//! Resolve pasted file paths into references without reading their contents.
 
 use crate::input::sanitize_paste;
 use loom_platform::{os::PathStyle, paths::resolve_dropped};
@@ -36,41 +36,52 @@ impl PasteBuffer {
     }
 }
 
-pub fn resolve_workspace_paths(
+pub fn resolve_pasted_files(
     input: &str,
     workspace_root: &Path,
     style: PathStyle,
 ) -> Option<Vec<PathBuf>> {
-    let candidates = resolve_dropped(input, style);
+    let literal = Path::new(input.trim());
+    let candidates = if literal.is_absolute() && literal.is_file() {
+        vec![literal.to_path_buf()]
+    } else {
+        resolve_dropped(input, style)
+    };
     if candidates.is_empty() {
         return None;
     }
-    resolve_workspace_file_paths(candidates, workspace_root)
+    let workspace_root = fs::canonicalize(workspace_root).ok()?;
+    let paths = resolve_explicit_file_paths(candidates, &workspace_root)?;
+    Some(
+        paths
+            .into_iter()
+            .map(|path| match path.strip_prefix(&workspace_root) {
+                Ok(relative) => relative.to_path_buf(),
+                Err(_) => path,
+            })
+            .collect(),
+    )
 }
 
-pub fn resolve_workspace_file_paths(
-    candidates: impl IntoIterator<Item = PathBuf>,
-    workspace_root: &Path,
-) -> Option<Vec<PathBuf>> {
-    let workspace_root = fs::canonicalize(workspace_root).ok()?;
-    candidates
-        .into_iter()
-        .map(|path| {
-            let candidate = if path.is_absolute() {
-                path
-            } else {
-                workspace_root.join(path)
-            };
-            let canonical = fs::canonicalize(candidate).ok()?;
-            if !canonical.is_file() || !canonical.starts_with(&workspace_root) {
-                return None;
-            }
-            canonical
-                .strip_prefix(&workspace_root)
-                .ok()
-                .map(Path::to_path_buf)
-        })
-        .collect()
+/// Resolve an absolute file at the start of a prompt and preserve the rest of the text.
+pub fn resolve_leading_file(input: &str, style: PathStyle) -> Option<(PathBuf, &str)> {
+    let input = input.trim_start();
+    let end = match input.chars().next()? {
+        quote @ ('"' | '\'') => input[1..].find(quote)? + 2,
+        _ => input.find(char::is_whitespace).unwrap_or(input.len()),
+    };
+    let (path, rest) = input.split_at(end);
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let [candidate]: [PathBuf; 1] = resolve_dropped(path, style).try_into().ok()?;
+    if !candidate.is_absolute() {
+        return None;
+    }
+    let canonical = fs::canonicalize(candidate).ok()?;
+    canonical
+        .is_file()
+        .then_some((canonical, rest.trim_start()))
 }
 
 /// Resolve exact file paths supplied by the native clipboard, including paths outside workspace.
@@ -121,11 +132,10 @@ mod tests {
     }
 
     #[test]
-    fn resolves_only_existing_files_inside_the_workspace() {
+    fn resolves_existing_workspace_files_to_relative_paths() {
         let temp = TempDir::new();
         fs::write(temp.0.join("file name.txt"), "hello").unwrap();
-        let paths =
-            resolve_workspace_paths(r#""file name.txt""#, &temp.0, PathStyle::Unix).unwrap();
+        let paths = resolve_pasted_files(r#""file name.txt""#, &temp.0, PathStyle::Unix).unwrap();
         assert_eq!(paths, [PathBuf::from("file name.txt")]);
     }
 
@@ -133,7 +143,7 @@ mod tests {
     fn resolves_custom_extension_files_as_paste_candidates() {
         let temp = TempDir::new();
         fs::write(temp.0.join("payload.customext"), b"opaque data").unwrap();
-        let paths = resolve_workspace_paths("payload.customext", &temp.0, PathStyle::Unix).unwrap();
+        let paths = resolve_pasted_files("payload.customext", &temp.0, PathStyle::Unix).unwrap();
         assert_eq!(paths, [PathBuf::from("payload.customext")]);
     }
 
@@ -148,18 +158,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_prose_and_paths_outside_the_workspace() {
-        let temp = TempDir::new();
-        let outside = temp.0.with_extension("outside");
-        fs::write(&outside, "secret").unwrap();
-        assert!(resolve_workspace_paths("inspect this", &temp.0, PathStyle::Unix).is_none());
-        assert!(resolve_workspace_paths(
-            outside.to_string_lossy().as_ref(),
-            &temp.0,
-            PathStyle::Unix
-        )
-        .is_none());
-        let _ = fs::remove_file(outside);
+    fn resolves_external_pastes_and_preserves_questions() {
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        let file = outside.0.join("file name.txt");
+        fs::write(&file, "hello").unwrap();
+        let path = file.to_str().unwrap();
+        let canonical = fs::canonicalize(&file).unwrap();
+        let style = loom_platform::os::Os::current().unwrap().path_style();
+
+        assert_eq!(
+            resolve_pasted_files(path, &workspace.0, style),
+            Some(vec![canonical.clone()])
+        );
+        assert_eq!(
+            resolve_leading_file(&format!("\"{path}\" apa isi file itu"), style),
+            Some((canonical, "apa isi file itu"))
+        );
+        assert!(resolve_pasted_files("inspect this", &workspace.0, style).is_none());
+        assert!(resolve_leading_file("/workspace another", style).is_none());
     }
 
     #[test]

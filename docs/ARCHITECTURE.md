@@ -26,6 +26,9 @@ Aturan:
   LLM melewati `security` (deteksi secret).
 - `permission` memakai `protocol::Approval` dan tidak bergantung pada `runtime`; agent loop meneruskan
   keputusan `ApprovalBroker` ke `PermissionManager`. Launcher sandbox berada di `sandbox`, bukan frontend.
+- Agent memeriksa referensi lampiran eksternal lewat resolver baca tool sebelum membaca isi file.
+  TUI memakai broker approval untuk file dan meminta verifikasi navigasi sebelum Core memuat proyek tujuan.
+  `permission::path_trust` menyimpan izin baca file dan izin navigasi pada direktori data Loom.
 - `memory` menyediakan tool melalui kontrak `tools` dan menyimpan catatan di SQLite. `agent` memuat
   recall, `prompt` merender teksnya sebagai data latar, dan `core` menyediakan perintah pengelolaan untuk CLI.
 - Router di `provider` menghubungkan katalog `models` ke adapter dalam registry. `core` memakai rute

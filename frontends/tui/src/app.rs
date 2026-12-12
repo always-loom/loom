@@ -22,8 +22,8 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use loom_core::{
-    BuiltinCommand, DiscoveredModel, Invocable, InvocableKind, ModelMetadata, ProviderChoice,
-    SubmitKey, TuiConfig,
+    BuiltinCommand, DecisionMode, DiscoveredModel, Invocable, InvocableKind, ModelMetadata,
+    ProviderChoice, SubmitKey, TuiConfig,
 };
 use loom_protocol::{
     attachment::Attachment,
@@ -45,6 +45,23 @@ use std::{
 };
 
 pub(crate) const WORKSPACE_APPROVAL: &str = "Workspace access";
+const DECISION_OPTIONS: [(DecisionMode, &str, &str); 3] = [
+    (
+        DecisionMode::Ask,
+        "Ask for decisions",
+        "Show questions and approvals",
+    ),
+    (
+        DecisionMode::Continue,
+        "Continue without questions",
+        "Keep approvals",
+    ),
+    (
+        DecisionMode::AutoApproveEdits,
+        "Auto-approve workspace edits",
+        "Keep other approvals",
+    ),
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -85,6 +102,7 @@ pub enum AppAction {
     PasteFromClipboard,
     PasteImage,
     SwitchModel(String),
+    SetDecisionMode(DecisionMode),
     AddModel,
     Provider(ProviderDialogAction),
     ResumeSession(String),
@@ -112,6 +130,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("models", "List available models"),
     ("mcp", "List configured MCP servers and tools"),
     ("paste-image", "Paste an image from the clipboard"),
+    ("permissions", "Choose when the agent asks or continues"),
     ("plugins", "List installed plugins"),
     ("provider", "Add a provider endpoint and detect its models"),
     ("resume", "Resume a saved session"),
@@ -245,6 +264,7 @@ pub struct App {
     command_picker: Option<FilePickerState>,
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
+    permissions_picker: Option<dialogs::DialogState>,
     directory_picker: bool,
     directory_picker_workspace: bool,
     session_picker: Option<SessionPickerState>,
@@ -293,6 +313,7 @@ impl App {
             command_picker: None,
             mcp_start_requested: false,
             model_picker: None,
+            permissions_picker: None,
             directory_picker: false,
             directory_picker_workspace: false,
             session_picker: None,
@@ -363,6 +384,9 @@ impl App {
                 return AppAction::Quit;
             }
             self.last_ctrl_c = Some(Instant::now());
+            if self.permissions_picker.take().is_some() && self.pending_approval.is_none() {
+                return AppAction::None;
+            }
             if self.directory_approval.take().is_some() && self.pending_approval.is_none() {
                 return AppAction::None;
             }
@@ -489,6 +513,22 @@ impl App {
             return AppAction::None;
         }
 
+        if let Some(picker) = self.permissions_picker.as_mut() {
+            if let Some(action) = keymap::map_key(key, SubmitKey::default()) {
+                match picker.handle_key(action) {
+                    dialogs::DialogAction::Select => {
+                        let (mode, name, _) = DECISION_OPTIONS[picker.selected()];
+                        self.permissions_picker = None;
+                        self.push_notice(format!("Session permissions: {name}."));
+                        return AppAction::SetDecisionMode(mode);
+                    }
+                    dialogs::DialogAction::Cancel => self.permissions_picker = None,
+                    dialogs::DialogAction::None => {}
+                }
+            }
+            return AppAction::None;
+        }
+
         if self.model_picker.is_some() || self.session_picker.is_some() {
             let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
                 return AppAction::None;
@@ -540,7 +580,10 @@ impl App {
                 self.file_picker = Some(FilePickerState::default());
                 AppAction::SearchFiles(String::new())
             }
-            KeyAction::Insert('/') if trigger == PickerTrigger::Command => {
+            KeyAction::Insert('/')
+                if trigger == PickerTrigger::Command
+                    && !self.input.text().trim_start().starts_with('/') =>
+            {
                 self.input.insert_char('/');
                 self.command_picker = Some(FilePickerState::default());
                 AppAction::SearchCommands(String::new())
@@ -739,11 +782,24 @@ impl App {
     }
 
     fn handle_command_picker_key(&mut self, action: KeyAction) -> AppAction {
-        let picker_action = self
-            .command_picker
-            .as_mut()
-            .map(|picker| picker.handle_key(action))
-            .unwrap_or(PickerAction::None);
+        let Some(picker) = self.command_picker.as_mut() else {
+            return AppAction::None;
+        };
+        if let KeyAction::Insert(separator @ (' ' | '/')) = action {
+            self.input.insert_text(picker.query());
+            self.input.insert_char(separator);
+            self.command_picker = None;
+            self.reset_history_navigation();
+            return AppAction::None;
+        }
+        if action == KeyAction::Submit
+            && matches!(picker.query(), "cd" | "dir" | "permissions" | "workspace")
+        {
+            self.input.insert_text(picker.query());
+            self.command_picker = None;
+            return self.submit_input();
+        }
+        let picker_action = picker.handle_key(action);
         match picker_action {
             PickerAction::None => AppAction::None,
             PickerAction::Search(query) => AppAction::SearchCommands(query),
@@ -826,7 +882,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
                     self.submit_key,
                     self.newline_shortcut(),
                     if self.submit_key == SubmitKey::Enter {
@@ -869,6 +925,14 @@ impl App {
             return;
         }
         self.model_picker = Some(ModelPickerState::new(models, current));
+    }
+
+    pub fn open_permissions_picker(&mut self, current: DecisionMode) {
+        let selected = DECISION_OPTIONS
+            .iter()
+            .position(|(mode, _, _)| *mode == current)
+            .unwrap_or_default();
+        self.permissions_picker = Some(dialogs::DialogState::new(DECISION_OPTIONS.len(), selected));
     }
 
     pub fn confirm_directory(&mut self, path: PathBuf) {
@@ -1050,6 +1114,19 @@ impl App {
     }
 
     pub fn insert_paste(&mut self, text: &str) {
+        if let Some(picker) = self.command_picker.take() {
+            self.input.insert_text(picker.query());
+        }
+        let text = if let Some(picker) = self.file_picker.take() {
+            if picker.query().is_empty() {
+                text.strip_prefix('@').unwrap_or(text)
+            } else {
+                self.input.insert_text(picker.query());
+                text
+            }
+        } else {
+            text
+        };
         let display_text = self.paste_buffer.display_text(text);
         self.input.insert_text(&display_text);
         self.reset_history_navigation();
@@ -1597,6 +1674,22 @@ impl App {
                 "Sessions",
                 &hint,
                 &labels,
+                picker.selected(),
+                &theme,
+            );
+        }
+        if let Some(picker) = self
+            .permissions_picker
+            .as_ref()
+            .filter(|_| self.pending_approval.is_none() && self.pending_question.is_none())
+        {
+            let options = DECISION_OPTIONS.map(|(_, name, detail)| format!("{name} · {detail}"));
+            dialogs::render_list(
+                frame,
+                frame.area(),
+                "Session permissions",
+                "↑↓ select · Enter apply · Esc cancel",
+                &options,
                 picker.selected(),
                 &theme,
             );
@@ -2495,6 +2588,57 @@ mod tests {
             app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
         assert!(matches!(action, AppAction::SearchCommands(_)));
         assert!(app.command_picker.is_some());
+    }
+
+    #[test]
+    fn permissions_picker_applies_only_the_selected_mode() {
+        let mut app = App::new();
+        app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+        type_text(&mut app, "permissions");
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::Submit("/permissions".into())
+        );
+
+        app.open_permissions_picker(DecisionMode::Continue);
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            app.handle_key(submit_key()),
+            AppAction::SetDecisionMode(DecisionMode::AutoApproveEdits)
+        );
+        app.open_permissions_picker(DecisionMode::AutoApproveEdits);
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), AppAction::None);
+        assert!(app.permissions_picker.is_none());
+    }
+
+    #[test]
+    fn directory_commands_accept_typed_and_pasted_paths() {
+        let mut app = App::new();
+        for command in ["cd", "dir", "workspace"] {
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+            type_text(&mut app, command);
+            assert_eq!(
+                app.handle_key(submit_key()),
+                AppAction::Submit(format!("/{command}"))
+            );
+
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+            type_text(&mut app, &format!("{command} "));
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+            type_text(&mut app, "tmp");
+            assert_eq!(
+                app.handle_key(submit_key()),
+                AppAction::Submit(format!("/{command} /tmp"))
+            );
+
+            app.handle_key_with_picker_trigger(key(KeyCode::Char('/')), PickerTrigger::Command);
+            type_text(&mut app, command);
+            app.insert_paste(" /tmp");
+            assert_eq!(
+                app.handle_key(submit_key()),
+                AppAction::Submit(format!("/{command} /tmp"))
+            );
+        }
     }
 
     #[test]

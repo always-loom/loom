@@ -13,8 +13,17 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use tokio::sync::watch;
 
 pub type SharedSessionStore = Arc<Mutex<SessionStore>>;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DecisionMode {
+    #[default]
+    Ask,
+    Continue,
+    AutoApproveEdits,
+}
 
 #[derive(Clone, Debug)]
 pub struct AgentConfig {
@@ -26,6 +35,7 @@ pub struct AgentConfig {
     pub budget: Option<SessionBudget>,
     pub mode: AgentMode,
     pub sandbox_policy: SandboxPolicy,
+    pub decision_mode: watch::Sender<DecisionMode>,
     pub external_file_trust: Option<loom_permission::path_trust::PathTrust>,
     pub max_tool_rounds: usize,
     pub compaction_threshold: f32,
@@ -48,6 +58,7 @@ impl AgentConfig {
             budget: None,
             mode: AgentMode::Build,
             sandbox_policy: SandboxPolicy::WorkspaceWrite,
+            decision_mode: watch::Sender::new(DecisionMode::Ask),
             external_file_trust: None,
             max_tool_rounds: 16,
             compaction_threshold: 0.8,

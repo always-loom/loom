@@ -493,6 +493,7 @@ async fn dispatch_action(
         AppAction::SwitchModel(model) => {
             switch_model(core, app, session, events, &model).await?;
         }
+        AppAction::SetDecisionMode(mode) => session.set_decision_mode(mode),
         AppAction::ChangeDirectory { path, workspace } => {
             request_directory_change(&path, workspace, app, core, session, events).await;
         }
@@ -598,6 +599,7 @@ async fn run_tui_command(
     events: &mut broadcast::Receiver<Event>,
 ) -> Result<()> {
     match command {
+        "permissions" => app.open_permissions_picker(session.decision_mode()),
         "cd" | "dir" | "workspace" => {
             let argument = input
                 .split_once(char::is_whitespace)
@@ -792,6 +794,7 @@ async fn switch_model(
     let session_id = session.session_id().to_owned();
     match core.session_with_model(&session_id, model).await {
         Ok(new_session) => {
+            new_session.set_decision_mode(session.decision_mode());
             let _ = session.handle().submit(Op::Shutdown).await;
             *session = new_session;
             *events = session.handle().subscribe();

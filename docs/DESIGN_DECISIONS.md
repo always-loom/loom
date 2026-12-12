@@ -368,3 +368,10 @@ ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.
     untuk direktori tujuan yang dipilih. Kedua izin dicatat terpisah di direktori data Loom.
     Agent menyiapkan lampiran eksternal setelah izin. Jalur pembacaan memakai broker yang
     sama, dan shell serta tool tulis tetap mengikuti kebijakan sandbox.
+
+# Mode keputusan sesi TUI
+
+`/permissions` mengubah pilihan dalam sesi aktif. Agent tetap mengevaluasi kebijakan
+izin sebelum menyetujui edit otomatis. Pertanyaan yang dilewati memberi tahu model
+untuk memilih sendiri. Mode ini tidak menyimpan jawaban atau izin atas nama pengguna.
+Runtime dan frontend tetap menggunakan kontrak approval yang sama.

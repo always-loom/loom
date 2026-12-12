@@ -103,14 +103,22 @@ memasukkan daftar file sebagai mention `@path` untuk semua ekstensi, termasuk ek
 dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. Saat prompt dikirim,
 Loom meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan membatalkan
 pengiriman lampiran beserta prompt. Batas lampiran 10 MiB per file tetap berlaku. Fungsi murni
-`platform::paths::resolve_dropped(input, PathStyle, cwd, home) -> Vec<Candidate>` menangani:
-kutip tunggal/ganda, spasi ter-escape (`\ `), banyak path (per baris atau berkutip), `file://` + percent-decoding,
-`~`, path relatif ke cwd, `C:\...` dan UNC `\\server\share` (spasi dan kutip), `\\?\`.
-Path yang diketik atau di-drag menjadi `@path` hanya bila file ada di dalam workspace; jika tidak, tetap teks asli.
+`platform::paths::resolve_dropped(input, style) -> Vec<PathBuf>` menangani kutip tunggal dan
+ganda, spasi yang ditulis sebagai `\ `, beberapa path, serta URI `file://` dengan percent-decoding.
+Format Windows mencakup path drive dan UNC. Loom mencari path relatif dari workspace aktif.
+Paste teks atau drag-drop mengubah path file yang dikenali menjadi `@path`, termasuk
+file di luar workspace. Loom juga mengenali path absolut di awal prompt dan
+mempertahankan pertanyaan setelahnya. Gunakan kutip jika path sebelum pertanyaan
+mengandung spasi.
 Tool baca juga meminta izin untuk file eksternal. Dialog memberi pilihan **Allow once**,
 **Trust this path (don’t ask again)**, dan **Deny**. Gunakan `y`, `s`, `n`, atau pilih dengan
-`↑`/`↓` dan `Enter`. `Esc` menolak. File yang dipercaya berlaku untuk path kanonis tersebut dari
-workspace asal yang sama.
+`↑`/`↓` dan `Enter`. **Deny** adalah pilihan awal, dan `Esc` juga menolak.
+Trust baca berlaku untuk satu file kanonis dari workspace asal yang sama.
+
+Tanpa argumen, `/cd` dan `/dir` membuka picker subdirektori workspace aktif,
+sedangkan `/workspace` menampilkan direktori di bawah induk workspace aktif.
+Path yang ditulis langsung juga meminta verifikasi jika tujuan belum dipercaya.
+Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG.md#trust-path-tui)
 
 ## 7. Copy
 
@@ -142,6 +150,8 @@ workspace asal yang sama.
 | Salin balasan terakhir | `/copy` | |
 | Pilih kata / baris | klik 2x / 3x | |
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak; diff tampil di dialog |
+| Izin file eksternal atau navigasi | `y` / `s` / `n` | izinkan sekali / percayai path / tolak |
+| Mode keputusan | `/permissions`, `↑`/`↓`, `Enter`, `Esc` | pilih kapan agent menunggu keputusan pengguna |
 | Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
 | Direktori | `/cd <path>` atau `/dir <path>` | pilih subdirektori workspace aktif, lalu verifikasi tujuan |
 | Workspace | `/workspace <path>` | verifikasi tujuan, lalu mulai sesi dengan model aktif |
@@ -171,6 +181,15 @@ TUI mengaktifkan pelaporan modifier Kitty jika terminal mendukungnya.
 Jika terminal mengirim `Shift+Enter` sebagai `Enter` biasa, gunakan `Alt+Enter`
 untuk menambah baris pada pengaturan bawaan.
 
+### Mode keputusan sesi
+
+- **Ask for decisions** adalah mode bawaan. Agent memakai `ask_question` untuk keputusan penting dan menampilkan approval sesuai kebijakan sesi.
+- **Continue without questions** membiarkan agent memilih sendiri sambil tetap meminta approval yang diwajibkan.
+- **Auto-approve workspace edits** juga mengizinkan setiap edit workspace yang sudah lolos pemeriksaan kebijakan. Approval lain tetap mengikuti aturan sesi, termasuk shell, file eksternal, navigasi workspace, startup MCP, dan persetujuan rencana.
+
+Pergantian model mempertahankan pilihan dalam sesi aktif. Sesi baru atau yang dimuat
+ulang mulai dengan **Ask for decisions**.
+
 ## 9. `/doctor` harus melaporkan
 
 OS dan arsitektur; terminal terdeteksi (`WT_SESSION`, `TERM_PROGRAM`, `TERM`); sedang SSH/tmux; bracketed paste aktif atau tidak;
@@ -193,4 +212,7 @@ Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan
 - [ ] `/copy`; OSC 52 lewat SSH ke terminal lokal; perilaku di tmux
 - [ ] `/doctor` melaporkan kapabilitas dengan benar
 - [ ] approval file menampilkan diff yang sesuai; `y`/`s`/`n` bekerja
+- [ ] file eksternal dari clipboard, mention absolut, dan tool baca meminta izin sebelum dibaca
+- [ ] `/cd`, `/dir`, dan `/workspace` meminta izin untuk path yang diketik atau dipilih dari picker
+- [ ] opsi **Allow once** meminta izin lagi, **Deny** membatalkan aksi, dan **Trust this path** berlaku setelah Loom dibuka kembali
 - [ ] `/model` mengganti model sesi aktif; `/resume` memuat riwayat dan model tercatat

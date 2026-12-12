@@ -1,7 +1,7 @@
 //! `TurnRunner` implementation: provider, tools, session history, and events.
 
 use crate::{
-    definitions::{AgentConfig, OutboundRequestGuard, SharedSessionStore},
+    definitions::{AgentConfig, DecisionMode, OutboundRequestGuard, SharedSessionStore},
     hooks::{HookObserver, HookRequest},
     modes::AgentMode,
     plan_approval::request_plan_approval,
@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use loom_mcp::{McpApprovalHandler, McpProvider};
 use loom_memory::{recall::recall, store::MemoryStore};
-use loom_permission::{PermissionManager, PermissionRequest};
+use loom_permission::{PermissionAction, PermissionManager, PermissionRequest};
 use loom_prompt::{
     compaction::{plan_compaction, CompactionPlan},
     ProjectContext, PromptBuilder,
@@ -42,6 +42,7 @@ use std::{
         Arc, Mutex,
     },
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
@@ -67,6 +68,10 @@ pub struct AgentRunner {
 }
 
 impl AgentRunner {
+    pub fn decision_mode(&self) -> &watch::Sender<DecisionMode> {
+        &self.config.decision_mode
+    }
+
     pub fn new(
         provider: Arc<dyn LlmProvider>,
         tools: Arc<ToolRegistry>,
@@ -862,6 +867,15 @@ impl AgentRunner {
             if let Some(mcp) = &self.mcp {
                 runtime_context.extend(mcp.runtime_context());
             }
+            match *self.config.decision_mode.borrow() {
+                DecisionMode::Ask if tools.iter().any(|tool| tool.name == "ask_question") => {
+                    runtime_context.push("Use ask_question before making a consequential choice that the user has not delegated or already answered.".into());
+                }
+                DecisionMode::Ask => {}
+                DecisionMode::Continue | DecisionMode::AutoApproveEdits => {
+                    runtime_context.push("Make task decisions yourself using the user's stated goals. Continue with a reasonable assumption when needed. Respect permission requests and denials.".into());
+                }
+            }
         }
         let mut builder = PromptBuilder::new()
             .with_project_context(self.project_context.clone())
@@ -989,6 +1003,7 @@ impl AgentRunner {
                 events: context.events.clone(),
                 broker: context.approvals.clone(),
                 cancellation: context.cancel.clone(),
+                decision_mode: self.config.decision_mode.clone(),
             }),
         };
         Ok(
@@ -1003,6 +1018,7 @@ impl AgentRunner {
                     events: context.events.clone(),
                     broker: context.questions.clone(),
                     cancellation: context.cancel.clone(),
+                    decision_mode: self.config.decision_mode.clone(),
                 }))
                 .with_todos(self.todos.clone()),
         )
@@ -1185,6 +1201,7 @@ struct RuntimeQuestion {
     events: loom_runtime::EventSink,
     broker: loom_runtime::QuestionBroker,
     cancellation: CancellationToken,
+    decision_mode: watch::Sender<DecisionMode>,
 }
 
 #[async_trait]
@@ -1195,6 +1212,12 @@ impl QuestionHandler for RuntimeQuestion {
         options: Vec<String>,
         allow_custom: bool,
     ) -> Result<Option<String>> {
+        if *self.decision_mode.borrow() != DecisionMode::Ask {
+            return Err(LoomError::Tool {
+                name: "ask_question".into(),
+                message: "Automatic decisions are enabled. Choose an option and continue without waiting for user input.".into(),
+            });
+        }
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-question-{sequence}", self.turn_id);
         Ok(self
@@ -1216,6 +1239,7 @@ struct RuntimeToolApproval {
     events: loom_runtime::EventSink,
     broker: loom_runtime::ApprovalBroker,
     cancellation: CancellationToken,
+    decision_mode: watch::Sender<DecisionMode>,
 }
 
 #[async_trait]
@@ -1226,6 +1250,11 @@ impl ToolApprovalHandler for RuntimeToolApproval {
         reason: &str,
         diff: Option<&str>,
     ) -> Result<Approval> {
+        if *self.decision_mode.borrow() == DecisionMode::AutoApproveEdits
+            && request.action == PermissionAction::Write
+        {
+            return Ok(Approval::Allow);
+        }
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
         let action = request.action.verb();

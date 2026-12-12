@@ -10,9 +10,16 @@
 - Checkpoint: ~/.loom/checkpoints/
 - Memori lintas sesi: ~/.loom/memory.sqlite3
 - Audit tool: ~/.loom/audit.jsonl
+- Trust path TUI tersimpan di `$LOOM_HOME/trusted-files/` untuk baca file dan `$LOOM_HOME/trusted-workspaces/` untuk navigasi.
 
 Catatan lintas OS: `~` berarti `HOME` (Linux/macOS) atau `USERPROFILE` (Windows, mis. `C:\Users\nama\.loom`).
 Direktori data dapat dipindah dengan env `LOOM_HOME`. Alasan keputusan: `docs/DESIGN_DECISIONS.md` #14.
+
+## Trust path TUI
+
+Pilihan **Trust this path (don’t ask again)** menyimpan izin baca per file kanonis
+dan workspace asal. Izin navigasi tersimpan per direktori tujuan. Kedua izin
+berlaku saat Loom dibuka kembali. [Panduan picker TUI](KEYBINDINGS.md#6-path-dari-paste-atau-drag-drop)
 
 ## Integrasi fase 4.6 dan 4.7
 

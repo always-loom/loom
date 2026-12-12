@@ -57,6 +57,7 @@ use std::{
 };
 
 pub use invocables::{Invocable, InvocableKind};
+pub use loom_agent::DecisionMode;
 pub use loom_auth::{keyring as credentials, oauth as device_oauth};
 pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
@@ -139,6 +140,7 @@ pub struct CoreSession {
     session_id: String,
     route: ModelRoute,
     handle: SessionHandle,
+    decision_mode: tokio::sync::watch::Sender<DecisionMode>,
 }
 
 impl CoreSession {
@@ -156,6 +158,14 @@ impl CoreSession {
 
     pub fn handle(&self) -> &SessionHandle {
         &self.handle
+    }
+
+    pub fn decision_mode(&self) -> DecisionMode {
+        *self.decision_mode.borrow()
+    }
+
+    pub fn set_decision_mode(&self, mode: DecisionMode) {
+        self.decision_mode.send_replace(mode);
     }
 }
 
@@ -212,9 +222,16 @@ impl Core {
 
     pub fn resolve_pasted_paths(&self, text: &str) -> Option<String> {
         let style = Os::current()?.path_style();
-        let paths =
-            loom_clipboard::paste::resolve_workspace_paths(text, &self.workspace_root, style)?;
-        Some(self.format_path_mentions(paths))
+        loom_clipboard::paste::resolve_pasted_files(text, &self.workspace_root, style)
+            .map(|paths| self.format_path_mentions(paths))
+            .or_else(|| self.normalize_leading_file(text))
+    }
+
+    fn normalize_leading_file(&self, text: &str) -> Option<String> {
+        let (path, rest) =
+            loom_clipboard::paste::resolve_leading_file(text, Os::current()?.path_style())?;
+        let mention = self.format_file_mention(path.to_str()?);
+        Some(format!("{mention}{rest}"))
     }
 
     fn format_path_mentions(&self, paths: Vec<PathBuf>) -> String {
@@ -604,6 +621,9 @@ impl Core {
                 });
             }
         }
+        if let Some(prompt) = self.normalize_leading_file(input) {
+            return Ok(InputCommand::Task(prompt.trim_end().to_owned()));
+        }
         Ok(self.parse_user_input(input))
     }
 
@@ -748,6 +768,7 @@ impl Core {
         Ok(CoreSession {
             session_id,
             route,
+            decision_mode: runner.decision_mode().clone(),
             handle: spawn_session(Arc::new(runner)),
         })
     }
@@ -1082,6 +1103,7 @@ impl Core {
         Ok(CoreSession {
             session_id: session.id.clone(),
             route,
+            decision_mode: runner.decision_mode().clone(),
             handle: spawn_session(Arc::new(runner)),
         })
     }
@@ -2373,6 +2395,52 @@ provider = "ollama"
 
         assert_eq!(router.default_route().provider.name(), "openai-compatible");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn absolute_file_questions_prepare_external_references_before_approval() {
+        let workspace = TestDir::new();
+        let external = TestDir::new();
+        let file = external.path().join("README.md");
+        fs::write(&file, "contents stay out of the prompt until approval").unwrap();
+        let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(workspace.path())))
+            .load_with_overrides(
+                None,
+                Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
+                &Environment::new(),
+            )
+            .unwrap();
+        let core = CoreBuilder::from_config(config, workspace.path())
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        let question = "apa isi file itu";
+        for path in [
+            file.display().to_string(),
+            format!("\"{}\"", file.display()),
+        ] {
+            let input = format!("{path} {question}");
+            let prompt = core.resolve_pasted_paths(&input).unwrap();
+            assert_eq!(
+                core.resolve_input(&input).unwrap(),
+                InputCommand::Task(prompt.clone())
+            );
+            assert!(prompt.starts_with('@') && prompt.ends_with(question));
+            let (attachments, warnings) = core.prepare_mentions(&prompt);
+            assert_eq!(
+                attachments,
+                [Attachment::File {
+                    path: file.canonicalize().unwrap()
+                }]
+            );
+            assert!(warnings.is_empty());
+        }
+        assert_eq!(
+            core.resolve_input("/help").unwrap(),
+            InputCommand::Builtin(BuiltinCommand::Help)
+        );
     }
 
     #[test]

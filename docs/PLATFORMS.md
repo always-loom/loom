@@ -61,6 +61,7 @@ macOS (Apple Silicon), Windows 11 (Windows Terminal + konsol legacy), Linux (GNO
 - [ ] `loom exec` mengedit file berakhir baris CRLF dan hasilnya tetap CRLF (Windows)
 - [ ] Tool `shell` menjalankan perintah, lalu batal (Ctrl+C) membunuh proses anak (cek Task Manager/`ps`)
 - [ ] Nama file dengan spasi dan karakter Unicode di `@path`
+- [ ] Picker izin menampilkan tujuan kanonis untuk file eksternal dan navigasi workspace. Ulangi setelah membuka kembali Loom untuk menguji trust persisten.
 - [ ] Install MCP via `npx` berhasil (Windows: `npx.cmd`)
 - [ ] Server MCP HTTP remote dengan Bearer token: `list_tools` dan satu `call_tool` berhasil, server tanpa token menampilkan pesan autentikasi
 - [ ] `/doctor` menampilkan OS, shell, sandbox aktif, dan kapabilitas clipboard dengan benar
