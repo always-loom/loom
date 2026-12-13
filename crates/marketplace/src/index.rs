@@ -21,6 +21,8 @@ pub struct MarketplacePlugin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarketplaceIndex {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_origin: Option<String>,
     #[serde(default)]
     pub description: String,
     #[serde(

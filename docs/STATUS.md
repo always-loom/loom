@@ -1,6 +1,6 @@
 # Status proyek
 
-Terakhir diperbarui: 12 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 13 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
@@ -23,6 +23,16 @@ ke dialog tujuan. Uji terminal Linux mencakup dialog baca dan navigasi.
 TUI menyediakan `/permissions` untuk memilih mode keputusan sesi. Mode otomatis
 melewati pertanyaan pilihan, dengan opsi tambahan untuk menyetujui edit workspace
 yang lolos kebijakan izin.
+
+## Batch 13–15
+
+- TUI menampilkan progres setiap subagent dalam satu baris per tugas paralel.
+  `loom exec` menampilkan progres di stderr dalam mode teks dan pada event
+  `subagent_progress` dalam mode JSON.
+- `loom plugin marketplace preview` memverifikasi katalog HTTPS pada commit tetap.
+  Gunakan `add --yes` setelah review dan `install --yes` untuk memasang plugin terpilih.
+- Launcher AppContainer Windows memakai salinan privat dan memvalidasi perubahan sebelum
+  menulis ke workspace. Proses terbatas berjalan tanpa kapabilitas jaringan. Uji runtime Windows masih tercatat di [checklist](PLATFORMS.md#4-daftar-uji-manual-lintas-os-dijalankan-manusia).
 
 ## Perbaikan major audit deployment
 
@@ -84,7 +94,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.loomignore` | 6 |
 | Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, impor JSON `mcpServers`, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`); model baru default mengaktifkan tools | 54 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
-| Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, fallback path-only Windows, execpolicy | 13 |
+| Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, AppContainer Windows, execpolicy | 15 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention (mengabaikan `@skill:`) | 10 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction, tes snapshot | 13 |
@@ -95,9 +105,9 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Custom tools | `crates/custom_tools` | parser `shlex` + validator subset JSON Schema, substitusi placeholder, runner dengan permission/sandbox/timeout/output/pembatalan, `CoreBuilder::tool_registry`, `loom tools list` | 20 |
 | Hooks | `crates/hooks` | payload event (`session_start`, `before_tool`, `after_tool`, `on_message`), matcher glob/`|`, runner shell dengan process group, batas output, timeout, deny `before_tool`, pelaporan kegagalan; `CoreHookObserver` di core | 10 |
 | Custom commands | `crates/commands` | frontmatter `description`/`argument-hint`, indeks global/proyek dengan precedence, ekspansi `$ARGUMENTS`/`$1`–`$9`/`$0`, `Core::resolve_input`, varian `InputCommand::Tool`/`Skill`, `loom commands list/load` | 8 |
-| Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian/pencarian nama | 7 |
+| Marketplace | `crates/marketplace` | `marketplace.json` (array atau map), sumber git/npx/path + revisi, pencarian nama, metadata asal Git terverifikasi | 7 |
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
-| Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace` | 3 |
+| Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace`, pemeriksaan pin HTTPS | 4 |
 | Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook, orkestrasi setup provider (`provider_setup`) & reload router | 64 |
 | Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
@@ -235,7 +245,6 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - Picker `/cd`, `/dir`, dan `/workspace` dapat membuka direktori bertingkat. Memilih tujuan memakai verifikasi yang sama dengan path ketikan.
 - Uji PTY Linux mencakup kutip dalam nama file, penghapusan satu lampiran,
   penolakan file eksternal, dan navigasi direktori bertingkat hingga dialog izin.
-- Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
 - `loom mcp import <path>` mengimpor `mcpServers` JSON ke `loom.toml`; entri bernama sama ditolak, dan hasil divalidasi sebelum tulis. Env dan header dari sumber disalin apa adanya.
 - MCP 3.1a mendukung transport stdio, 3.1b menambahkan Streamable HTTP untuk server remote, dan 3.1c
   menambahkan OAuth interaktif via `loom mcp login/logout`. OAuth menerima client publik pra-terdaftar
@@ -258,8 +267,7 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.
 - Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
   mengganti riwayat secara atomik; estimasi token tetap heuristik.
-- macOS memakai Seatbelt melalui `sandbox-exec` yang deprecated. Windows menerapkan path policy,
-  approval shell, dan Job Object. Isolasi filesystem dan jaringan tingkat OS pada Windows masih terbuka.
+- macOS memakai Seatbelt melalui `sandbox-exec` yang deprecated. Windows memakai AppContainer dan Job Object serta tetap meminta approval shell.
 - `scripts/check_platforms.sh` mengecualikan crate dengan dependensi C (rusqlite) dan dependennya; perbarui daftar `EXCLUDE` saat menambah crate serupa.
 
 - `loom mcp test <server>` menampilkan hasil handshake, metode autentikasi, dan daftar tool.

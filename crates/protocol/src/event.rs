@@ -38,6 +38,28 @@ pub enum FinishReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SubagentState {
+    Running,
+    Tool { name: String },
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl std::fmt::Display for SubagentState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Running => f.write_str("running"),
+            Self::Tool { name } => write!(f, "running {name}"),
+            Self::Completed => f.write_str("completed"),
+            Self::Failed => f.write_str("failed"),
+            Self::Cancelled => f.write_str("cancelled"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     TurnStarted {
@@ -46,6 +68,12 @@ pub enum Event {
     TextDelta {
         turn_id: u64,
         text: String,
+    },
+    SubagentProgress {
+        turn_id: u64,
+        id: String,
+        description: String,
+        state: SubagentState,
     },
     ToolCallBegin {
         turn_id: u64,

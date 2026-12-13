@@ -2,6 +2,7 @@
 
 use clap::Subcommand;
 use loom_core::CoreBuilder;
+use loom_installer::marketplace;
 use loom_marketplace::MarketplaceIndex;
 use loom_protocol::{LoomError, Result};
 use std::path::Path;
@@ -34,12 +35,20 @@ pub enum PluginCommand {
 /// Marketplace index commands.
 #[derive(Debug, Subcommand)]
 pub enum MarketplaceCommand {
-    /// Add a marketplace from a local `marketplace.json` or directory.
+    /// Add a local marketplace or an HTTPS Git repository pinned to a commit.
     Add {
         /// Marketplace name used by `plugin install name@marketplace`.
         name: String,
-        /// Path to a marketplace directory or `marketplace.json` file.
+        /// Local path or HTTPS repository URL followed by #<commit>.
         path: String,
+        /// Approve adding a remote marketplace after reviewing its pin.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Inspect an HTTPS marketplace at a pinned commit without registering it.
+    Preview {
+        /// HTTPS repository URL followed by #<commit>.
+        source: String,
     },
     /// List configured marketplace indexes.
     List,
@@ -93,12 +102,23 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
             }
         }
         PluginCommand::Marketplace { command } => match command {
-            MarketplaceCommand::Add { name, path } => {
-                add_marketplace(home, &name, Path::new(&path))?
+            MarketplaceCommand::Add { name, path, yes } => {
+                marketplace::index_path(home, &name)?;
+                if path.starts_with("https://") {
+                    if !yes {
+                        return Err(LoomError::Config("review the pinned remote with plugin marketplace preview, then use --yes to add it".into()));
+                    }
+                    let index = marketplace::preview(&path)?;
+                    marketplace::save(home, &name, &index)?;
+                    show_preview(&index);
+                } else {
+                    add_marketplace(home, &name, Path::new(&path))?;
+                }
             }
+            MarketplaceCommand::Preview { source } => show_preview(&marketplace::preview(&source)?),
             MarketplaceCommand::List => list_marketplaces(home)?,
             MarketplaceCommand::Remove { name } => {
-                let path = home.join("marketplaces").join(format!("{name}.json"));
+                let path = marketplace::index_path(home, &name)?;
                 if path.exists() {
                     std::fs::remove_file(&path).map_err(|source| {
                         LoomError::Config(format!("could not remove {}: {source}", path.display()))
@@ -126,21 +146,9 @@ fn add_marketplace(home: &Path, name: &str, path: &Path) -> Result<()> {
     if index.name.is_empty() {
         return Err(LoomError::Config("marketplace.json has no name".into()));
     }
-    let destination = home.join("marketplaces").join(format!("{name}.json"));
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| {
-            LoomError::Config(format!("could not create marketplace directory: {source}"))
-        })?;
-    }
-    let serialized = serde_json::to_string_pretty(&index).map_err(|source| {
-        LoomError::Config(format!("could not serialize marketplace: {source}"))
-    })?;
-    std::fs::write(&destination, format!("{serialized}\n")).map_err(|source| {
-        LoomError::Config(format!(
-            "could not write {}: {source}",
-            destination.display()
-        ))
-    })?;
+    let mut index = index;
+    index.verified_origin = None;
+    marketplace::save(home, name, &index)?;
     println!(
         "Added marketplace {} with {} plugin(s) from {}",
         index.name,
@@ -148,6 +156,17 @@ fn add_marketplace(home: &Path, name: &str, path: &Path) -> Result<()> {
         path.display()
     );
     Ok(())
+}
+
+fn show_preview(index: &MarketplaceIndex) {
+    println!(
+        "{:?} · {}",
+        index.name,
+        index.verified_origin.as_deref().unwrap_or_default()
+    );
+    for plugin in &index.plugins {
+        println!("{}	{:?}	{}", plugin.name, plugin.version, plugin.source);
+    }
 }
 
 fn list_marketplaces(home: &Path) -> Result<()> {
@@ -175,7 +194,12 @@ fn list_marketplaces(home: &Path) -> Result<()> {
             continue;
         }
         let index = MarketplaceIndex::load(&path)?;
-        println!("{}\t{} plugin(s)", index.name, index.plugins.len());
+        println!(
+            "{:?}\t{} plugin(s)\t{}",
+            index.name,
+            index.plugins.len(),
+            index.verified_origin.as_deref().unwrap_or("local")
+        );
         found = true;
     }
     if !found {

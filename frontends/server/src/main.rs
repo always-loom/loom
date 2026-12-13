@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(code) = loom_core::run_sandbox_worker() {
+        std::process::exit(code);
+    }
     let token = std::env::var("LOOM_SERVER_TOKEN")?;
     if token.len() < 32 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(

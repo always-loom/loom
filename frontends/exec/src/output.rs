@@ -179,6 +179,14 @@ async fn run_op(
                     interrupt(handle, format).await?;
                 }
             }
+            Event::SubagentProgress {
+                id,
+                description,
+                state,
+                ..
+            } if format == OutputFormat::Text => {
+                eprintln!("loom: {id} · {description} · {state}");
+            }
             Event::ProviderFallback {
                 from_model,
                 to_model,

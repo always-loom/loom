@@ -307,6 +307,7 @@ pub struct App {
     directory_approval: Option<(PathBuf, PendingApproval)>,
     pending_question: Option<PendingQuestion>,
     tool_calls: HashMap<String, usize>,
+    subagent_rows: HashMap<String, usize>,
     paste_buffer: PasteBuffer,
     pending_attachments: Vec<Option<Attachment>>,
     pasted_files: Vec<PathBuf>,
@@ -359,6 +360,7 @@ impl App {
             directory_approval: None,
             pending_question: None,
             tool_calls: HashMap::new(),
+            subagent_rows: HashMap::new(),
             paste_buffer: PasteBuffer::default(),
             pending_attachments: Vec::new(),
             pasted_files: Vec::new(),
@@ -1214,6 +1216,7 @@ impl App {
     pub fn session_resumed(&mut self, model: &str, messages: Vec<Message>) {
         self.messages.clear();
         self.tool_calls.clear();
+        self.subagent_rows.clear();
         self.pending_approval = None;
         self.pending_attachments.clear();
         self.pasted_files.clear();
@@ -1230,6 +1233,7 @@ impl App {
     pub fn workspace_switched(&mut self, path: &std::path::Path) {
         self.messages.clear();
         self.tool_calls.clear();
+        self.subagent_rows.clear();
         self.pending_approval = None;
         self.pending_question = None;
         self.pending_attachments.clear();
@@ -1554,6 +1558,36 @@ impl App {
                         detail: None,
                         expanded: false,
                     });
+                }
+            }
+            Event::SubagentProgress {
+                id,
+                description,
+                state,
+                ..
+            } => {
+                let content = format!("{description} · {state}");
+                if let Some(row) = self
+                    .subagent_rows
+                    .get(&id)
+                    .and_then(|index| self.messages.get_mut(*index))
+                {
+                    row.content = content;
+                } else {
+                    self.subagent_rows.insert(id.clone(), self.messages.len());
+                    self.messages.push(ChatMessage {
+                        role: MessageRole::Activity,
+                        content,
+                        detail: None,
+                        expanded: false,
+                    });
+                }
+                use loom_protocol::event::SubagentState;
+                if matches!(
+                    state,
+                    SubagentState::Completed | SubagentState::Failed | SubagentState::Cancelled
+                ) {
+                    self.subagent_rows.remove(&id);
                 }
             }
             Event::ToolCallBegin { call_id, name, .. } => {
@@ -2399,6 +2433,35 @@ mod tests {
         });
         assert!(app.transcript_contains("hello"));
         assert!(app.transcript_contains("[output truncated]"));
+    }
+
+    #[test]
+    fn subagent_progress_updates_each_row_in_place() {
+        use loom_protocol::event::SubagentState;
+        let mut app = App::new();
+        for (id, state) in [
+            ("first", SubagentState::Running),
+            ("second", SubagentState::Running),
+            (
+                "first",
+                SubagentState::Tool {
+                    name: "grep".into(),
+                },
+            ),
+            ("second", SubagentState::Completed),
+            ("first", SubagentState::Cancelled),
+        ] {
+            app.apply_event(Event::SubagentProgress {
+                turn_id: 1,
+                id: id.into(),
+                description: id.into(),
+                state,
+            });
+        }
+        assert_eq!(app.messages.len(), 2);
+        assert_eq!(app.messages[0].content, "first · cancelled");
+        assert_eq!(app.messages[1].content, "second · completed");
+        assert!(app.subagent_rows.is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Install from git/npx/GitHub, pin versions, and maintain a lockfile.
 pub mod git;
 pub mod lockfile;
+pub mod marketplace;
 pub mod npx;
 pub mod uninstall;
 
@@ -27,7 +28,7 @@ pub struct InstalledPlugin {
 /// a prompt. The plugin is validated and its manifest name/version is recorded in
 /// `<home>/loom.lock`.
 pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin> {
-    let source = resolve_source(spec, home)?;
+    let (source, advertised) = resolve_source(spec, home)?;
     if source.requires_approval() && !approve {
         return Err(LoomError::Config(format!(
             "installing {} from {} can run code; approve it with --yes",
@@ -48,6 +49,7 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
             copy_dir(Path::new(&source.value), &temp)?;
             None
         }
+        SourceKind::Git if advertised.is_some() => Some(marketplace::install(&source, &temp)?),
         SourceKind::Git => Some(git::install(&source, &temp)?),
         SourceKind::Npx => {
             let package = match source.rev.as_deref() {
@@ -59,6 +61,17 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
         }
     };
     let plugin = Plugin::load(&temp)?;
+    if let Some(advertised) = advertised {
+        if (
+            plugin.manifest.name.as_str(),
+            plugin.manifest.version.as_str(),
+        ) != (advertised.name.as_str(), advertised.version.as_str())
+        {
+            return Err(LoomError::Config(
+                "verified plugin manifest does not match the marketplace name and version".into(),
+            ));
+        }
+    }
     let mut lock = lockfile::Lockfile::load(home)?;
 
     let destination = home.join("plugins").join(&plugin.manifest.name);
@@ -119,7 +132,10 @@ pub fn installed(home: &Path) -> Result<Vec<InstalledPlugin>> {
     Ok(plugins)
 }
 
-fn resolve_source(spec: &str, home: &Path) -> Result<Source> {
+fn resolve_source(
+    spec: &str,
+    home: &Path,
+) -> Result<(Source, Option<loom_marketplace::MarketplacePlugin>)> {
     if let Some((name, marketplace)) = spec.rsplit_once('@') {
         let looks_like_marketplace = !name.is_empty()
             && !name.starts_with('@')
@@ -127,18 +143,25 @@ fn resolve_source(spec: &str, home: &Path) -> Result<Source> {
             && !name.contains("://")
             && !Path::new(name).exists();
         if looks_like_marketplace {
-            let path = home
-                .join("marketplaces")
-                .join(format!("{marketplace}.json"));
-            if path.exists() {
+            if let Ok(path) = marketplace::index_path(home, marketplace) {
+                if !path.is_file() {
+                    return Ok((Source::parse(spec)?, None));
+                }
                 let index = MarketplaceIndex::load(&path)?;
                 if let Some(plugin) = index.get(name) {
-                    return Source::parse(&plugin.source);
+                    if let Some(origin) = &index.verified_origin {
+                        marketplace::pinned_source(origin)?;
+                        return Ok((
+                            marketplace::pinned_source(&plugin.source)?,
+                            Some(plugin.clone()),
+                        ));
+                    }
+                    return Ok((Source::parse(&plugin.source)?, None));
                 }
             }
         }
     }
-    Source::parse(spec)
+    Ok((Source::parse(spec)?, None))
 }
 
 fn copy_dir(source: &Path, dest: &Path) -> Result<()> {

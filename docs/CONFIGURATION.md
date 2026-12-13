@@ -254,8 +254,9 @@ Default `workspace-write`; `read-only`
 menolak penulisan dan jaringan, sedangkan `full` menonaktifkan sandbox OS secara sengaja (tampil
 sebagai peringatan di `loom doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
 `workspace-write` **menolak jaringan**, sehingga `npx -y ...` yang mengunduh paket hanya berhasil
-dengan `policy = "full"` atau setelah paket tersedia lokal. macOS memakai Seatbelt dan Windows
-hanya path policy + approval; lihat `docs/PLATFORMS.md`.
+dengan `policy = "full"` atau setelah paket tersedia lokal. macOS memakai Seatbelt. Windows
+memakai AppContainer tanpa kapabilitas jaringan dan tetap memerlukan approval shell.
+[Lihat kebijakan per OS](PLATFORMS.md).
 
 `[mcp.servers.<nama>]` menerima tepat satu transport: `command` (+ `args`, `env`, `cwd`) untuk
 subprocess stdio, atau `url` untuk server remote Streamable HTTP (+ `headers` statis dan

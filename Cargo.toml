@@ -5,7 +5,7 @@ members = ["crates/*", "frontends/*"]
 [workspace.package]
 version = "0.0.0-beta.1"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.90"
 license = "Apache-2.0"
 repository = "https://github.com/pandhu-rendra/loom"
 
@@ -62,6 +62,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 unicode-width = "0.2"
 unicode-segmentation = "1.13"
 url = "2"
+sandboxrs-windows = "0.1.1"
 fs4 = "1"
 flate2 = "1"
 sha2 = "0.11"

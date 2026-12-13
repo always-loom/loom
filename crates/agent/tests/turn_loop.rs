@@ -229,6 +229,90 @@ impl Tool for NamedTool {
 }
 
 #[tokio::test]
+async fn task_reports_child_progress_in_the_parent_turn() {
+    use loom_protocol::event::SubagentState;
+
+    let root = TestDir::new();
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "task",
+            "parent-task",
+            r#"{"tasks":[{"description":"Inspect workspace","prompt":"Inspect files"}]}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "Child result".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "Parent result".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let session = spawn_session(Arc::new(runner(
+        provider,
+        shared_store(root.path()),
+        root.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        ToolRegistry::new(),
+    )));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Delegate the check")))
+        .await
+        .unwrap();
+
+    let (started, finished) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let started = next_event(&mut events, |event| {
+            matches!(
+                event,
+                Event::SubagentProgress {
+                    state: SubagentState::Running,
+                    ..
+                }
+            )
+        })
+        .await;
+        let finished = next_event(&mut events, |event| {
+            matches!(
+                event,
+                Event::SubagentProgress {
+                    state: SubagentState::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+        (started, finished)
+    })
+    .await
+    .unwrap();
+    let Event::SubagentProgress {
+        turn_id,
+        id,
+        description,
+        ..
+    } = started
+    else {
+        unreachable!();
+    };
+    assert_eq!(description, "Inspect workspace");
+    assert_eq!(
+        finished,
+        Event::SubagentProgress {
+            turn_id,
+            id,
+            description,
+            state: SubagentState::Completed,
+        }
+    );
+}
+
+#[tokio::test]
 async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
     let temp = TestDir::new();
     let store = shared_store(temp.path());

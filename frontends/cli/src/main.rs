@@ -182,6 +182,9 @@ enum MemoryCommand {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    if let Some(code) = loom_core::run_sandbox_worker() {
+        std::process::exit(code);
+    }
     match run().await {
         Ok(code) => code,
         Err(error) => {

@@ -30,6 +30,7 @@ use loom_provider::{
     LlmProvider,
 };
 use loom_runtime::{spawn_session, CancellationToken, SessionHandle};
+pub use loom_sandbox::windows::run_worker as run_sandbox_worker;
 use loom_sandbox::SandboxPolicy;
 use loom_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
 use loom_session::{NewSession, SessionError, SessionStore};
@@ -1941,11 +1942,14 @@ impl CoreBuilder {
                 status: CheckStatus::Warning,
                 detail: "Seatbelt uses deprecated sandbox-exec; the launcher is checked when the shell runs".into(),
             }),
-            Some(Os::Windows) => checks.push(DoctorCheck {
-                name: "sandbox".into(),
-                status: CheckStatus::Warning,
-                detail: "path policy and shell approval; OS-level filesystem isolation is not yet available".into(),
-            }),
+            Some(Os::Windows) => {
+                let (usable, detail) = loom_sandbox::windows::app_container_status();
+                checks.push(DoctorCheck {
+                    name: "sandbox".into(),
+                    status: if usable { CheckStatus::Pass } else { CheckStatus::Fail },
+                    detail: format!("AppContainer: {detail}"),
+                });
+            }
             None => checks.push(DoctorCheck {
                 name: "sandbox".into(),
                 status: CheckStatus::Fail,

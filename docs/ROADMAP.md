@@ -39,9 +39,8 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
       *Selesai bila*: tes dengan direktori sementara; shell berhenti saat `cancel` dan proses anak tidak yatim;
       tes CRLF; CI hijau di 3 OS.
 - [x] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
-      approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows tahap awal
-      = path policy + approval wajib untuk shell (+ batas Job Object). `/doctor` melaporkan sandbox yang benar-benar aktif;
-      bila tidak ada, naikkan tingkat approval. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
+      approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows AppContainer dan Job Object.
+      `/doctor` melaporkan hasil probe AppContainer. Approval tetap wajib untuk shell Windows. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
       Landlock memerlukan ABI v10 agar isolasi filesystem serta TCP/UDP dapat ditegakkan dan gagal tertutup bila kernel
       tidak mendukungnya; macOS memakai profil `sandbox-exec` deprecated dan gagal tertutup bila launcher tidak tersedia.
       *Selesai bila*: tes menolak tulis di luar workspace dan perintah terlarang (termasuk lewat symlink dan variasi huruf),
@@ -134,7 +133,7 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
 - [x] **3.2 skills**: loader `SKILL.md` (frontmatter subset YAML), indeks global `~/.loom/skills` + proyek `.loom/skills` (proyek menang), warning skill rusak, dan muat isi on-demand lewat tool `skill`, `loom skills load`, atau `/nama-skill`/`@skill:nama` di TUI; hanya `name`/`description` (opsional `disable-model-invocation`) masuk prompt. Batas: lokal saja, tanpa plugin/marketplace, dan skill proyek perlu ditinjau bila dari repo pihak ketiga.
 - [x] **3.3 custom_tools**: tool dari `[[tools]]` di config (command argv + `input_schema` JSON string) dengan parser/validator subset JSON Schema, substitusi placeholder setelah split, permission/sandbox/timeout/batas output/pembatalan, hubungannya ke `ToolRegistry` di core, `loom tools list`, tes dan dokumentasi. Batas: definisi lokal saja, tanpa plugin/URL/setting per tool, dan native Windows/macOS belum diverifikasi.
 - [x] **3.4 hooks + commands**: event hook (before/after tool, on_message, session start), slash command markdown.
-- [x] **3.5 plugin + marketplace + installer**: manifest plugin, `hook_bridge`, `marketplace.json`, install via git/npx/path, pin revisi, `loom.lock`, uninstall, approval sumber remote, dan integrasi core (skills/command/MCP/hook). Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang. Batas: `npx` memakai `npm pack` + `tar` (perlu Node/npm/tar), marketplace lokal saja (`add` menerima path, bukan clone URL otomatis), dan native Windows/macOS belum diuji.
+- [x] **3.5 plugin + marketplace + installer**: manifest plugin, `hook_bridge`, `marketplace.json`, install via git/npx/path, pin revisi, `loom.lock`, uninstall, approval sumber remote, dan integrasi core (skills/command/MCP/hook). Windows: `npx.cmd`/`git.exe` via PATHEXT; deteksi `git`/`node` yang tidak terpasang. Batas: `npx` memakai `npm pack` + `tar` (perlu Node/npm/tar), marketplace Git memerlukan HTTPS dan pin commit penuh, dan native Windows/macOS belum diuji.
 - [x] **3.6 picker invocable terpadu**: `/` menampilkan command bawaan, command kustom, command TUI, tool (termasuk `task`), tool MCP, dan skill lengkap dengan deskripsi dan hint argumen; `@` menampilkan file workspace dan skill dalam satu picker. Tool dipanggil langsung tanpa model lewat `Op::RunTool`, MCP dinyalakan sekali saat picker `/` pertama dibuka (`Op::StartMcp`), dan skill dapat dipanggil lewat `/nama-skill` maupun `@skill:nama`. Resolusi mengikuti urutan custom command → built-in → tool → skill. Batas: server WebSocket/ACP/gateway tidak memiliki picker visual TUI; hasil tool langsung tidak disimpan ke riwayat percakapan (tetap masuk audit log).
   - Pencarian file `@` berjalan di latar; picker menampilkan status sampai hasil file siap.
   - TUI menyediakan command inventaris `/mcp`, `/plugins`, `/tools`, `/skills`, `/commands`, dan `/memory`.
@@ -171,6 +170,13 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - Discovery mendukung auto-isi metadata model (`context_window`, `max_output`, `supports_images`, `supports_pdf`, `supports_tools`), paginasi (`after_id`/`nextPageToken`), dan preset `custom-anthropic` (`protocol = "anthropic"`).
   - Judul sesi otomatis diisi dari pesan pertama; `loom usage` dan `/usage` merinci pemakaian per model; parity `/provider`, `/model`, `/compact` tersedia di `frontends/server` (`ClientOp`), `crates/acp`, dan `frontends/gateway`.
   - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar (selain 9router lokal) dan transport bot penuh belum dijalankan.
+
+## Batch 13–15
+
+- [x] **13. Progres subagent langsung** melalui event sesi, baris aktivitas TUI dan `loom exec`.
+- [x] **14. Marketplace Git terverifikasi** melalui preview pin katalog dan plugin, approval eksplisit, lalu verifikasi commit saat instalasi.
+- [x] **15. Sandbox OS Windows** melalui launcher AppContainer yang menolak eksekusi bila backend tidak tersedia.
+- [ ] Uji runtime AppContainer, filesystem, jaringan, MCP stdio, dan pembatalan pada Windows native.
 
 ## Fase 5 — Rilis & kualitas
 - [ ] Verifikasi native tiga OS untuk dialog TUI `ask_question` dan tentukan respons `QuestionRequested` pada frontend non-TUI.

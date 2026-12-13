@@ -77,7 +77,7 @@ impl Tool for ShellTool {
 
     fn runtime_context(&self) -> Option<String> {
         Some(format!(
-            "Active shell: {:?} ({}); Linux uses fail-closed Landlock ABI 10, macOS uses Seatbelt via sandbox-exec (deprecated, fail-closed), and Windows uses path policy only with required approval. The full policy disables sandboxing.",
+            "Active shell: {:?} ({}); Linux uses fail-closed Landlock ABI 10, macOS uses Seatbelt via sandbox-exec (deprecated, fail-closed), and Windows uses AppContainer without network capabilities and still requires shell approval. The full policy disables sandboxing.",
             self.selection.kind,
             self.selection.program
         ))

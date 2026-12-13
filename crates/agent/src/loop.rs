@@ -567,7 +567,7 @@ impl AgentRunner {
                 .execute(call.input.clone(), &tool_context)
                 .await
         } else {
-            self.execute_tool(&call.name, call.input.clone(), &tool_context)
+            self.execute_tool(context, &call.name, call.input.clone(), &tool_context)
                 .await
         };
         if context.cancel.is_cancelled() {
@@ -1030,13 +1030,14 @@ impl AgentRunner {
 
     async fn execute_tool(
         &self,
+        turn_context: &TurnContext,
         name: &str,
         arguments: Value,
         context: &ToolContext,
     ) -> Result<loom_tools::ToolOutput> {
         if name == "task" && self.tools.get(name).is_none() {
             if let Some(manager) = &self.subagents {
-                let runner: Arc<dyn TaskRunner> = manager.clone();
+                let runner = manager.for_turn(turn_context);
                 let tool =
                     TaskTool::new(runner).with_approvals(context.task_approval_handler().cloned());
                 return tool.execute(arguments, context).await;

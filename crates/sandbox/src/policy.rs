@@ -19,7 +19,7 @@ pub enum SandboxPolicy {
 pub enum SandboxBackend {
     Landlock,
     Seatbelt,
-    PathPolicyOnly,
+    AppContainer,
     DisabledByPolicy,
 }
 
@@ -62,11 +62,11 @@ impl SandboxLaunch {
                         macos::sandbox_exec_command(&workspace, policy, program, args)?;
                     (SandboxBackend::Seatbelt, program, args)
                 }
-                Os::Windows => (
-                    SandboxBackend::PathPolicyOnly,
-                    program.as_os_str().to_owned(),
-                    args.iter().map(OsString::from).collect(),
-                ),
+                Os::Windows => {
+                    let (program, args) =
+                        crate::windows::sandbox_command(&workspace, policy, program, args)?;
+                    (SandboxBackend::AppContainer, program, args)
+                }
             }
         };
 
@@ -101,8 +101,8 @@ impl SandboxLaunch {
             SandboxBackend::Seatbelt => {
                 "Seatbelt via sandbox-exec; this utility is deprecated by Apple"
             }
-            SandboxBackend::PathPolicyOnly => {
-                "path policy only; OS sandboxing is unavailable and shell execution still requires approval"
+            SandboxBackend::AppContainer => {
+                "Windows AppContainer with filesystem grants and no network capabilities"
             }
             SandboxBackend::DisabledByPolicy => "sandboxing is disabled by the full policy",
         }
@@ -129,8 +129,15 @@ impl SandboxLaunch {
             }
 
             SandboxBackend::Seatbelt
-            | SandboxBackend::PathPolicyOnly
-            | SandboxBackend::DisabledByPolicy => action(),
+            | SandboxBackend::AppContainer
+            | SandboxBackend::DisabledByPolicy => {
+                if self.backend == SandboxBackend::AppContainer && !cfg!(windows) {
+                    return Err(loom_protocol::LoomError::Internal(
+                        "AppContainer requires Windows".into(),
+                    ));
+                }
+                action()
+            }
         }
     }
 }
@@ -172,11 +179,16 @@ mod tests {
             &args,
         )
         .unwrap();
-        assert_eq!(windows.backend(), SandboxBackend::PathPolicyOnly);
+        assert_eq!(windows.backend(), SandboxBackend::AppContainer);
         assert_eq!(
-            windows.program().to_string_lossy(),
-            r"C:\Windows\System32\cmd.exe"
+            windows.program(),
+            std::env::current_exe().unwrap().as_os_str()
         );
+        assert_eq!(windows.args()[0], "--loom-windows-sandbox-worker");
+        assert_eq!(windows.args()[1], "rw");
+        assert_eq!(windows.args()[2], r"C:\workspace");
+        assert_eq!(windows.args()[3], r"C:\Windows\System32\cmd.exe");
+        assert_eq!(windows.args()[4..], args.map(OsString::from));
     }
 
     #[test]

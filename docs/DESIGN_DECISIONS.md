@@ -29,8 +29,8 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Periksa ulang changelog crossterm; bila Windows sudah didukung, jalur burst tetap dipertahankan sebagai fallback.
 17. **Seleksi mouse digambar TUI sendiri; OSC 52 hanya untuk terminal di allowlist.** Alasan: mouse capture mematikan seleksi
     native; VTE (GNOME/XFCE Terminal) tidak mendukung OSC 52 dan bisa mencetak sekuensnya.
-18. **Sandbox Windows tahap awal = path policy + approval wajib untuk shell**, dilaporkan jujur di `/doctor`. Bila sandbox OS tidak
-    tersedia, tingkat approval dinaikkan, bukan diturunkan.
+18. **Sandbox Windows memakai AppContainer** untuk `read-only` dan `workspace-write`; shell tetap meminta approval.
+    Launcher memerlukan AppContainer tanpa kapabilitas jaringan. Bila backend gagal, perintah berhenti dan `/doctor` melaporkan hasil probe.
 19. **Gambar masuk lewat clipboard native / `Alt+V` / `/paste-image` / `@path`**, bukan lewat paste terminal (hanya teks).
 20. **CI native 3 OS adalah bukti perilaku; `just platforms` hanya cek kompilasi.** Agent dilarang mengklaim "teruji di macOS/Windows"
     bila hanya dijalankan di Linux.
@@ -55,7 +55,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 27. **5 Des 2026 — Landlock dijalankan pada thread launcher khusus, bukan thread aplikasi; filesystem dan TCP/UDP memakai
     persyaratan ABI v10 hard dan eksekusi ditolak bila penerapan tidak penuh.** Landlock melekat pada thread serta turunannya,
     sehingga membatasi worker thread aplikasi dapat membatasi proses Loom sendiri. macOS memakai profil Seatbelt melalui
-    `sandbox-exec` deprecated dan Windows melaporkan path-policy-only; keduanya tidak mengklaim isolasi OS yang tidak ada.
+    `sandbox-exec` deprecated. Implementasi Windows dijelaskan pada keputusan AppContainer.
 28. **5 Des 2026 — Prompt dibangun deterministik dari instruksi dasar, `AGENTS.md` di akar proyek, skema tool, dan konteks runtime.**
     File instruksi dibatasi 64 KiB dan symlink yang keluar dari akar proyek ditolak. Compaction memakai estimator token yang
     sudah ada di `models`, mempertahankan pesan terbaru, dan menyiapkan permintaan ringkasan tanpa memanggil provider; agent loop
@@ -346,10 +346,10 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   Target desain: AppContainer membatasi akses filesystem/jaringan; Job Object
   membatasi proses turunan dan pembatalan. `full` tetap tanpa sandbox. Workspace
   tidak boleh diberi ACL SID sandbox secara langsung; isolasi writable harus memakai
-  staging privat dan pemindahan hasil yang tervalidasi. Belum ada dependency aman
-  yang lolos pemeriksaan stabilitas dan audit, jadi implementasi ditahan sampai
-  batas `unsafe_code = forbid` dapat dipenuhi lewat wrapper tepercaya atau izin
-  khusus untuk crate platform yang diaudit.
+  staging privat dan pemindahan hasil yang tervalidasi. Launcher memakai wrapper Rust
+  `sandboxrs-windows`, memeriksa backend yang dipilih, dan memberi ACL pada staging.
+  Perubahan diterapkan setelah proses berhenti. Konflik dengan isi workspace dan
+  reparse point membatalkan penerapan.
 # Pertanyaan interaktif TUI
 
 `ask_question` memakai pasangan `Event::QuestionRequested` dan
@@ -406,3 +406,11 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
 - **13 Des 2026 — Frontend menjawab pertanyaan pada giliran aktif.** ACP memakai form jika
   koneksi mengiklankan dukungan. Gateway menerima jawaban dengan ID pertanyaan dari channel
   dan pengguna yang masuk allowlist. Sesi gateway hanya menawarkan tool klarifikasi.
+
+### Progres subagent dan marketplace Git
+
+- Event progres membawa ID tugas, deskripsi pendek, serta status atau nama tool. TUI memperbarui
+  satu baris per tugas. Argumen, output tool, dan teks model anak tetap di sesi anak.
+- Pratinjau marketplace mengambil `marketplace.json` sebagai blob Git pada commit yang dipin.
+  Katalog disimpan setelah persetujuan. Instalasi memeriksa pin plugin dan identitas manifest
+  sebelum mengganti plugin lokal.

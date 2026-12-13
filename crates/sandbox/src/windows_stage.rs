@@ -1,0 +1,278 @@
+//! Salinan privat workspace untuk proses AppContainer.
+
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, Error, ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Entry {
+    Directory,
+    File([u8; 32]),
+}
+
+type Snapshot = BTreeMap<PathBuf, Entry>;
+
+pub(super) struct StagedWorkspace {
+    baseline: Snapshot,
+}
+
+impl StagedWorkspace {
+    pub(super) fn copy(source: &Path, destination: &Path) -> io::Result<Self> {
+        fs::create_dir(destination)?;
+        let mut baseline = Snapshot::new();
+        scan(source, Path::new(""), Some(destination), &mut baseline)?;
+        Ok(Self { baseline })
+    }
+
+    pub(super) fn apply(&self, stage: &Path, destination: &Path) -> io::Result<()> {
+        let workspace_id: String = Sha256::digest(destination.as_os_str().as_encoded_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(std::env::temp_dir().join(format!("loom-appcontainer-{workspace_id}.lock")))?;
+        lock.lock()?;
+        for root in [stage, destination] {
+            let metadata = fs::symlink_metadata(root)?;
+            if !metadata.is_dir() || is_link(&metadata) || root.canonicalize()? != root {
+                return Err(conflict(
+                    root,
+                    "expected an unchanged, regular workspace directory",
+                ));
+            }
+        }
+        let mut staged = Snapshot::new();
+        scan(stage, Path::new(""), None, &mut staged)?;
+
+        for (path, before) in &self.baseline {
+            let after = staged.get(path);
+            if after != Some(before) {
+                check_current(destination, path, Some(before))?;
+                if after.is_none() && matches!(before, Entry::Directory) {
+                    for child in fs::read_dir(destination.join(path))? {
+                        if !self.baseline.contains_key(&path.join(child?.file_name())) {
+                            return Err(conflict(
+                                path,
+                                "workspace gained entries while the command was running",
+                            ));
+                        }
+                    }
+                }
+                if let Some(after) = after {
+                    if matches!(before, Entry::Directory) || matches!(after, Entry::Directory) {
+                        return Err(conflict(
+                            path,
+                            "cannot replace a file with a directory or vice versa",
+                        ));
+                    }
+                }
+            }
+        }
+        for path in staged
+            .keys()
+            .filter(|path| !self.baseline.contains_key(*path))
+        {
+            check_current(destination, path, None)?;
+        }
+
+        // Terapkan penghapusan anak lebih dulu agar direktori yang masih berisi data tetap aman.
+        for (path, entry) in self.baseline.iter().rev() {
+            if !staged.contains_key(path) {
+                let target = destination.join(path);
+                match entry {
+                    Entry::Directory => fs::remove_dir(target)?,
+                    Entry::File(_) => fs::remove_file(target)?,
+                }
+            }
+        }
+        for (path, entry) in &staged {
+            if self.baseline.get(path) == Some(entry) {
+                continue;
+            }
+            let target = destination.join(path);
+            match entry {
+                Entry::Directory => fs::create_dir(target)?,
+                Entry::File(_) => {
+                    let parent = target
+                        .parent()
+                        .ok_or_else(|| conflict(path, "missing parent"))?;
+                    let mut output = tempfile::NamedTempFile::new_in(parent)?;
+                    io::copy(&mut File::open(stage.join(path))?, &mut output)?;
+                    if self.baseline.contains_key(path) {
+                        output.persist(target).map_err(|error| error.error)?;
+                    } else {
+                        output
+                            .persist_noclobber(target)
+                            .map_err(|error| error.error)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn scan(
+    root: &Path,
+    relative: &Path,
+    copy_to: Option<&Path>,
+    snapshot: &mut Snapshot,
+) -> io::Result<()> {
+    for child in fs::read_dir(root.join(relative))? {
+        let path = relative.join(child?.file_name());
+        let source = root.join(&path);
+        let metadata = fs::symlink_metadata(&source)?;
+        if is_link(&metadata) {
+            if copy_to.is_some() {
+                continue;
+            }
+            return Err(conflict(
+                &path,
+                "reparse points and symlinks cannot be exported",
+            ));
+        }
+        let entry = if metadata.is_dir() {
+            if let Some(destination) = copy_to {
+                fs::create_dir(destination.join(&path))?;
+            }
+            scan(root, &path, copy_to, snapshot)?;
+            Entry::Directory
+        } else if metadata.is_file() {
+            if let Some(destination) = copy_to {
+                let target = destination.join(&path);
+                fs::copy(&source, &target)?;
+                Entry::File(digest(&target)?)
+            } else {
+                Entry::File(digest(&source)?)
+            }
+        } else {
+            return Err(conflict(&path, "expected a regular file or directory"));
+        };
+        snapshot.insert(path, entry);
+    }
+    Ok(())
+}
+
+fn check_current(root: &Path, relative: &Path, expected: Option<&Entry>) -> io::Result<()> {
+    let mut path = root.to_path_buf();
+    for component in relative.components() {
+        path.push(component);
+        let metadata = match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound && expected.is_none() => {
+                return Ok(())
+            }
+            result => result?,
+        };
+        if is_link(&metadata) {
+            return Err(conflict(
+                relative,
+                "workspace path is a reparse point or symlink",
+            ));
+        }
+    }
+    let metadata = fs::symlink_metadata(&path)?;
+    let actual = if metadata.is_dir() {
+        Entry::Directory
+    } else if metadata.is_file() {
+        Entry::File(digest(&path)?)
+    } else {
+        return Err(conflict(
+            relative,
+            "expected a regular workspace file or directory",
+        ));
+    };
+    if expected != Some(&actual) {
+        return Err(conflict(
+            relative,
+            "workspace changed while the command was running",
+        ));
+    }
+    Ok(())
+}
+
+fn digest(path: &Path) -> io::Result<[u8; 32]> {
+    let mut hasher = Sha256::new();
+    let mut file = io::BufReader::new(File::open(path)?);
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().into())
+}
+
+fn is_link(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
+fn conflict(path: &Path, message: &str) -> Error {
+    Error::other(format!("{}: {message}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_staged_links_before_copying_changes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let original = root.join("original");
+        let stage = root.join("stage");
+        fs::create_dir(&original).unwrap();
+        let snapshot = StagedWorkspace::copy(&original, &stage).unwrap();
+
+        fs::write(stage.join("valid.txt"), "change").unwrap();
+        std::os::unix::fs::symlink(&original, stage.join("link")).unwrap();
+        assert!(snapshot.apply(&stage, &original).is_err());
+        assert!(!original.join("valid.txt").exists());
+    }
+
+    #[test]
+    fn validates_workspace_before_exporting_changed_files() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let original = root.join("original");
+        let stage = root.join("stage");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("original.txt"), "before").unwrap();
+        let snapshot = StagedWorkspace::copy(&original, &stage).unwrap();
+
+        fs::create_dir(stage.join("new")).unwrap();
+        fs::write(stage.join("new/file.txt"), "created").unwrap();
+        fs::write(stage.join("original.txt"), "child edit").unwrap();
+        fs::write(original.join("original.txt"), "concurrent edit").unwrap();
+
+        assert!(snapshot.apply(&stage, &original).is_err());
+        assert!(!original.join("new").exists());
+        fs::write(original.join("original.txt"), "before").unwrap();
+        snapshot.apply(&stage, &original).unwrap();
+        assert_eq!(
+            fs::read_to_string(original.join("new/file.txt")).unwrap(),
+            "created"
+        );
+        assert_eq!(
+            fs::read_to_string(original.join("original.txt")).unwrap(),
+            "child edit"
+        );
+    }
+}

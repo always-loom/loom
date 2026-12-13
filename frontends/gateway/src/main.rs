@@ -14,6 +14,9 @@ const MAX_REPLY: usize = 16_000;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(code) = loom_core::run_sandbox_worker() {
+        std::process::exit(code);
+    }
     let mode = std::env::args()
         .nth(1)
         .ok_or("Usage: loom-gateway telegram|discord")?;

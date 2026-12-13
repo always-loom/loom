@@ -1,20 +1,168 @@
-//! Windows path policy; full OS isolation is not yet available.
-
-use crate::policy::SandboxPolicy;
+//! Isolasi proses AppContainer dan pemeriksaan path Windows.
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SandboxAvailability {
-    PathPolicyOnly,
-    DisabledByPolicy,
+#[cfg(windows)]
+use crate::SandboxPolicy;
+#[cfg(windows)]
+use sandboxrs_windows::{BackendKind, BackendPreference, Sandbox};
+use std::ffi::OsString;
+
+const WORKER: &str = "--loom-windows-sandbox-worker";
+
+pub(crate) fn sandbox_command(
+    workspace: &Path,
+    policy: crate::SandboxPolicy,
+    program: &Path,
+    args: &[String],
+) -> loom_protocol::Result<(OsString, Vec<OsString>)> {
+    let worker = std::env::current_exe().map_err(|error| {
+        loom_protocol::LoomError::Internal(format!(
+            "cannot locate Windows sandbox launcher: {error}"
+        ))
+    })?;
+    let mode = match policy {
+        crate::SandboxPolicy::ReadOnly => "ro",
+        crate::SandboxPolicy::WorkspaceWrite => "rw",
+        crate::SandboxPolicy::Full => {
+            return Err(loom_protocol::LoomError::Internal(
+                "unrestricted mode must not use the Windows sandbox launcher".into(),
+            ))
+        }
+    };
+    let mut wrapped = vec![
+        WORKER.into(),
+        mode.into(),
+        workspace.as_os_str().into(),
+        program.as_os_str().into(),
+    ];
+    wrapped.extend(args.iter().map(OsString::from));
+    Ok((worker.into_os_string(), wrapped))
 }
 
-pub fn availability(policy: SandboxPolicy) -> SandboxAvailability {
-    if policy == SandboxPolicy::Full {
-        SandboxAvailability::DisabledByPolicy
-    } else {
-        SandboxAvailability::PathPolicyOnly
+pub fn run_worker() -> Option<i32> {
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(WORKER)) {
+            return Some(launch_worker(args).unwrap_or_else(|error| {
+                eprintln!("loom: Windows AppContainer launch failed: {error}");
+                125
+            }));
+        }
     }
+    None
+}
+
+pub fn app_container_status() -> (bool, String) {
+    #[cfg(windows)]
+    {
+        let probe = Sandbox::probe();
+        if let Some(entry) = probe.entries.iter().find(|entry| entry.usable) {
+            if entry.backend == BackendKind::AppContainer {
+                return (true, entry.detail.clone());
+            }
+        }
+        if let Some(entry) = probe
+            .entries
+            .into_iter()
+            .find(|entry| entry.backend == BackendKind::AppContainer && !entry.usable)
+        {
+            return (false, entry.detail);
+        }
+        return (
+            false,
+            "required AppContainer backend was not selected".into(),
+        );
+    }
+    #[cfg(not(windows))]
+    (false, "Windows AppContainer is unavailable".into())
+}
+
+#[cfg(windows)]
+fn launch_worker(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    use loom_platform::{exec::resolve_executable, os::Os};
+    use std::path::PathBuf;
+
+    let mode = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("ro") => SandboxPolicy::ReadOnly,
+        Some("rw") => SandboxPolicy::WorkspaceWrite,
+        _ => return Err("missing or invalid AppContainer policy".into()),
+    };
+    let workspace = PathBuf::from(args.next().ok_or("missing workspace path")?).canonicalize()?;
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    if !workspace.is_dir() || !cwd.starts_with(&workspace) {
+        return Err("AppContainer working directory is outside its workspace".into());
+    }
+    let program = PathBuf::from(args.next().ok_or("missing command program")?);
+    let executable = if program.is_absolute() {
+        program
+    } else {
+        resolve_executable(
+            Os::Windows,
+            std::env::var("PATH").ok().as_deref(),
+            std::env::var("PATHEXT").ok().as_deref(),
+            program.to_str().ok_or("invalid command path")?,
+            &workspace,
+        )
+        .ok_or("could not resolve AppContainer command")?
+    }
+    .canonicalize()?;
+    if !executable.is_file() {
+        return Err("AppContainer command must be a regular executable".into());
+    }
+    if executable
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        return Err("AppContainer needs a native executable; launch the runtime directly".into());
+    }
+
+    let scratch = tempfile::tempdir()?;
+    let private = scratch.path().canonicalize()?;
+    if private.starts_with(&workspace) {
+        return Err("AppContainer staging directory must be outside the workspace".into());
+    }
+    let stage = private.join("workspace");
+    let temp = private.join("temp");
+    std::fs::create_dir(&temp)?;
+    let snapshot = crate::windows_stage::StagedWorkspace::copy(&workspace, &stage)?;
+    let staged_cwd = stage.join(cwd.strip_prefix(&workspace)?);
+    let executable = match executable.strip_prefix(&workspace) {
+        Ok(relative) => stage.join(relative),
+        Err(_) => executable,
+    };
+    let builder = if mode == SandboxPolicy::ReadOnly {
+        Sandbox::builder(&temp).read_only(&stage)
+    } else {
+        Sandbox::builder(&stage).read_write(&temp)
+    };
+    let sandbox = builder
+        .preferred_backend(BackendPreference::AppContainer)
+        .identity("loom")
+        .build()?;
+    // sandboxrs 0.1.1 may return the experimental backend even when AppContainer is requested.
+    if sandbox.backend() != BackendKind::AppContainer {
+        return Err("Windows launcher could not select the required AppContainer backend".into());
+    }
+
+    let mut child = sandbox
+        .command(&executable)
+        .current_dir(staged_cwd)
+        .env("LOOM_WORKSPACE", &stage)
+        .env("TEMP", &temp)
+        .env("TMP", &temp)
+        .args(args)
+        .spawn()?;
+    let status = child.wait()?;
+    drop(child);
+    drop(sandbox);
+    if mode == SandboxPolicy::WorkspaceWrite {
+        snapshot.apply(&stage, &workspace)?;
+    }
+    Ok(status.code().unwrap_or(125))
 }
 
 pub fn path_is_within(root: &Path, candidate: &Path) -> bool {

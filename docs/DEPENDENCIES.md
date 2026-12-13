@@ -2,7 +2,7 @@
 
 Gunakan versi stabil terbaru yang kompatibel dengan MSRV workspace. Resolver Cargo 3
 memprioritaskan kompatibilitas dengan `rust-version` saat memperbarui lockfile.
-Jalankan `cargo +1.89.0 test --workspace --locked` setelah memperbarui dependensi.
+Jalankan `cargo +1.90.0 test --workspace --locked` setelah memperbarui dependensi.
 `notify-types 2.2.0` mendukung Rust 1.88 dan dapat dipakai dengan `notify 8.2.2`.
 `notify-types 2.3.x` memerlukan Rust 1.91. Gunakan `just deps` untuk meninjau
 pembaruan dan `just update` untuk memperbarui lockfile dan menjalankan tes.
@@ -33,7 +33,8 @@ crate `loom-custom_tools`.
 
 Catatan: dependensi yang dipakai di `Cargo.toml` tiap crate harus lewat `[workspace.dependencies]`.
 Landlock diverifikasi dengan `cargo search`/`cargo info`: versi 0.4.8, lisensi MIT OR Apache-2.0,
-MSRV 1.77; workspace MSRV 1.89. Dependensi hanya diaktifkan untuk target Linux.
+MSRV 1.77; dependensi hanya aktif pada Linux. `sandboxrs-windows` 0.1.1 (MIT)
+memerlukan Rust 1.90 dan hanya aktif pada Windows. Workspace mendeklarasikan Rust 1.90.
 
 Lintas platform (cek pemeliharaan dan versi terbaru dulu): `landlock` (sandbox Linux),
 `home`/`dirs`, crate pembungkus aman untuk process group/Job Object (`unsafe` dilarang di workspace), `keyring`, `arboard`

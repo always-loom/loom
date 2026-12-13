@@ -7,6 +7,7 @@ use crate::{
 use async_trait::async_trait;
 use loom_permission::PermissionRequest;
 use loom_protocol::{
+    event::{Event, SubagentState},
     op::{Approval, UserInput},
     LoomError, Result, Role,
 };
@@ -333,7 +334,7 @@ impl SubagentManager {
         cancel: &CancellationToken,
         approvals: Option<Arc<dyn ToolApprovalHandler>>,
     ) -> Vec<SubagentResult> {
-        self.run_many_with_limit(specs, cancel, approvals, self.max_parallel)
+        self.run_many_with_limit(specs, cancel, approvals, self.max_parallel, None)
             .await
     }
 
@@ -343,6 +344,7 @@ impl SubagentManager {
         cancel: &CancellationToken,
         approvals: Option<Arc<dyn ToolApprovalHandler>>,
         max_parallel: usize,
+        progress: Option<&TaskProgress>,
     ) -> Vec<SubagentResult> {
         if specs.is_empty() {
             return Vec::new();
@@ -361,7 +363,38 @@ impl SubagentManager {
                     let spec = spec;
                     let child_cancel = child_cancel;
                     let approvals = approvals;
-                    async move { manager.run_one(spec, &child_cancel, approvals).await }
+                    async move {
+                        let id = format!(
+                            "subagent-{}",
+                            manager.next_id.fetch_add(1, Ordering::Relaxed)
+                        );
+                        let child = progress.map(|parent| ChildProgress {
+                            parent: parent.clone(),
+                            id: id.clone(),
+                            description: spec
+                                .description
+                                .chars()
+                                .filter(|c| !c.is_control())
+                                .take(120)
+                                .collect(),
+                        });
+                        if let Some(child) = &child {
+                            child.emit(SubagentState::Running);
+                        }
+                        let result = manager
+                            .run_one(id, spec, &child_cancel, approvals, child.clone())
+                            .await;
+                        if let Some(child) = child {
+                            child.emit(if child_cancel.is_cancelled() {
+                                SubagentState::Cancelled
+                            } else if result.error.is_some() {
+                                SubagentState::Failed
+                            } else {
+                                SubagentState::Completed
+                            });
+                        }
+                        result
+                    }
                 }
             })
             .collect::<Vec<_>>();
@@ -385,12 +418,13 @@ impl SubagentManager {
 
     async fn run_one(
         &self,
+        id: String,
         spec: SubagentSpec,
         cancel: &CancellationToken,
         approvals: Option<Arc<dyn ToolApprovalHandler>>,
+        progress: Option<ChildProgress>,
     ) -> SubagentResult {
         let started = Instant::now();
-        let id = format!("subagent-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
         if cancel.is_cancelled() {
             return SubagentResult::failure(
                 id,
@@ -473,9 +507,19 @@ impl SubagentManager {
         };
 
         let turn_id = self.next_turn.fetch_add(1, Ordering::Relaxed);
+        let mut events = EventSink::new(64);
+        if let Some(progress) = progress {
+            events = events.with_observer(move |event| match event {
+                Event::ToolCallBegin { name, .. } => progress.emit(SubagentState::Tool {
+                    name: name.chars().filter(|c| !c.is_control()).take(80).collect(),
+                }),
+                Event::ToolCallEnd { .. } => progress.emit(SubagentState::Running),
+                _ => {}
+            });
+        }
         let context = TurnContext {
             turn_id,
-            events: EventSink::new(64),
+            events,
             cancel: cancel.clone(),
             approvals: ApprovalBroker::default(),
             questions: QuestionBroker::default(),
@@ -565,6 +609,71 @@ impl TaskRunner for SubagentManager {
         cancel: &CancellationToken,
         approvals: Option<Arc<dyn ToolApprovalHandler>>,
     ) -> Result<Vec<TaskOutcome>> {
+        self.run_request(request, cancel, approvals, None).await
+    }
+}
+
+#[derive(Clone)]
+struct TaskProgress {
+    turn_id: u64,
+    events: EventSink,
+}
+
+#[derive(Clone)]
+struct ChildProgress {
+    parent: TaskProgress,
+    id: String,
+    description: String,
+}
+
+impl ChildProgress {
+    fn emit(&self, state: SubagentState) {
+        self.parent.events.emit(Event::SubagentProgress {
+            turn_id: self.parent.turn_id,
+            id: self.id.clone(),
+            description: self.description.clone(),
+            state,
+        });
+    }
+}
+
+struct ReportingTasks {
+    manager: Arc<SubagentManager>,
+    progress: TaskProgress,
+}
+
+#[async_trait]
+impl TaskRunner for ReportingTasks {
+    async fn run(
+        &self,
+        request: TaskRequest,
+        cancel: &CancellationToken,
+        approvals: Option<Arc<dyn ToolApprovalHandler>>,
+    ) -> Result<Vec<TaskOutcome>> {
+        self.manager
+            .run_request(request, cancel, approvals, Some(&self.progress))
+            .await
+    }
+}
+
+impl SubagentManager {
+    pub fn for_turn(self: &Arc<Self>, ctx: &TurnContext) -> Arc<dyn TaskRunner> {
+        Arc::new(ReportingTasks {
+            manager: Arc::clone(self),
+            progress: TaskProgress {
+                turn_id: ctx.turn_id,
+                events: ctx.events.clone(),
+            },
+        })
+    }
+
+    async fn run_request(
+        &self,
+        request: TaskRequest,
+        cancel: &CancellationToken,
+        approvals: Option<Arc<dyn ToolApprovalHandler>>,
+        progress: Option<&TaskProgress>,
+    ) -> Result<Vec<TaskOutcome>> {
         let mut specs = Vec::with_capacity(request.specs.len());
         for spec in &request.specs {
             let mut spec = SubagentSpec::from_task_spec(spec)?;
@@ -580,7 +689,7 @@ impl TaskRunner for SubagentManager {
             .unwrap_or(self.max_parallel)
             .clamp(1, MAX_PARALLEL);
         let results = self
-            .run_many_with_limit(&specs, cancel, approvals, max_parallel)
+            .run_many_with_limit(&specs, cancel, approvals, max_parallel, progress)
             .await;
         Ok(results
             .into_iter()

@@ -17,3 +17,5 @@ loom-platform = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }

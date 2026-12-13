@@ -81,13 +81,31 @@ Perintah:
 - `loom plugin list` — daftar plugin terpasang dari `loom.lock`.
 - `loom plugin uninstall <name>` — hapus direktori plugin dan entri lock.
 - `loom plugin marketplace add <name> <path>` — simpan index dari direktori/file `marketplace.json`.
-- `loom plugin marketplace list|remove <name>`.
+- `loom plugin marketplace list` — tampilkan katalog, termasuk pin katalog remote.
+- `loom plugin marketplace remove <name>` — hapus katalog tersimpan.
 
 Instalasi remote menuntut `--yes` karena dapat menjalankan kode; path lokal tidak. Git di-clone
 dan revisi disimpan di lock; `npx` memakai `npm pack` + `tar` (perlu Node/npm dan `tar`);
 path disalin tanpa `.git`. Semua instalasi tervalidasi lewat `Plugin::load` sebelum masuk
 `~/.loom/plugins/<nama>`; lock tersimpan di `~/.loom/loom.lock`. Uninstall menghapus plugin
 dan entri lock.
+
+### Marketplace Git terverifikasi
+
+Pratinjau katalog sebelum registrasi, lalu instal hanya plugin yang sudah diperiksa.
+
+```sh
+loom plugin marketplace preview 'https://example.com/catalog.git#<commit>'
+loom plugin marketplace add demo 'https://example.com/catalog.git#<commit>' --yes
+loom plugin install demo-plugin@demo --yes
+```
+
+Ganti `<commit>` dengan hash Git SHA-1 lengkap (40 digit heksadesimal). Katalog remote memakai
+`marketplace.json` di akar repo dan setiap `source` plugin berbentuk
+`https://example.com/plugin.git#<commit>`. Pratinjau hanya membaca katalog pada pin itu dan
+menampilkan sumber serta commit tiap plugin. Instalasi memverifikasi commit plugin dan mencocokkan
+nama serta versi manifest dengan katalog. Pin memverifikasi konten terhadap commit pilihan pengguna.
+Tinjau repo dan commit penerbit sebelum menyetujui instalasi.
 
 ## MCP
 

@@ -1,7 +1,7 @@
 # Peta fitur -> lokasi kode
 - Checkpoint/undo: crates/checkpoint, tool checkpoint_tool, command /undo /rewind
 - Mode plan: crates/agent/modes.rs + plan_approval.rs
-- Subagent paralel: crates/agent/subagent.rs + parallel.rs, tool task
+- Subagent paralel dan progres per tugas pada TUI dan `loom exec`: `crates/agent/src/{subagent,parallel}.rs`, tool `task`, event `subagent_progress`.
 - Prompt builder (instruksi dasar, `AGENTS.md`, skema tool, konteks runtime, gaya jawaban): crates/prompt/builder.rs
 - Konteks proyek terbatas dan validasi path `AGENTS.md`: crates/prompt/project_context.rs
 - Estimasi token, pemilihan riwayat, dan input ringkasan compaction: crates/prompt/compaction.rs
@@ -60,5 +60,6 @@
 - Provider streaming LLM (Anthropic Messages, OpenAI-compatible, Gemini, Ollama), retry, registry, dan mock: `crates/provider` dan `crates/protocol`
 - Kode spesifik OS (shell, proses, dirs, terminal, path): crates/platform (implementasi; desain: docs/PLATFORMS.md)
 - Tool registry dan tool workspace (read/write/edit, grep/glob, shell, apply_patch): crates/tools
-- Permission/sandbox (policy, approval sesi, execpolicy, Landlock, Seatbelt, path policy Windows): crates/permission, crates/sandbox
+- Permission/sandbox (policy, approval sesi, execpolicy, Landlock, Seatbelt, AppContainer Windows): crates/permission, crates/sandbox
+- Pratinjau dan instalasi marketplace Git dengan pin commit HTTPS: `frontends/cli/src/plugin_cmd.rs` dan `crates/installer/src/marketplace.rs`. [Langkah penggunaan](EXTENSIONS.md#marketplace-git-terverifikasi)
 - Cek kompilasi lintas target: scripts/check_platforms.sh (`just platforms`)
