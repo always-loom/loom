@@ -58,6 +58,12 @@ impl ShellTool {
             },
         })
     }
+
+    pub(crate) fn command_line(&self, command: &str) -> (&str, Vec<String>) {
+        let mut args = self.selection.command_args.clone();
+        args.push(command.to_owned());
+        (&self.selection.program, args)
+    }
 }
 
 #[async_trait]

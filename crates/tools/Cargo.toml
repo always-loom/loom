@@ -22,6 +22,10 @@ loom-sandbox = { workspace = true }
 loom-permission = { workspace = true }
 loom-security = { workspace = true }
 loom-platform = { workspace = true }
+csv = { workspace = true }
+pulldown-cmark = { workspace = true }
+serde-yaml-rust2 = { workspace = true }
+toml = { workspace = true }
 async-trait = { workspace = true }
 command-group = { workspace = true, features = ["with-tokio"] }
 glob = { workspace = true }

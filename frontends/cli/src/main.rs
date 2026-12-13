@@ -607,6 +607,8 @@ mod tests {
         assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "import", ".mcp.json"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "mcp", "preset", "browser"]).is_ok());
+        assert!(Cli::try_parse_from(["loom", "mcp", "preset", "browser"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "login"]).is_err());
     }
 

@@ -57,6 +57,55 @@ fn index_for(global: impl AsRef<Path>, project: impl AsRef<Path>) -> SkillIndex 
 }
 
 #[test]
+fn bundled_skills_are_available_and_user_skills_can_override_them() {
+    let temp = TempDir::new();
+    let global = temp.path().join("global");
+    let project = temp.path().join("project");
+    fs::create_dir_all(&global).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    write_skill(&global, "caveman", "User version.");
+
+    let index = SkillIndex::load_with_builtins(
+        &[SkillRoot::global(global), SkillRoot::project(project)],
+        temp.path().join("installed-builtins"),
+    )
+    .unwrap();
+
+    assert_eq!(index.len(), 90);
+    assert_eq!(
+        index
+            .entries()
+            .filter(|entry| entry.source == loom_skills::SkillSource::Builtin)
+            .count(),
+        89,
+        "built-in entries: {:?}; warnings: {:#?}",
+        index
+            .entries()
+            .filter(|entry| entry.source == loom_skills::SkillSource::Builtin)
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        index.warnings()
+    );
+    assert_eq!(
+        index.get("ab-testing").unwrap().source,
+        loom_skills::SkillSource::Builtin
+    );
+    assert!(index
+        .load_content("frontend-design")
+        .unwrap()
+        .contains("interface"));
+    assert_eq!(index.load_content("caveman").unwrap(), "User version.");
+    assert_eq!(
+        index.get("caveman").unwrap().source,
+        loom_skills::SkillSource::Global
+    );
+    assert!(temp
+        .path()
+        .join("installed-builtins/caveman/README.md")
+        .is_file());
+}
+
+#[test]
 fn loads_skills_from_both_roots_and_sorts_by_name() {
     let temp = TempDir::new();
     let global = temp.path().join("global");

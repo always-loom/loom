@@ -79,7 +79,11 @@ pub fn parse_skill_file(path: &Path) -> Result<Skill, SkillError> {
         path: path.to_path_buf(),
         message: "file is not valid UTF-8".to_string(),
     })?;
-    let (frontmatter, body) = parse_frontmatter(&text).map_err(|message| SkillError::Invalid {
+    parse_skill_text(path, &text)
+}
+
+pub(crate) fn parse_skill_text(path: &Path, text: &str) -> Result<Skill, SkillError> {
+    let (frontmatter, body) = parse_frontmatter(text).map_err(|message| SkillError::Invalid {
         path: path.to_path_buf(),
         message,
     })?;

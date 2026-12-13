@@ -147,7 +147,13 @@ fn append_text_spans(spans: &mut Vec<Span<'static>>, text: &str, base: Style, th
 }
 
 fn path_style(token: &str, theme: &Theme) -> Option<Style> {
-    if token.is_empty() || token.contains('@') || token.contains("://") {
+    if token.is_empty() || token.contains("://") {
+        return None;
+    }
+    if token.starts_with('@') && token.len() > 1 {
+        return Some(theme.attachment);
+    }
+    if token.contains('@') {
         return None;
     }
     if matches!(token, "." | "..") || token.ends_with('/') || token.ends_with('\\') {
@@ -231,5 +237,26 @@ mod tests {
             .spans
             .iter()
             .any(|span| { span.content == "src/main.rs" && span.style == theme.path_file }));
+    }
+
+    #[test]
+    fn styles_file_mentions_as_attachments() {
+        let theme = Theme::default();
+        let lines = render_markdown(
+            "Please inspect @image-1.png and @notes.custom",
+            theme.user,
+            &theme,
+        );
+
+        for mention in ["@image-1.png", "@notes.custom"] {
+            assert!(lines[0]
+                .spans
+                .iter()
+                .any(|span| span.content == mention && span.style == theme.attachment));
+        }
+        assert!(lines[0]
+            .spans
+            .iter()
+            .any(|span| span.content == "Please" && span.style == theme.user));
     }
 }

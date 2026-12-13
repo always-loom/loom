@@ -121,6 +121,8 @@ fn search_skills_accepts_skill_prefix_and_name_substring() {
         "---\nname: spreadsheet\ndescription: Work with sheets\n---\nUse the spreadsheet workflow.\n",
     );
     let core = core(root.path());
-    assert_eq!(core.search_skills("skill:p", 10)[0].name, "pdf");
-    assert_eq!(core.search_skills("sheet", 10)[0].name, "spreadsheet");
+    let pdf_matches = core.search_skills("skill:p", 90);
+    assert!(pdf_matches.iter().any(|item| item.name == "pdf"));
+    let sheet_matches = core.search_skills("sheet", 90);
+    assert!(sheet_matches.iter().any(|item| item.name == "spreadsheet"));
 }

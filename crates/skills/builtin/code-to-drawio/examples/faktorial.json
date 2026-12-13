@@ -1,0 +1,28 @@
+{
+  "title": "Faktorial",
+  "pages": [
+    {
+      "name": "faktorial",
+      "nodes": [
+        {"id": "start", "label": "Mulai", "shape": "terminator", "x": 240, "y": 40, "w": 120, "h": 50},
+        {"id": "read", "label": "Baca n", "shape": "io", "x": 240, "y": 130, "w": 120, "h": 50},
+        {"id": "init", "label": "i = 1<br>faktorial = 1", "shape": "process", "x": 230, "y": 220, "w": 140, "h": 60},
+        {"id": "cond", "label": "i <= n ?", "shape": "decision", "x": 230, "y": 320, "w": 140, "h": 80},
+        {"id": "mul", "label": "faktorial = faktorial * i", "shape": "process", "x": 400, "y": 450, "w": 170, "h": 50},
+        {"id": "inc", "label": "i = i + 1", "shape": "process", "x": 400, "y": 540, "w": 170, "h": 50},
+        {"id": "print", "label": "Cetak faktorial", "shape": "io", "x": 70, "y": 450, "w": 140, "h": 50},
+        {"id": "end", "label": "Selesai", "shape": "terminator", "x": 90, "y": 540, "w": 100, "h": 50}
+      ],
+      "edges": [
+        {"from": "start", "to": "read"},
+        {"from": "read", "to": "init"},
+        {"from": "init", "to": "cond"},
+        {"from": "cond", "to": "mul", "label": "Ya", "exitX": 1, "exitY": 0.5, "entryX": 0.5, "entryY": 0},
+        {"from": "mul", "to": "inc"},
+        {"from": "inc", "to": "cond", "exitX": 0, "exitY": 0.5, "entryX": 0, "entryY": 0.5, "points": [[180, 565], [180, 360]]},
+        {"from": "cond", "to": "print", "label": "Tidak", "exitX": 0, "exitY": 0.5, "entryX": 0.5, "entryY": 0},
+        {"from": "print", "to": "end"}
+      ]
+    }
+  ]
+}

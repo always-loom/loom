@@ -6,12 +6,14 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 /// Provenance of a skill entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillSource {
-    /// Installed under the user data directory (`~/.loom/skills`).
+    /// Installed in a user-level skill directory.
     Global,
     /// Kept in the project (`.loom/skills`).
     Project,
     /// Shipped by a plugin.
     Plugin,
+    /// Bundled with Loom.
+    Builtin,
 }
 
 /// One indexed skill. Only metadata is cached; the body is read when requested.
@@ -60,6 +62,14 @@ impl SkillRoot {
             source: SkillSource::Plugin,
         }
     }
+
+    /// Root of skills bundled with Loom.
+    pub fn builtin(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            source: SkillSource::Builtin,
+        }
+    }
 }
 
 /// A deterministic index of skills, keyed by exact name.
@@ -70,6 +80,19 @@ pub struct SkillIndex {
 }
 
 impl SkillIndex {
+    /// Load bundled skills first, then user roots so custom skills can override them.
+    pub fn load_with_builtins(
+        roots: &[SkillRoot],
+        builtin_root: impl Into<PathBuf>,
+    ) -> Result<Self, SkillError> {
+        let builtin_root = builtin_root.into();
+        crate::install_builtin_skills(&builtin_root)?;
+        let mut all_roots = Vec::with_capacity(roots.len() + 1);
+        all_roots.push(SkillRoot::builtin(builtin_root));
+        all_roots.extend_from_slice(roots);
+        Self::load(&all_roots)
+    }
+
     /// Scan every root in order. Later roots override earlier entries with the same name.
     ///
     /// Missing roots are empty; unreadable roots and non-directory roots are errors. A malformed
@@ -230,7 +253,7 @@ impl SkillIndex {
     /// Render a human-readable list for the CLI, including disabled skills and warnings.
     pub fn render_list(&self) -> String {
         if self.skills.is_empty() {
-            return "No skills found. Add SKILL.md files under ~/.loom/skills/<name>/ or <workspace>/.loom/skills/<name>/.".to_string();
+            return "No skills found. Add SKILL.md files under ~/.agents/skills/<name>/, ~/.loom/skills/<name>/, <workspace>/.agents/skills/<name>/, or <workspace>/.loom/skills/<name>/.".to_string();
         }
 
         let mut output = format!("Skills ({}):\n", self.skills.len());

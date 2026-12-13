@@ -1,0 +1,330 @@
+//! Persistent shell processes with per-command approval and workspace isolation.
+
+use crate::{
+    bounded_output, parse_arguments, tool_error, Tool, ToolContext, ToolDefinition, ToolOutput,
+};
+use async_trait::async_trait;
+use loom_permission::PermissionRequest;
+use loom_protocol::{LoomError, Result};
+use loom_sandbox::SandboxLaunch;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io::{Read, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    thread,
+};
+
+const NAME: &str = "terminal_session";
+const BUFFER_LIMIT: usize = 256 * 1024;
+const MAX_SESSIONS: usize = 8;
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static SESSIONS: OnceLock<Mutex<BTreeMap<String, Session>>> = OnceLock::new();
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    action: String,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    input: Option<String>,
+}
+
+struct Session {
+    workspace: PathBuf,
+    child: Child,
+    stdin: ChildStdin,
+    output: Arc<Mutex<VecDeque<u8>>>,
+}
+
+pub struct TerminalSessionTool {
+    shell: crate::shell::ShellTool,
+}
+
+impl TerminalSessionTool {
+    pub fn detect() -> Result<Self> {
+        Ok(Self {
+            shell: crate::shell::ShellTool::detect()?,
+        })
+    }
+}
+
+#[async_trait]
+impl Tool for TerminalSessionTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: NAME.into(),
+            description: "Start and control a persistent shell process. Use start for servers or REPLs, write to send stdin, read to collect output, and stop to end a session. Each start and input requires shell approval.".into(),
+            input_schema: json!({
+                "type":"object",
+                "properties": {
+                    "action":{"type":"string","enum":["start","read","write","stop","list"]},
+                    "command":{"type":"string"},
+                    "session_id":{"type":"string"},
+                    "input":{"type":"string"}
+                },
+                "required":["action"],"additionalProperties":false
+            }),
+        }
+    }
+
+    async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
+        let args: Arguments = parse_arguments(NAME, arguments)?;
+        match args.action.as_str() {
+            "start" => self.start(args.command, context).await,
+            "read" => self.read(args.session_id, context),
+            "write" => self.write(args.session_id, args.input, context).await,
+            "stop" => self.stop(args.session_id, context),
+            "list" => self.list(context),
+            _ => Err(tool_error(
+                NAME,
+                "action must be start, read, write, stop, or list",
+            )),
+        }
+    }
+}
+
+impl TerminalSessionTool {
+    async fn start(&self, command: Option<String>, context: &ToolContext) -> Result<ToolOutput> {
+        let command = command
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| tool_error(NAME, "start requires a non-empty command"))?;
+        context
+            .authorize_permission(PermissionRequest::command(NAME, &command))
+            .await?;
+        if context.cancellation().is_cancelled() {
+            return Err(LoomError::Cancelled);
+        }
+        let sessions = SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()));
+        if sessions
+            .lock()
+            .map_err(|_| tool_error(NAME, "session registry is unavailable"))?
+            .len()
+            >= MAX_SESSIONS
+        {
+            return Err(tool_error(
+                NAME,
+                format!("at most {MAX_SESSIONS} persistent sessions may run"),
+            ));
+        }
+        let (program, mut args) = self.shell.command_line(&command);
+        let launch = SandboxLaunch::prepare(
+            context.os(),
+            context.sandbox_policy(),
+            context.workspace_root(),
+            program,
+            &args,
+        )?;
+        let program = launch.program().to_owned();
+        args = launch
+            .args()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let workspace = context.workspace_root().to_path_buf();
+        let process_workspace = workspace.clone();
+        let spawned = tokio::task::spawn_blocking(move || {
+            launch.run(move || {
+                let mut child = std::process::Command::new(program)
+                    .args(args)
+                    .current_dir(&process_workspace)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .map_err(|error| {
+                        tool_error(NAME, format!("failed to start process: {error}"))
+                    })?;
+                let stdin = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| tool_error(NAME, "process stdin unavailable"))?;
+                let stdout = child
+                    .stdout
+                    .take()
+                    .ok_or_else(|| tool_error(NAME, "process stdout unavailable"))?;
+                let stderr = child
+                    .stderr
+                    .take()
+                    .ok_or_else(|| tool_error(NAME, "process stderr unavailable"))?;
+                Ok((child, stdin, stdout, stderr))
+            })
+        })
+        .await
+        .map_err(|error| tool_error(NAME, format!("sandbox launcher failed: {error}")))??;
+        let (child, stdin, stdout, stderr) = spawned;
+        let id = format!("ts-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+        let output = Arc::new(Mutex::new(VecDeque::new()));
+        for mut reader in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
+            let buffer = Arc::clone(&output);
+            thread::spawn(move || {
+                let mut chunk = [0; 4096];
+                while let Ok(count) = reader.read(&mut chunk) {
+                    if count == 0 {
+                        break;
+                    }
+                    if let Ok(mut data) = buffer.lock() {
+                        for byte in &chunk[..count] {
+                            data.push_back(*byte);
+                        }
+                        while data.len() > BUFFER_LIMIT {
+                            data.pop_front();
+                        }
+                    }
+                }
+            });
+        }
+        let mut registry = sessions
+            .lock()
+            .map_err(|_| tool_error(NAME, "session registry is unavailable"))?;
+        if registry.len() >= MAX_SESSIONS {
+            drop(registry);
+            let mut child = child;
+            let _ = child.kill();
+            return Err(tool_error(NAME, "persistent session limit reached"));
+        }
+        registry.insert(
+            id.clone(),
+            Session {
+                workspace,
+                child,
+                stdin,
+                output,
+            },
+        );
+        Ok(ToolOutput::new(format!(
+            "Started persistent terminal session `{id}`. Use read/write/stop with this session_id."
+        )))
+    }
+
+    fn read(&self, id: Option<String>, context: &ToolContext) -> Result<ToolOutput> {
+        let id = required_id(id)?;
+        let mut sessions = session_lock()?;
+        let session = scoped_session(&mut sessions, &id, context.workspace_root())?;
+        let output = session
+            .output
+            .lock()
+            .map_err(|_| tool_error(NAME, "output buffer unavailable"))?;
+        let text =
+            String::from_utf8_lossy(&output.iter().copied().collect::<Vec<_>>()).into_owned();
+        let status = session
+            .child
+            .try_wait()
+            .ok()
+            .flatten()
+            .map(|s| {
+                format!(
+                    "\n[process exited: {}]",
+                    s.code()
+                        .map_or_else(|| "signal".into(), |code| code.to_string())
+                )
+            })
+            .unwrap_or_default();
+        Ok(bounded_output(
+            format!("{text}{status}"),
+            context.max_output_bytes(),
+        ))
+    }
+
+    async fn write(
+        &self,
+        id: Option<String>,
+        input: Option<String>,
+        context: &ToolContext,
+    ) -> Result<ToolOutput> {
+        let id = required_id(id)?;
+        let input = input.ok_or_else(|| tool_error(NAME, "write requires input"))?;
+        context
+            .authorize_permission(PermissionRequest::command(
+                NAME,
+                format!("terminal session {id}: {input}"),
+            ))
+            .await?;
+        let mut sessions = session_lock()?;
+        let session = scoped_session(&mut sessions, &id, context.workspace_root())?;
+        session
+            .stdin
+            .write_all(input.as_bytes())
+            .and_then(|_| session.stdin.flush())
+            .map_err(|error| tool_error(NAME, format!("could not write to session: {error}")))?;
+        Ok(ToolOutput::new(format!(
+            "Wrote {} bytes to `{id}`.",
+            input.len()
+        )))
+    }
+
+    fn stop(&self, id: Option<String>, context: &ToolContext) -> Result<ToolOutput> {
+        let id = required_id(id)?;
+        let mut sessions = session_lock()?;
+        scoped_session(&mut sessions, &id, context.workspace_root())?;
+        let mut session = sessions
+            .remove(&id)
+            .ok_or_else(|| tool_error(NAME, "session not found"))?;
+        if session.child.try_wait().ok().flatten().is_none() {
+            session
+                .child
+                .kill()
+                .map_err(|error| tool_error(NAME, format!("could not stop process: {error}")))?;
+            let _ = session.child.wait();
+        }
+        Ok(ToolOutput::new(format!("Stopped terminal session `{id}`.")))
+    }
+
+    fn list(&self, context: &ToolContext) -> Result<ToolOutput> {
+        let mut sessions = session_lock()?;
+        let ids = sessions
+            .iter_mut()
+            .filter(|(_, s)| s.workspace == context.workspace_root())
+            .map(|(id, s)| {
+                format!(
+                    "{id}{}",
+                    if s.child.try_wait().ok().flatten().is_some() {
+                        " (exited)"
+                    } else {
+                        " (running)"
+                    }
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok(ToolOutput::new(if ids.is_empty() {
+            "No terminal sessions.".into()
+        } else {
+            ids.join("\n")
+        }))
+    }
+}
+
+fn session_lock() -> Result<std::sync::MutexGuard<'static, BTreeMap<String, Session>>> {
+    SESSIONS
+        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .lock()
+        .map_err(|_| tool_error(NAME, "session registry is unavailable"))
+}
+
+fn scoped_session<'a>(
+    sessions: &'a mut BTreeMap<String, Session>,
+    id: &str,
+    workspace: &std::path::Path,
+) -> Result<&'a mut Session> {
+    let session = sessions
+        .get_mut(id)
+        .ok_or_else(|| tool_error(NAME, "session not found"))?;
+    if session.workspace != workspace {
+        return Err(tool_error(NAME, "session belongs to another workspace"));
+    }
+    Ok(session)
+}
+
+fn required_id(id: Option<String>) -> Result<String> {
+    id.filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| tool_error(NAME, "this action requires session_id"))
+}

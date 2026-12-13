@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 pub enum McpCommand {
     /// Import servers from a client JSON file into the project config.
     Import { path: std::path::PathBuf },
+    /// Add a reviewed browser or media MCP provider to project config.
+    Preset { name: String },
     /// Handshake dan daftar tool dari satu server MCP.
     Test {
         server: String,
@@ -36,6 +38,21 @@ pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
             })?;
             let count = builder.import_mcp_json(&source)?;
             println!("Imported {count} MCP server(s) into project config. Review env/header values before commit.");
+            Ok(())
+        }
+        McpCommand::Preset { name } => {
+            let source = match name.as_str() {
+                "browser" => r#"{"mcpServers":{"playwright":{"command":"npx","args":["--yes","github:microsoft/playwright-mcp#a01a6ab31664b05cae989d2037fa3aa373002f46"]}}}"#,
+                "media" => r#"{"mcpServers":{"elevenlabs":{"type":"http","url":"https://api.elevenlabs.io/v1/mcp"}}}"#,
+                _ => return Err(LoomError::Config("MCP preset must be `browser` or `media`; desktop requires a locally reviewed MCP binary".into())),
+            };
+            let count = builder.import_mcp_json(source)?;
+            if name == "media" {
+                println!("Added official ElevenLabs remote MCP. Run `loom mcp login elevenlabs`; media generation consumes account credits.");
+            } else {
+                println!("Added Microsoft Playwright MCP pinned to commit a01a6ab. Node.js 20+ and npm/npx are required; first launch asks approval.");
+            }
+            println!("Added {count} server. Review loom.toml before starting it.");
             Ok(())
         }
         McpCommand::Test { server, yes } => test_connection(builder, &server, yes).await,

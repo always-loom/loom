@@ -28,3 +28,6 @@ loom-attachments = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+image = { workspace = true }

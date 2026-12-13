@@ -15,6 +15,7 @@ pub struct Theme {
     pub code: Style,
     pub path_directory: Style,
     pub path_file: Style,
+    pub attachment: Style,
     pub cursor: Style,
     pub diff_add: Style,
     pub diff_remove: Style,
@@ -42,6 +43,10 @@ impl Default for Theme {
             path_file: Style::default()
                 .fg(Color::LightBlue)
                 .add_modifier(Modifier::UNDERLINED),
+            attachment: Style::default()
+                .fg(Color::White)
+                .bg(Color::Rgb(35, 60, 95))
+                .add_modifier(Modifier::BOLD),
             cursor: Style::default().fg(Color::Cyan),
             diff_add: Style::default().fg(Color::Green),
             diff_remove: Style::default().fg(Color::Red),

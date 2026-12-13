@@ -49,8 +49,21 @@ impl Tool for ReadMediaTool {
                     "use an image attachment to inspect image pixels",
                 ))
             }
-            PreparedAttachment::Reference { .. } => {
-                return Err(tool_error(NAME, "unsupported attachment format"))
+            PreparedAttachment::Reference { path } => {
+                let bytes = std::fs::read(&path)
+                    .map_err(|error| tool_error(NAME, format!("could not read file: {error}")))?;
+                let sample = bytes
+                    .iter()
+                    .take(4096)
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                format!(
+                    "Unrecognized file type: {}\nSize: {} bytes\nFirst {} bytes (hex): {}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    bytes.len(),
+                    bytes.len().min(4096),
+                    sample
+                )
             }
         };
         Ok(bounded_output(text, context.max_output_bytes()))

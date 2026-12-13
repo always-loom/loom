@@ -1,18 +1,25 @@
 //! Workspace tools: contracts, registry, safe path utilities, and built-in tools.
 
+pub mod analyze_data_stats;
 pub mod apply_patch;
 pub mod ask_question;
 pub mod checkpoint_tool;
+pub mod cron;
 pub mod edit;
 pub mod glob;
 pub mod grep;
+pub mod hermes_compat;
+pub mod parse_markdown;
 pub mod process;
 pub mod read;
+pub mod read_config;
 pub mod read_media;
 pub mod registry;
 pub mod shell;
 pub mod skill;
+pub mod tail_log;
 pub mod task;
+pub mod terminal_session;
 pub mod todo;
 #[cfg(feature = "web-tools")]
 pub mod web_fetch;

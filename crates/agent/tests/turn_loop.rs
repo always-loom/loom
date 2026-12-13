@@ -1811,6 +1811,88 @@ async fn direct_mcp_tool_starts_server_then_executes() {
 }
 
 #[tokio::test]
+async fn vision_analyze_reads_workspace_image_and_uses_image_capable_model() {
+    let temp = TestDir::new();
+    let image_path = temp.path().join("sample.png");
+    let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        2,
+        2,
+        image::Rgba([255, 0, 0, 255]),
+    ));
+    image.save(&image_path).unwrap();
+
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "vision_analyze",
+            "vision-1",
+            r#"{"image_url":"sample.png","question":"Describe this image"}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "A red square.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+        vec![
+            StreamEvent::TextDelta {
+                text: "It shows a red square.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let guard = Arc::new(TestGuard::default());
+    let mut config = AgentConfig::new("session-1", temp.path(), ModelInfo::fallback("mock-model"));
+    config.mode = AgentMode::Build;
+    config.model.supports_images = true;
+    config.model.supports_tools = true;
+    let runner = AgentRunner::new(
+        provider,
+        Arc::new(ToolRegistry::new()),
+        shared_store(temp.path()),
+        config,
+        guard.clone(),
+    )
+    .unwrap();
+    let session = spawn_session(Arc::new(runner));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Inspect sample.png")))
+        .await
+        .unwrap();
+
+    let output = next_event(
+        &mut events,
+        |event| matches!(event, Event::ToolOutput { call_id, .. } if call_id == "vision-1"),
+    )
+    .await;
+    assert!(matches!(output, Event::ToolOutput { text, .. } if text == "A red square."));
+    let finished = next_event(&mut events, |event| {
+        matches!(event, Event::TurnFinished { .. })
+    })
+    .await;
+    assert!(matches!(
+        finished,
+        Event::TurnFinished {
+            reason: FinishReason::Completed,
+            ..
+        }
+    ));
+
+    let requests = guard.requests.lock().unwrap();
+    assert!(requests.iter().any(|request| request
+        .tools
+        .iter()
+        .any(|tool| tool.name == "vision_analyze")));
+    assert!(requests
+        .iter()
+        .any(|request| request.messages.iter().any(|message| {
+            message.content.iter().any(
+                |block| matches!(block, ContentBlock::Image { mime, .. } if mime == "image/png"),
+            )
+        })));
+}
+
+#[tokio::test]
 async fn denying_one_external_attachment_keeps_the_approved_file_and_prompt() {
     use loom_protocol::{attachment::Attachment, op::EXTERNAL_FILE_APPROVAL};
 
