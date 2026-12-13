@@ -58,9 +58,16 @@ struct ProviderTaskResult {
     result: std::result::Result<Vec<DiscoveredModel>, String>,
 }
 
-struct FileSearchTaskResult {
-    query: String,
-    result: std::result::Result<Vec<String>, String>,
+enum FileSearchTaskResult {
+    Paths {
+        query: String,
+        result: std::result::Result<Vec<String>, String>,
+    },
+    Symbols {
+        session: String,
+        name: String,
+        result: std::result::Result<Vec<String>, String>,
+    },
 }
 
 /// Jalankan antarmuka terminal interaktif pada runtime yang aktif.
@@ -107,7 +114,27 @@ async fn run_loop(
     let (provider_tx, mut provider_rx) = mpsc::unbounded_channel::<ProviderTaskResult>();
     let (file_tx, mut file_rx) = mpsc::unbounded_channel::<FileSearchTaskResult>();
 
+    let mut context_history = 0;
+    let mut context_session = String::new();
+    let mut refresh_context = true;
+    let mut refresh_draft = true;
     while !app.should_quit() {
+        if refresh_context || context_session != session.session_id() {
+            context_session = session.session_id().to_owned();
+            context_history = core
+                .context_history(session)
+                .await
+                .unwrap_or(context_history);
+            refresh_context = false;
+            refresh_draft = true;
+        }
+        if refresh_draft {
+            let (images, files) = app.draft_attachments();
+            let meter =
+                core.context_meter(session, &app.draft_text(), images, files, context_history);
+            app.set_context_meter(meter);
+            refresh_draft = false;
+        }
         terminal
             .draw(|frame| app.render(frame))
             .map_err(|error| LoomError::Internal(format!("failed to draw TUI: {error}")))?;
@@ -118,23 +145,30 @@ async fn run_loop(
                     app.provider_task_finished(result.request_id, result.result);
                 }
             }
-            result = file_rx.recv() => {
-                if let Some(result) = result {
-                    if app.file_picker_open() && result.query == app.file_picker_query() {
-                        app.set_file_search_pending(false);
-                        match result.result {
-                            Ok(files) => {
-                                let skills = core.search_skills(&result.query, 50);
-                                app.set_file_results(app::file_items(files, skills));
-                            }
-                            Err(error) => app.file_search_failed(error),
+            result = file_rx.recv() => match result {
+                Some(FileSearchTaskResult::Paths { query, result }) if app.file_picker_open() && query == app.file_picker_query() => {
+                    app.set_file_search_pending(false);
+                    match result {
+                        Ok(files) => {
+                            let skills = core.search_skills(&query, 50);
+                            app.set_file_results(app::file_items(files, skills));
                         }
+                        Err(error) => app.file_search_failed(error),
                     }
                 }
-            }
+                Some(FileSearchTaskResult::Symbols { session: requested, name, result }) if requested == session.session_id() => {
+                    match result {
+                        Ok(hits) if hits.is_empty() => app.push_notice(format!("No matches for {name}.")),
+                        Ok(hits) => app.push_notice(format!("{name} · {} matches\n{}", hits.len(), hits.join("\n"))),
+                        Err(error) => app.input_error(error),
+                    }
+                }
+                _ => {}
+            },
             event = events.recv() => match event {
                 Ok(event) => {
                     let refresh_commands = matches!(event, Event::McpStartFinished { .. });
+                    refresh_context |= matches!(event, Event::TurnFinished { .. } | Event::Compacted { .. });
                     app.apply_event(event);
                     if refresh_commands && app.command_picker_open() {
                         let query = app.command_picker_query();
@@ -155,6 +189,7 @@ async fn run_loop(
             input = input_events.next() => match input {
                 Some(Ok(event)) => {
                     let actions = normalizer.process(event, start_time.elapsed());
+                    refresh_draft |= !actions.is_empty();
                     dispatch_input_actions(actions, app, core, session, events, &provider_tx, &file_tx).await?;
                 }
                 Some(Err(error)) => {
@@ -171,6 +206,7 @@ async fn run_loop(
             _ = ticker.tick() => {
                 app.tick();
                 let actions = normalizer.flush(start_time.elapsed());
+                refresh_draft |= !actions.is_empty();
                 dispatch_input_actions(actions, app, core, session, events, &provider_tx, &file_tx).await?;
             }
         }
@@ -279,7 +315,8 @@ async fn dispatch_action(
             // Command khusus TUI menang atas builtin/tool/MCP/skill (custom
             // command tetap di atasnya), jadi diperiksa sebelum `Core`.
             if let Some(name) = app::tui_command_name(&input, &core.command_names()) {
-                return run_tui_command(name, &input, app, core, session, events).await;
+                return run_tui_command(name, &input, app, core, session, events, file_results)
+                    .await;
             }
             let command = match core.resolve_input(&input) {
                 Ok(command) => command,
@@ -413,6 +450,7 @@ async fn dispatch_action(
                             core,
                             session,
                             events,
+                            file_results,
                         )
                         .await;
                     }
@@ -459,7 +497,7 @@ async fn dispatch_action(
                     .await
                     .map_err(|error| format!("workspace file search thread failed: {error}"))
                     .and_then(|res| res.map_err(|error| error.to_string()));
-                let _ = sender.send(FileSearchTaskResult { query, result });
+                let _ = sender.send(FileSearchTaskResult::Paths { query, result });
             });
         }
         AppAction::InsertFileMention(mention) => {
@@ -630,6 +668,7 @@ async fn run_tui_command(
     core: &mut loom_core::Core,
     session: &mut loom_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
+    file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
 ) -> Result<()> {
     match command {
         "attachments" => app.open_attachment_picker(core.draft_file_mentions(&app.draft_text())),
@@ -776,6 +815,43 @@ async fn run_tui_command(
             )),
             Err(error) => app.input_error(format!("Could not list memories: {error}")),
         },
+        "context" => {
+            if let Some(meter) = app.context_meter() {
+                app.push_notice(meter.summary());
+            }
+        }
+        "symbols" => {
+            let arguments = input
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, arguments)| arguments.trim());
+            let (name, roots) = arguments
+                .split_once(char::is_whitespace)
+                .unwrap_or((arguments, ""));
+            if name.is_empty() {
+                app.input_error("Usage: /symbols <identifier> [repository paths]".into());
+            } else {
+                match core.search_symbols(name, roots) {
+                    Ok(task) => {
+                        let sender = file_results.clone();
+                        let name = name.to_owned();
+                        let session = session.session_id().to_owned();
+                        app.push_notice(format!("Searching for {name}…"));
+                        tokio::spawn(async move {
+                            let result = task
+                                .await
+                                .map_err(|error| format!("Symbol search failed: {error}"))
+                                .and_then(|result| result.map_err(|error| error.to_string()));
+                            let _ = sender.send(FileSearchTaskResult::Symbols {
+                                session,
+                                name,
+                                result,
+                            });
+                        });
+                    }
+                    Err(error) => app.input_error(error.to_string()),
+                }
+            }
+        }
         "fork" => match core.fork_points(session.session_id()).await {
             Ok(points) => app.open_fork_picker(points),
             Err(error) => app.input_error(format!("Could not list fork points: {error}")),
@@ -814,7 +890,7 @@ async fn run_tui_command(
             Err(error) => app.input_error(format!("Could not export session: {error}")),
         },
         "model" | "models" => {
-            let mut models = core.available_models();
+            let mut models = core.model_choices();
             models.push(model_picker::ADD_MODEL_ENTRY.into());
             app.open_model_picker(models, session.model_id());
         }

@@ -146,6 +146,11 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("cost", "Show session token usage and estimated cost"),
     ("diff", "Show uncommitted git changes in the workspace"),
     ("doctor", "Show workspace and configuration diagnostics"),
+    ("context", "Show the current context estimate"),
+    (
+        "symbols",
+        "Find a symbol across the workspace and selected repositories",
+    ),
     ("fork", "Continue from a saved message in a new session"),
     ("import", "Open a session from a Loom JSON export"),
     ("export", "Export the current session to JSON"),
@@ -295,6 +300,7 @@ pub struct App {
     provider_request_id: u64,
     messages: Vec<ChatMessage>,
     status: StatusBar,
+    context_meter: Option<loom_core::ContextMeter>,
     scroll: ScrollState,
     spinner: Spinner,
     pending_approval: Option<PendingApproval>,
@@ -346,6 +352,7 @@ impl App {
             provider_request_id: 0,
             messages: Vec::new(),
             status: StatusBar::default(),
+            context_meter: None,
             scroll: ScrollState::new(),
             spinner: Spinner::default(),
             pending_approval: None,
@@ -947,7 +954,7 @@ impl App {
         if action == KeyAction::Submit
             && matches!(
                 picker.query(),
-                "attachments" | "cd" | "dir" | "fork" | "permissions" | "workspace"
+                "attachments" | "cd" | "context" | "dir" | "fork" | "permissions" | "workspace"
             )
         {
             self.input.insert_text(picker.query());
@@ -1064,7 +1071,7 @@ impl App {
         self.push_notice(message);
     }
 
-    pub fn open_model_picker(&mut self, models: Vec<String>, current: &str) {
+    pub fn open_model_picker(&mut self, models: Vec<loom_core::ModelChoice>, current: &str) {
         if models.is_empty() {
             self.input_error("No models are configured.".into());
             return;
@@ -1321,6 +1328,21 @@ impl App {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    pub fn set_context_meter(&mut self, meter: loom_core::ContextMeter) {
+        self.context_meter = Some(meter);
+    }
+
+    pub fn context_meter(&self) -> Option<loom_core::ContextMeter> {
+        self.context_meter
+    }
+
+    pub fn draft_attachments(&self) -> (usize, &[PathBuf]) {
+        (
+            self.pending_attachments.iter().flatten().count(),
+            &self.pasted_files,
+        )
     }
 
     pub fn draft_text(&self) -> String {
@@ -1793,7 +1815,17 @@ impl App {
                 .scroll((input_scroll, 0)),
             areas[3],
         );
-        frame.render_widget(self.status.line(&theme, &self.spinner), areas[4]);
+        let mut status = self.status.line(&theme, &self.spinner);
+        if let Some(meter) = self.context_meter {
+            status.spans.insert(
+                0,
+                Span::styled(
+                    format!("≈ {} context left │ ", meter.remaining()),
+                    theme.muted,
+                ),
+            );
+        }
+        frame.render_widget(status, areas[4]);
 
         if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
             self.directory_approval
@@ -1833,7 +1865,7 @@ impl App {
                 "Type to filter · ↑↓ select · Enter switch · Esc cancel".to_owned()
             } else {
                 format!(
-                    "Filter: {} · ↑↓ select · Enter switch · Esc cancel",
+                    "Filter: {} · :image :pdf :tools :ctx>=N · ↑↓ select · Enter switch",
                     picker.query()
                 )
             };

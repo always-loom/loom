@@ -40,6 +40,8 @@ use loom_tools::{
 };
 use loom_workspace::file_index::FileIndex;
 
+mod context_meter;
+pub use context_meter::ContextMeter;
 mod input;
 mod invocables;
 pub mod provider_setup;
@@ -122,6 +124,27 @@ pub struct DirectoryListing {
     pub directory: PathBuf,
     pub parent: Option<PathBuf>,
     pub children: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelChoice {
+    pub id: String,
+    pub images: bool,
+    pub pdf: bool,
+    pub tools: bool,
+    pub context_window: u32,
+}
+
+impl From<&str> for ModelChoice {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            images: false,
+            pdf: false,
+            tools: false,
+            context_window: 0,
+        }
+    }
 }
 
 /// One saved session shown by the session picker.
@@ -806,6 +829,83 @@ impl Core {
     /// Model identifiers available from the active configuration.
     pub fn available_models(&self) -> Vec<String> {
         self.router.model_ids()
+    }
+
+    pub fn search_symbols(
+        &self,
+        name: &str,
+        locations: &str,
+    ) -> Result<tokio::task::JoinHandle<Result<Vec<String>>>> {
+        let mut roots = vec![self.workspace_root.clone()];
+        let mut remaining = locations.trim();
+        while !remaining.is_empty() {
+            let (location, rest) = if remaining.starts_with(['"', '\'']) {
+                loom_platform::paths::parse_quoted_path(remaining)
+                    .ok_or_else(|| LoomError::Config("Invalid quoted repository path.".into()))?
+            } else {
+                loom_platform::paths::parse_unquoted_path(remaining, char::is_whitespace)
+            };
+            if location.is_empty() || (!rest.is_empty() && !rest.starts_with(char::is_whitespace)) {
+                return Err(LoomError::Config("Invalid repository path.".into()));
+            }
+            let root = self
+                .workspace_root
+                .join(location)
+                .canonicalize()
+                .map_err(|error| LoomError::Config(format!("Cannot open repository: {error}")))?;
+            if !root.is_dir() || !root.join(".git").exists() {
+                return Err(LoomError::Config(format!(
+                    "{} is not a Git repository root.",
+                    root.display()
+                )));
+            }
+            if !roots.contains(&root) {
+                if roots.len() == 8 {
+                    return Err(LoomError::Config(
+                        "Symbol search supports up to eight repositories.".into(),
+                    ));
+                }
+                roots.push(root);
+            }
+            remaining = rest.trim_start();
+        }
+        let name = name.to_owned();
+        Ok(tokio::task::spawn_blocking(move || {
+            Ok(loom_workspace::symbol_search::search(&roots, &name)?
+                .into_iter()
+                .map(|hit| {
+                    let kind = if hit.declaration {
+                        "declaration"
+                    } else {
+                        "reference"
+                    };
+                    let path = hit
+                        .path
+                        .display()
+                        .to_string()
+                        .replace(char::is_control, "�");
+                    format!("{kind} · {path}:{}", hit.line)
+                })
+                .collect())
+        }))
+    }
+
+    pub fn model_choices(&self) -> Vec<ModelChoice> {
+        self.available_models()
+            .into_iter()
+            .map(|id| {
+                let route = self.router.route(&id).ok();
+                let mut choice = ModelChoice::from(id.as_str());
+                if let Some(route) = route {
+                    let caps = route.capabilities();
+                    choice.images = caps.images;
+                    choice.pdf = caps.pdf;
+                    choice.tools = caps.tools;
+                    choice.context_window = route.model.context_window;
+                }
+                choice
+            })
+            .collect()
     }
 
     /// Provider tersimpan, urut berdasarkan ID, untuk dialog "Add model…".

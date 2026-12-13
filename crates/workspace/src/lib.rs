@@ -4,3 +4,5 @@ pub mod ignore;
 pub mod mentions;
 pub mod root;
 pub mod watcher;
+
+pub mod symbol_search;

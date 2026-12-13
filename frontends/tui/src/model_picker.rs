@@ -15,18 +15,18 @@ pub enum ModelPickerAction {
 }
 
 pub struct ModelPickerState {
-    models: Vec<String>,
+    models: Vec<loom_core::ModelChoice>,
     query: String,
     filtered: Vec<usize>,
     dialog: DialogState,
 }
 
 impl ModelPickerState {
-    pub fn new(models: Vec<String>, current: &str) -> Self {
+    pub fn new(models: Vec<loom_core::ModelChoice>, current: &str) -> Self {
         let filtered: Vec<usize> = (0..models.len()).collect();
         let selected = models
             .iter()
-            .position(|model| model == current)
+            .position(|model| model.id == current)
             .unwrap_or(0);
         Self {
             dialog: DialogState::new(filtered.len(), selected),
@@ -39,7 +39,7 @@ impl ModelPickerState {
     pub fn visible_models(&self) -> Vec<String> {
         self.filtered
             .iter()
-            .filter_map(|&index| self.models.get(index).cloned())
+            .map(|&index| label(&self.models[index]))
             .collect()
     }
 
@@ -71,8 +71,7 @@ impl ModelPickerState {
                 .filtered
                 .get(self.dialog.selected())
                 .and_then(|&index| self.models.get(index))
-                .cloned()
-                .map(ModelPickerAction::Select)
+                .map(|model| ModelPickerAction::Select(model.id.clone()))
                 .unwrap_or(ModelPickerAction::None),
             DialogAction::Cancel => ModelPickerAction::Cancel,
             DialogAction::None => ModelPickerAction::None,
@@ -85,15 +84,48 @@ impl ModelPickerState {
             .models
             .iter()
             .enumerate()
-            .filter(|(_, model)| {
-                model.as_str() == ADD_MODEL_ENTRY
-                    || needle.is_empty()
-                    || model.to_ascii_lowercase().contains(&needle)
-            })
+            .filter(|(_, model)| model.id == ADD_MODEL_ENTRY || matches_query(model, &needle))
             .map(|(index, _)| index)
             .collect();
         self.dialog = DialogState::new(self.filtered.len(), 0);
     }
+}
+
+fn matches_query(model: &loom_core::ModelChoice, query: &str) -> bool {
+    let id = model.id.to_ascii_lowercase();
+    query.split_whitespace().all(|term| match term {
+        ":image" => model.images,
+        ":pdf" => model.pdf,
+        ":tools" => model.tools,
+        _ => term.strip_prefix(":ctx>=").map_or_else(
+            || id.contains(term),
+            |minimum| {
+                minimum
+                    .parse::<u32>()
+                    .is_ok_and(|minimum| model.context_window >= minimum)
+            },
+        ),
+    })
+}
+
+fn label(model: &loom_core::ModelChoice) -> String {
+    if model.context_window == 0 {
+        return model.id.clone();
+    }
+    let capabilities = [
+        (model.images, "image"),
+        (model.pdf, "PDF"),
+        (model.tools, "tools"),
+    ]
+    .into_iter()
+    .filter_map(|(supported, label)| supported.then_some(label))
+    .collect::<Vec<_>>();
+    format!(
+        "{} · {} context {}",
+        model.id,
+        model.context_window,
+        capabilities.join(" ")
+    )
 }
 
 #[cfg(test)]
@@ -127,6 +159,17 @@ mod tests {
             picker.handle_key(KeyAction::Insert('x')),
             ModelPickerAction::None
         );
+    }
+
+    #[test]
+    fn combines_capabilities_and_minimum_context() {
+        let mut candidate = loom_core::ModelChoice::from("beta");
+        candidate.images = true;
+        candidate.tools = true;
+        candidate.context_window = 65_536;
+        assert!(matches_query(&candidate, "bet :image :tools :ctx>=32768"));
+        assert!(!matches_query(&candidate, ":pdf"));
+        assert!(!matches_query(&candidate, ":ctx>=65537"));
     }
 
     #[test]

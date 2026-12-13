@@ -170,6 +170,8 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Workspace | `/workspace <path>` | verifikasi tujuan, lalu mulai sesi dengan model aktif |
 | Picker direktori | `/cd`, `/dir`, `/workspace` | `←` naik, `→` buka, ketik untuk filter, `Enter` verifikasi tujuan |
 | Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
+| Meter konteks | statusbar, `/context` | estimasi riwayat, draf, skill, dan lampiran sebelum kirim |
+| Pencarian simbol | `/symbols <identifier> [root repo ...]` | tampilkan lokasi deklarasi dan kemunculan identifier |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |
 | Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |
 | Picker sesi / resume | `/resume`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan (auto-judul dari pesan pertama) |
@@ -189,6 +191,17 @@ Jika file berubah selama review, Loom meminta tool menyiapkan perubahan lagi.
 `/fork` menawarkan pesan percakapan yang tersimpan. Pertukaran panggilan tool tetap utuh di riwayat salinan.
 `/import "session copy.json"` menerima JSON dari `/export` hingga 32 MiB. Impor memakai model bawaan
 jika model lama belum terkonfigurasi. Sesi baru mulai dengan pencatatan pemakaian dan izin baru.
+
+Picker model menerima filter gabungan seperti `sonnet :image :tools :ctx>=65536`.
+Filter `:pdf` memeriksa dukungan PDF inline. Filter `:ctx>=N` memakai ukuran jendela sebelum cadangan output.
+
+Meter memakai kapasitas setelah cadangan output. Estimasi file lokal memakai ukuran atau jenis file.
+File eksternal menunggu izin. System prompt dan skema tool dapat memakai konteks tambahan.
+
+`/symbols handle "../repo dengan spasi"` mencari identifier secara leksikal.
+Loom memindai workspace aktif dan root Git tambahan yang disebut, mengikuti aturan ignore.
+Hasil dapat memuat nama yang sama dari scope berbeda. Pencarian dibatasi hingga delapan root,
+20.000 file sumber, 512 KiB per file, dan 500 kecocokan.
 
 Ubah pintasan kirim prompt melalui konfigurasi global atau proyek.
 

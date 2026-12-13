@@ -394,3 +394,8 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
   SQLite. Impor memakai workspace aktif dan model bawaan saat model sumber tidak tersedia.
   Data pemakaian, checkpoint, dan izin dari sesi sumber tetap terpisah. Saat mengimpor, pesan
   berperan sistem diperlakukan sebagai riwayat pengguna.
+
+- **13 Des 2026 — Meter memakai estimasi sebelum kirim.** Meter menghitung riwayat, draf,
+  ekspansi skill, dan perkiraan dari metadata lampiran. File eksternal tetap menunggu izin.
+- **13 Des 2026 — Pencarian simbol menerima root Git eksplisit.** Pencocokan identifier
+  dilakukan lokal di file sumber dengan aturan ignore. Hasil menunjuk lokasi dan jenis kecocokan.

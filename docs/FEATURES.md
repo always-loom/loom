@@ -21,6 +21,8 @@
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Approval baca file eksternal dan navigasi `/cd`, `/dir`, `/workspace`: `crates/permission/src/path_trust.rs`, `crates/tools/src/lib.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, dan `frontends/tui/src/{app,dialogs,lib}.rs`.
 - Pengelola lampiran draf `/attachments` dan `Alt+A`, parser path berkutip, dan picker direktori bertingkat. [Pintasan dan perilaku izin](KEYBINDINGS.md#6-path-dari-paste-atau-drag-drop)
+- Meter konteks draf dan filter kemampuan model memakai metadata Core dan router provider.
+- `/symbols` mencari identifier lintas repo melalui `crates/workspace/src/symbol_search.rs`.
 - Review diff per hunk memakai `crates/permission/src/diff.rs` dan dialog approval TUI.
 - Fork dan impor sesi memakai `crates/core/src/session_transfer.rs` dan transaksi SQLite di `crates/session`.
 - Picker `/permissions` dan mode keputusan sesi: `frontends/tui/src/{app,lib}.rs`, `crates/core/src/lib.rs`, dan `crates/agent/src/{definitions,loop}.rs`.
