@@ -4,7 +4,9 @@ use crate::{
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_attachments::{limits::AttachmentLimits, prepare_verified_file, PreparedAttachment};
+use loom_attachments::{
+    limits::AttachmentLimits, prepare_verified_file_from_handle, PreparedAttachment,
+};
 use loom_protocol::{LoomError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,8 +34,9 @@ impl Tool for ReadMediaTool {
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         let args: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &args.path, NAME).await?;
+        let file = context.open_resolved_file(&path, NAME).await?;
         let worker = tokio::task::spawn_blocking(move || {
-            prepare_verified_file(path, &AttachmentLimits::default())
+            prepare_verified_file_from_handle(path, file, &AttachmentLimits::default())
         });
         let prepared = tokio::select! {
             _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),

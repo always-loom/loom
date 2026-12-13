@@ -29,6 +29,11 @@ pub async fn run_process(
     let mut command = tokio::process::Command::new(program);
     command
         .args(args)
+        .env_clear()
+        .envs(loom_platform::process::safe_child_environment(
+            loom_platform::os::Os::current().unwrap_or(loom_platform::os::Os::Linux),
+            std::env::vars_os(),
+        ))
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

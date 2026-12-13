@@ -32,7 +32,7 @@ serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`,
 paginasi, dan mendukung `custom-anthropic`. Judul sesi otomatis diisi dari pesan pertama;
 `evals/` sudah lulus terhadap 9router lokal (`nous/upstage/solar-mini4:free`).
 Model yang baru ditambahkan memakai `supports_tools = true` secara default; discovery provider tidak lagi mematikan tool secara otomatis.
-TUI `/provider` menampilkan provider tersimpan dan model hasil discovery. `/model` serta `/models` mengelompokkan model menurut provider dan menyediakan `Add provider…`. Setup provider custom meminta nama, endpoint, API key, lalu pilihan model. `Space` memilih banyak model; `Enter` tanpa pilihan menambahkan semua model hasil discovery. Satu batch disimpan lewat satu perubahan config. Benturan ID model antarprovider memakai prefiks provider lokal (`provider::model`); request API tetap memakai ID model asli.
+TUI `/provider` menampilkan provider tersimpan dan model hasil discovery. `/model` serta `/models` mengelompokkan model menurut provider dan menyediakan `Add provider…`. Setup mendukung OpenAI-compatible, Anthropic-compatible, Gemini, dan Ollama. Endpoint kosong memakai default Gemini/Ollama. Kredensial dapat dimasukkan ke keyring atau diambil dari environment variable. `Space` memilih banyak model; `Enter` tanpa pilihan menambahkan semua model hasil discovery. Satu batch disimpan lewat satu perubahan config. Benturan ID model antarprovider memakai prefiks provider lokal (`provider::model`); request API tetap memakai ID model asli.
 
 TUI meminta verifikasi sebelum `/cd`, `/dir`, atau `/workspace` membuka tujuan baru.
 Lampiran clipboard, mention `@path` absolut, dan tool baca meminta izin untuk file di luar
@@ -52,7 +52,8 @@ yang lolos kebijakan izin.
 - `loom plugin marketplace preview` memverifikasi katalog HTTPS pada commit tetap.
   Gunakan `add --yes` setelah review dan `install --yes` untuk memasang plugin terpilih.
 - Launcher AppContainer Windows memakai salinan privat dan memvalidasi perubahan sebelum
-  menulis ke workspace. Proses terbatas berjalan tanpa kapabilitas jaringan. Uji runtime Windows masih tercatat di [checklist](PLATFORMS.md#4-daftar-uji-manual-lintas-os-dijalankan-manusia).
+  menulis ke workspace. Jika penerapan gagal, file yang sudah berubah dipulihkan dari backup.
+  Proses terbatas berjalan tanpa kapabilitas jaringan. Uji runtime Windows masih tercatat di [checklist](PLATFORMS.md#4-daftar-uji-manual-lintas-os-dijalankan-manusia).
 
 ## Perbaikan major audit deployment
 
@@ -132,7 +133,7 @@ terbaru tercantum pada bagian Snapshot terverifikasi.
 | Plugin | `crates/plugin` | manifest + validasi, loader skills/commands/MCP/hooks, `hook_bridge`, `load_all`, kenaikan path aman | 5 |
 | Installer | `crates/installer` | install git/npx/path, lockfile `loom.lock`, uninstall, approval sumber remote, resolusi `name@marketplace`, pemeriksaan pin HTTPS | 4 |
 | Core | `crates/core` | pemuatan config, konstruksi provider, registry tools (termasuk custom), session runtime, SQLite, diagnostics clipboard/TUI/MCP (termasuk Warning HTTP), guard secret outbound, penyiapan lampiran mention dan daftar/resume sesi, OAuth HTTP, indeks skills, katalog invocable terpadu, ekspansi `@skill:`, resolusi command/tool/skill (`resolve_input`), pengawas hook (`CoreHookObserver`), pemuatan plugin otomatis dan penggabungan skills/commands/MCP/hook, orkestrasi setup provider (`provider_setup`) & reload router | 64 |
-| Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind, tool `checkpoint`, `/undo` `/rewind`, snapshot otomatis sebelum mutating tool | 10 |
+| Checkpoint | `crates/checkpoint`, `crates/tools`, `crates/core`, frontends CLI/TUI | shadow Git repo bare di luar workspace, snapshot penuh file non-ignore, undo/rewind pengguna, tool model `checkpoint` hanya save/list, snapshot otomatis sebelum mutating tool | 9 |
 | Memori lintas sesi | `crates/memory`, `crates/permission`, `crates/agent`, `crates/prompt`, `crates/core`, CLI/TUI | SQLite per workspace, persetujuan penyimpanan, pemindaian credential, recall terbatas, daftar dan hapus catatan, dialog approval yang bisa digulir | 6 |
 | Clipboard | `crates/clipboard` | native arboard, file/image/text paste, sanitasi dan burst normalizer, OSC 52 allowlist/fallback, pemetaan seleksi terminal dan resize PNG | 20 |
 | Security | `crates/security`, `crates/session`, `crates/agent`, `crates/core` | pemindaian kredensial outbound, audit metadata tool, dan cadangan anggaran SQLite untuk sesi induk serta subagent | 9 tes baru |
@@ -172,9 +173,9 @@ pencarian), 5 tes plugin (manifest, loader skills/commands/MCP/hook, traversal, 
 3 tes installer (path lokal, lockfile, uninstall, approval remote), dan 1 tes core (plugin
 menyuntikkan skill/command ke builder); `loom plugin` dan `loom plugin marketplace` juga
 berhasil diuji end-to-end dengan fixture lokal dan marketplace.
-Fase 4.1 menambah 10 tes: 5 tes integrasi `loom-checkpoint` (undo/rewind, resolve id/prefix/indeks,
+Fase 4.1 awalnya menambah 10 tes: 5 tes integrasi `loom-checkpoint` (undo/rewind, resolve id/prefix/indeks,
 no-op, CRLF/BOM/exec/symlink, nama newline + `.git` bersarang), 4 unit `loom-tools` untuk tool
-`checkpoint` (save/list/undo/rewind dan target wajib untuk rewind), serta 1 tes integrasi `loom-core`
+`checkpoint` kini membatasi tool model ke save/list dan menolak undo/rewind; serta 1 tes integrasi `loom-core`
 (tool `write` otomatis ter-checkpoint, `/undo` kembali ke v1, `/rewind` ke checkpoint lama). Shadow
 repo berada di `<LOOM_HOME>/checkpoints/<hash>/repo`; `git` wajib, file `.gitignore` tidak dikelola, dan
 undo/rewind menghapus file untracked yang tidak di-ignore.
@@ -312,3 +313,14 @@ dibatasi ke workspace aktif.
 
 - `loom mcp test <server>` menampilkan hasil handshake, metode autentikasi, dan daftar tool.
 - Pertanyaan `ask_question` tersedia pada form ACP dan gateway Telegram/Discord. Gateway tetap membatasi tool Plan pada klarifikasi.
+
+## Remediasi audit — 13 Des 2026
+
+- Tool model `checkpoint` hanya menyediakan `save` dan `list`; `undo`/`rewind` dari model ditolak. Command pengguna tetap dapat memulihkan workspace dan masih dapat menghapus file untracked.
+- Konfigurasi proyek yang mengatur provider/model, sandbox/security, MCP, custom tool, atau hook kini perlu trust eksplisit dari environment proses (`LOOM_TRUST_PROJECT_CONFIG=1`). Environment child process untuk tool dan MCP stdio memakai allowlist, tanpa mewarisi API key.
+- Default live eval memakai `nous/upstage/solar-mini4:free`. Keempat eval live lulus terhadap 9router lokal: discovery/tool-calling, compaction, fallback, dan Anthropic proxy.
+- `cargo audit` memindai 596 dependency: tidak ada kerentanan dengan perbaikan tersedia; 5 advisory menandai dependency tidak terpelihara tanpa versi perbaikan (`chrono`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`).
+- `just check` lulus di Linux. Empat live eval dilewati oleh suite biasa dan dijalankan terpisah. `just platforms` sebelumnya lulus compile-check Windows GNU, macOS ARM64, dan macOS x86_64; crate backend C dan dependennya dikecualikan.
+- Remediasi lanjutan: hook memakai sandbox policy dan environment allowlist; tool MCP HTTP meminta approval jaringan satu kali per pemanggilan; akses file workspace memakai capability directory untuk menutup race symlink saat buka/tulis; `/undo` dan `/rewind` menampilkan preview lalu memerlukan command konfirmasi eksplisit.
+- Masih perlu verifikasi lintas platform: runtime native Windows/macOS dan checklist terminal/clipboard. MCP HTTP berjalan di proses Loom; sandbox OS tidak membungkus koneksi startup/discovery.
+- Audit portabilitas 13 Des 2026: installer POSIX/PowerShell mencakup Linux, macOS, WSL, shell Windows POSIX, arsitektur x86_64/ARM64, dan verifikasi SHA-256. Ekstraksi paket plugin npm kini memakai `flate2`/`tar`, tanpa utilitas sistem `tar`. `just platforms` lulus untuk Linux GNU x86_64/aarch64, macOS x86_64/aarch64, dan Windows MSVC x86_64/aarch64; backend C beserta dependennya dikecualikan. `just check` lulus di Linux; empat live eval dilewati. `sh -n install.sh` lulus; Bats dan PowerShell tidak tersedia lokal. Release workflow membangun enam artefak. CI runtime native dan smoke test installer macOS/Windows tetap menunggu.

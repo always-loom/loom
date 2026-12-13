@@ -1,9 +1,9 @@
 //! Apply workspace text patches after validating all operations and before writing.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, read_text_file, resolve_workspace_existing_path,
-    resolve_write_path, tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition,
-    ToolOutput,
+    ensure_not_cancelled, parse_arguments, read_text_file, remove_resolved_file,
+    resolve_workspace_existing_path, resolve_write_path, tool_error, write_file_atomically, Tool,
+    ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::{LoomError, Result};
@@ -79,17 +79,7 @@ impl Tool for ApplyPatchTool {
                 }
                 Operation::Delete { path } => {
                     let target = resolve_workspace_existing_path(context, &path, NAME).await?;
-                    if tokio::fs::metadata(&target)
-                        .await
-                        .map_err(|error| crate::io_error(NAME, "failed to inspect target", error))?
-                        .is_dir()
-                    {
-                        return Err(tool_error(NAME, "patch cannot delete a directory"));
-                    }
-                    let before = tokio::fs::read(&target)
-                        .await
-                        .ok()
-                        .and_then(|bytes| String::from_utf8(bytes).ok());
+                    let before = read_text_file(context, &target, NAME).await.ok();
                     (path, target, before, None)
                 }
                 Operation::Update { path, hunks } => {
@@ -132,6 +122,7 @@ impl Tool for ApplyPatchTool {
         for index in &partially_approved {
             let operation = &prepared[*index];
             crate::verify_preview_source(
+                context,
                 NAME,
                 &operation.path,
                 operation.before.as_deref().unwrap_or_default(),
@@ -149,9 +140,7 @@ impl Tool for ApplyPatchTool {
                 None => {
                     tokio::select! {
                         _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
-                        result = tokio::fs::remove_file(&operation.path) => {
-                            result.map_err(|error| crate::io_error(NAME, "failed to delete file", error))?
-                        }
+                        result = remove_resolved_file(context, &operation.path, NAME) => result?,
                     }
                 }
             }

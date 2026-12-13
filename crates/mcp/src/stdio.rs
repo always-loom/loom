@@ -200,6 +200,11 @@ fn spawn_group(
     command
         .args(args)
         .current_dir(cwd)
+        .env_clear()
+        .envs(loom_platform::process::safe_child_environment(
+            Os::current().unwrap_or(Os::Linux),
+            std::env::vars_os(),
+        ))
         .envs(env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

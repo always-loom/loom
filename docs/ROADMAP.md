@@ -150,12 +150,12 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
       symlink, CRLF/BOM, nama file aneh), dan memulihkan lewat `checkout -f`/`read-tree` plus penghapusan
       path/file untracked. `undo` mengembalikan checkpoint terbaru; `rewind` menerima id, prefix, potongan
       pesan, atau indeks 1-based terbaru→terlama; angka memakai `--all` sehingga checkpoint tetap terjaga
-      setelah rewind. Tool `checkpoint` (`save`/`list`/`undo`/`rewind`) dan command `/undo` `/rewind` terhubung
+      setelah rewind. Tool model `checkpoint` hanya menyediakan `save`/`list`; restore harus diminta lewat command pengguna `/undo` atau `/rewind`.
       ke core; hook `before_tool` mengambil snapshot otomatis sebelum tool non-read-only, gagal = tool ditolak.
       Batas: `git` wajib di PATH (tanpa git checkpoint tidak tersedia dan `/doctor` Fail); file di `.gitignore`
       tidak disnapshot/dipulihkan; undo/rewind destruktif untuk file untracked yang tidak di-ignore. Tes:
       5 integrasi `loom-checkpoint` (undo/rewind, resolve id/prefix/indeks, no-op, metadata, nama aneh),
-      4 unit `loom-tools` (`save`/`list`/`undo`/`rewind` + target wajib), dan 1 tes integrasi `loom-core`
+      3 unit `loom-tools` (`save`/`list`/menolak restore model), dan 1 tes integrasi `loom-core`
       (write tool otomatis ter-checkpoint, undo kembali ke v1, rewind ke checkpoint lama).
 - [x] **4.2 subagent paralel** (`agent/subagent`, `parallel`, tool `task`, git worktree opsional): `crates/agent/src/parallel.rs` menjalankan batch dengan batas konkurrens (`1..=64`, hasil tetap urutan input), sedangkan `subagent.rs` menyediakan `SubagentManager`, `SubagentSpec`, dan `SubagentResult`. Setiap subagent mendapat sesi terpisah, provider/tools/store/hook induk, mode build/plan, dan `without_subagents()` agar tidak recursive; worktree opsional memakai `git worktree add --detach HEAD`, dibersihkan otomatis, atau dikeluarkan ke hasil bila `keep_worktrees`. Tool `task` menerima `tasks`/`parallel`/`subagents`, `max_concurrency`, dan `worktree`/`worktrees`, lalu mengembalikan JSON `succeeded`/`failed`/`results`. `AgentRunner::with_subagent_config` mengatur batas paralel, worktree default, dan kebijakan simpan worktree. Batas: `git` wajib untuk worktree dan repo perlu minimal satu commit; output subagent tidak di-stream ke induk; worktree tidak diselamatkan bila proses dipaksa mati; dan pengujian provider live bersama worktree masih menunggu. Batch 13 menambah tes turn induk dengan tool `task`, provider mock, dan progres anak. Tes: 4 unit `loom-agent` pada `parallel` (batas/konkurensi, urutan saat satu gagal, helper values, validasi 0/65) dan 3 unit `loom-tools` pada `task` (parse, alias/string item, validation). `cargo test --workspace` dan `just check` lulus.
 - [x] 4.3 `memory` lintas sesi; `todo`; `web_search` (+ proteksi SSRF di `web_fetch`)
@@ -174,7 +174,7 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
 - [x] **4.8 setup provider, deteksi model, & parity perintah (`provider/discovery`, `config/{update,schema}`, `core/provider_setup`, CLI/TUI/Server/ACP/Gateway)**
   - `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `loom export`, `loom resume --search`, `loom diff`, `loom usage`, serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`, `/cost`, `/export`, dan `/diff` sudah tersedia.
   - Discovery mendukung auto-isi metadata model (`context_window`, `max_output`, `supports_images`, `supports_pdf`, `supports_tools`), paginasi (`after_id`/`nextPageToken`), dan preset `custom-anthropic` (`protocol = "anthropic"`).
-  - TUI `/provider` kini mencantumkan provider tersimpan dan modelnya; `/model`/`/models` mencantumkan model per provider serta entri tambah provider. Setup custom meminta nama, endpoint, API key, lalu model. Pemilihan `Space` mendukung banyak model; `Enter` tanpa pilihan menyimpan semua model dalam satu batch. Benturan ID model diberi prefiks provider lokal.
+  - TUI `/provider` kini mencantumkan provider tersimpan dan modelnya; `/model`/`/models` mencantumkan model per provider serta entri tambah provider. Setup mendukung OpenAI-compatible, Anthropic-compatible, Gemini, dan Ollama. Endpoint kosong memakai default Gemini/Ollama. Kredensial dapat masuk keyring atau memakai environment variable. Pemilihan `Space` mendukung banyak model; `Enter` tanpa pilihan menyimpan semua model dalam satu batch. Benturan ID model diberi prefiks provider lokal.
   - Judul sesi otomatis diisi dari pesan pertama; `loom usage` dan `/usage` merinci pemakaian per model; parity `/provider`, `/model`, `/compact` tersedia di `frontends/server` (`ClientOp`), `crates/acp`, dan `frontends/gateway`.
   - Batas: paginasi dibatasi maksimal 10 halaman; di `gateway`, `/provider add` tidak menerima API key mentah lewat chat (hanya `key_env` atau keyring tersimpan); uji live ke endpoint berbayar (selain 9router lokal) dan transport bot penuh belum dijalankan.
 
@@ -182,7 +182,7 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
 
 - [x] **13. Progres subagent langsung** melalui event sesi, baris aktivitas TUI dan `loom exec`.
 - [x] **14. Marketplace Git terverifikasi** melalui preview pin katalog dan plugin, approval eksplisit, lalu verifikasi commit saat instalasi.
-- [x] **15. Sandbox OS Windows** melalui launcher AppContainer yang menolak eksekusi bila backend tidak tersedia.
+- [x] **15. Sandbox OS Windows** melalui launcher AppContainer yang menolak eksekusi bila backend tidak tersedia. Penerapan perubahan workspace memakai backup dan rollback saat gagal.
 - [ ] Uji runtime AppContainer, filesystem, jaringan, MCP stdio, dan pembatalan pada Windows native.
 
 ## Fase 5 — Rilis & kualitas
@@ -192,6 +192,7 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
 - [ ] Selesaikan uji manual lintas OS (`docs/PLATFORMS.md` §4) dan konfirmasi CI tiga OS pada commit rilis
 - [ ] Workflow rilis Loom dan installer lintas OS
   - Installer POSIX dan PowerShell, manifest SHA-256, enam arsip, serta draft dan smoke test tersedia. Endpoint produksi sudah diverifikasi. Menunggu CI tiga OS, pra-rilis uji, dan uji manual.
+  - `just platforms` lulus lokal untuk keenam target Linux/macOS/Windows; backend C dan dependennya dikecualikan. Tetap menunggu hasil CI native dan smoke test installer x86_64/ARM64 sebelum centang.
   - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE) dan `THIRD_PARTY_NOTICES.txt` (`scripts/third_party_notices.py`, dikemas oleh `scripts/package_release.py`).
   - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
 - [x] Harness evaluasi dengan model sungguhan (`evals/`, `crates/core/tests/live_evals.rs`)

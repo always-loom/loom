@@ -119,8 +119,12 @@ fn matches_query(model: &loom_core::ModelChoice, query: &str) -> bool {
 }
 
 fn label(model: &loom_core::ModelChoice) -> String {
-    if model.context_window == 0 {
+    if model.id == ADD_MODEL_ENTRY || model.id == ADD_PROVIDER_ENTRY {
         return model.id.clone();
+    }
+    let provider = model.provider.as_deref().unwrap_or("unknown provider");
+    if model.context_window == 0 {
+        return format!("[{provider}] {}", model.id);
     }
     let capabilities = [
         (model.images, "image"),
@@ -131,8 +135,7 @@ fn label(model: &loom_core::ModelChoice) -> String {
     .filter_map(|(supported, label)| supported.then_some(label))
     .collect::<Vec<_>>();
     format!(
-        "{} · {} · {} context {}",
-        model.provider.as_deref().unwrap_or("unknown provider"),
+        "[{provider}] {} · {} context {}",
         model.id,
         model.context_window,
         capabilities.join(" ")
@@ -201,7 +204,10 @@ mod tests {
         }
         assert_eq!(
             picker.visible_models(),
-            vec!["claude-sonnet".to_owned(), ADD_MODEL_ENTRY.to_owned()]
+            vec![
+                "[unknown provider] claude-sonnet".to_owned(),
+                ADD_MODEL_ENTRY.to_owned()
+            ]
         );
         assert_eq!(
             picker.handle_key(KeyAction::Newline),
@@ -223,7 +229,7 @@ mod tests {
             picker.handle_key(KeyAction::Insert(c));
         }
         let visible = picker.visible_models();
-        assert!(visible[0].starts_with("beta · beta::shared"));
+        assert!(visible[0].starts_with("[beta] beta::shared"));
         assert_eq!(visible[1], ADD_PROVIDER_ENTRY);
     }
 }

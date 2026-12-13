@@ -42,9 +42,8 @@ impl Tool for ReadTool {
         let path = resolve_existing_path(context, &arguments.path, NAME).await?;
         ensure_not_cancelled(context)?;
 
-        let file = tokio::fs::File::open(&path)
-            .await
-            .map_err(|error| crate::io_error(NAME, "failed to open file", error))?;
+        let file = context.open_resolved_file(&path, NAME).await?;
+        let file = tokio::fs::File::from_std(file);
         let read_limit = context.max_output_bytes().saturating_add(5) as u64;
         let mut bytes = Vec::new();
         let mut limited_reader = file.take(read_limit);
@@ -228,5 +227,27 @@ mod tests {
         assert!(error
             .to_string()
             .contains("path resolves outside the workspace"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_symlink_swap_after_path_resolution() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        let selected = workspace.path().join("selected.txt");
+        let secret = outside.path().join("secret.txt");
+        fs::write(&selected, "safe").unwrap();
+        fs::write(&secret, "private").unwrap();
+        let context = context(workspace.path());
+
+        let resolved = resolve_existing_path(&context, "selected.txt", NAME)
+            .await
+            .unwrap();
+        fs::remove_file(&selected).unwrap();
+        symlink(&secret, &selected).unwrap();
+
+        assert!(context.open_resolved_file(&resolved, NAME).await.is_err());
     }
 }

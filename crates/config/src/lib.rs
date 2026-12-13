@@ -350,6 +350,8 @@ impl McpServerConfig {
     /// Display URL with the query redacted because it may contain a token.
     pub fn display_url(&self) -> Option<String> {
         let mut url = url::Url::parse(self.url.as_deref()?).ok()?;
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
         if url.query().is_some() {
             url.set_query(Some("redacted"));
         }
@@ -711,7 +713,30 @@ impl ConfigLoader {
             merge_values(&mut merged, parse_config(source, "global configuration")?);
         }
         if let Some(source) = project_source {
-            merge_values(&mut merged, parse_config(source, "project configuration")?);
+            let project = parse_config(source, "project configuration")?;
+            let trusted = process_environment
+                .get("LOOM_TRUST_PROJECT_CONFIG")
+                .is_some_and(|value| value == "1");
+            if !trusted {
+                let privileged = [
+                    "providers",
+                    "models",
+                    "profiles",
+                    "default_model",
+                    "active_profile",
+                    "sandbox",
+                    "security",
+                    "mcp",
+                    "tools",
+                    "hooks",
+                ];
+                if let Some(key) = privileged.iter().find(|key| project.get(*key).is_some()) {
+                    return Err(LoomError::Config(format!(
+                        "project configuration contains '{key}' and is not trusted; review it, then set LOOM_TRUST_PROJECT_CONFIG=1 in the process environment"
+                    )));
+                }
+            }
+            merge_values(&mut merged, project);
         }
 
         let dotenv_environment = dotenv_source
@@ -1189,6 +1214,7 @@ output_usd_per_mtok = 3.0
         let process_environment = Environment::from([
             ("OPENAI_API_KEY".into(), "process-secret".into()),
             ("LOOM_MODEL".into(), "other".into()),
+            ("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into()),
         ]);
         let config = ConfigLoader::new(paths)
             .load_with_env(&process_environment)
@@ -1363,7 +1389,7 @@ submit_key = "alt+enter"
         )
         .unwrap();
         let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
-            .load_with_env(&Environment::new())
+            .load_with_env(&trusted_project_environment())
             .unwrap();
 
         assert_eq!(config.tui.paste_burst, PasteBurstMode::Off);
@@ -1395,7 +1421,7 @@ submit_key = "alt+enter"
         fs::create_dir_all(&project).unwrap();
         fs::write(project.join("loom.toml"), source).unwrap();
         ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
-            .load_with_env(&Environment::new())
+            .load_with_env(&trusted_project_environment())
             .unwrap()
     }
 
@@ -1405,7 +1431,7 @@ submit_key = "alt+enter"
         fs::create_dir_all(&project).unwrap();
         fs::write(project.join("loom.toml"), source).unwrap();
         ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
-            .load_with_env(&Environment::new())
+            .load_with_env(&trusted_project_environment())
             .unwrap_err()
             .to_string()
     }
@@ -1420,8 +1446,16 @@ submit_key = "alt+enter"
             .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
             .collect();
         ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
-            .load_with_env(&environment)
+            .load_with_env(&Environment::from_iter(
+                environment
+                    .into_iter()
+                    .chain([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]),
+            ))
             .unwrap()
+    }
+
+    fn trusted_project_environment() -> Environment {
+        Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())])
     }
 
     #[test]
@@ -1625,9 +1659,13 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
             "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"LOOM_TEST_MCP_TOKEN\"\n",
         )
         .unwrap();
-        fs::write(project.join(".env"), "LOOM_TEST_MCP_TOKEN=from-dotenv\n").unwrap();
+        fs::write(
+            project.join(".env"),
+            "LOOM_TEST_MCP_TOKEN=from-dotenv\nLOOM_TRUST_PROJECT_CONFIG=1\n",
+        )
+        .unwrap();
         let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
-            .load_with_env(&Environment::new())
+            .load_with_env(&trusted_project_environment())
             .unwrap();
         assert_eq!(
             config.mcp.servers["remote"].bearer_token(),
@@ -1791,8 +1829,14 @@ provider = "project"
         let loader =
             ConfigLoader::new(ConfigPaths::from_roots(None, Some(&temp.0.join("project"))));
 
-        let config = loader
+        let error = loader
             .load_with_overrides(Some(OVERRIDE_GLOBAL), Some(project), &Environment::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("LOOM_TRUST_PROJECT_CONFIG=1"));
+
+        let environment = Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]);
+        let config = loader
+            .load_with_overrides(Some(OVERRIDE_GLOBAL), Some(project), &environment)
             .unwrap();
 
         assert_eq!(config.active_model.as_deref(), Some("m"));

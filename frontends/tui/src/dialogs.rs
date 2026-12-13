@@ -177,6 +177,7 @@ pub fn render_approval(
         tool,
         loom_protocol::op::EXTERNAL_FILE_APPROVAL | crate::app::WORKSPACE_APPROVAL
     );
+    let one_call_only = summary.contains("one-call approval");
     let active_review = hunks.filter(|review| review.active);
     let diff = diff.map(|diff| active_review.map_or(diff, |review| review.preview(diff)));
     if let Some(review) = active_review {
@@ -242,12 +243,19 @@ pub fn render_approval(
         return;
     }
 
-    let repeat = if path_approval {
+    let repeat = if one_call_only {
+        "Allow once"
+    } else if path_approval {
         "Trust this path (don’t ask again)"
     } else {
         "Allow for session"
     };
-    let options = ["Allow once", repeat, "Deny"];
+    let options: Vec<&str> = if one_call_only {
+        vec!["Allow once", "Deny"]
+    } else {
+        vec!["Allow once", repeat, "Deny"]
+    };
+    let selected = selected.min(options.len().saturating_sub(1));
     let mut footer = options
         .iter()
         .enumerate()

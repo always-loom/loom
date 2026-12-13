@@ -521,6 +521,15 @@ impl App {
             } else {
                 Approval::AllowForSession
             };
+            let one_call_only = approval.summary.contains("one-call approval");
+            let repeat = if one_call_only {
+                Approval::Allow
+            } else {
+                repeat
+            };
+            if one_call_only {
+                approval.selected = approval.selected.min(1);
+            }
             if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT {
                 let review = approval.hunks.as_mut();
                 let decision = if let Some(review) = review.filter(|review| review.active) {
@@ -567,7 +576,8 @@ impl App {
                             None
                         }
                         KeyCode::Down => {
-                            approval.selected = (approval.selected + 1).min(2);
+                            approval.selected =
+                                (approval.selected + 1).min(if one_call_only { 1 } else { 2 });
                             None
                         }
                         KeyCode::PageUp => {
@@ -578,10 +588,18 @@ impl App {
                             approval.scroll = approval.scroll.saturating_add(5);
                             None
                         }
-                        KeyCode::Enter => Some(approval_for_choice(approval.selected, repeat)),
+                        KeyCode::Enter => Some(if one_call_only {
+                            if approval.selected == 0 {
+                                Approval::Allow
+                            } else {
+                                Approval::Deny
+                            }
+                        } else {
+                            approval_for_choice(approval.selected, repeat)
+                        }),
                         KeyCode::Esc => Some(Approval::Deny),
                         KeyCode::Char('y' | 'Y') => Some(Approval::Allow),
-                        KeyCode::Char('s' | 'S') => Some(repeat),
+                        KeyCode::Char('s' | 'S') if !one_call_only => Some(repeat),
                         KeyCode::Char('n' | 'N') => Some(Approval::Deny),
                         _ => None,
                     }
@@ -1058,10 +1076,16 @@ impl App {
             }
             BuiltinCommand::Exit => return AppAction::Quit,
             BuiltinCommand::Undo => self.push_notice(
-                "Undo restores the newest checkpoint; /rewind <id> restores a specific checkpoint.".into(),
+                "Undo previews the newest checkpoint. Run /undo confirm to restore it.".into(),
+            ),
+            BuiltinCommand::UndoConfirm => self.push_notice(
+                "Undo requires a checkpoint preview in the TUI.".into(),
             ),
             BuiltinCommand::Rewind(_) => self.push_notice(
-                "Rewind syntax: /rewind <id, prefix, message, or index>. Run /rewind to list checkpoints.".into(),
+                "Rewind syntax: /rewind <id, prefix, message, or index>, then /rewind <target> --confirm.".into(),
+            ),
+            BuiltinCommand::RewindConfirm(_) => self.push_notice(
+                "Rewind requires a checkpoint preview in the TUI.".into(),
             ),
             BuiltinCommand::Unknown(command) => self.push_message(
                 MessageRole::Error,

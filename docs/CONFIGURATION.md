@@ -80,6 +80,11 @@ didefinisikan proyek mengganti nilai global dengan nama yang sama. Environment p
 mengalahkan nilai `.env`. Variabel `LOOM_PROFILE`, `LOOM_MODEL`, dan `LOOM_PROVIDER` memilih
 profil/model/provider aktif. `.env` dibaca tanpa mengubah environment proses.
 
+`loom.toml` proyek yang berisi provider, model, profile, sandbox, security, MCP, custom tool,
+atau hook ditolak secara default karena dapat mengubah tujuan jaringan atau menjalankan proses.
+Setelah memeriksa file, izinkan dari environment proses dengan `LOOM_TRUST_PROJECT_CONFIG=1`.
+Nilai dari `.env` tidak dapat mengaktifkan trust.
+
 ## Contoh
 
 ```toml
@@ -247,9 +252,9 @@ command = "./tools/my-mcp-server"
 enabled = false
 ```
 
-`sandbox.policy` berlaku untuk tool `shell` dan server MCP stdio (subprocess). Server MCP HTTP
-berjalan sebagai client di dalam proses Loom, sehingga policy sandbox tidak membungkusnya dan
-`read-only` tidak memblokir jaringannya; ringkasan approval menyatakan batas ini secara eksplisit.
+`sandbox.policy` berlaku untuk tool `shell`, hook, dan server MCP stdio (subprocess). Server MCP
+HTTP berjalan sebagai client di dalam proses Loom, sehingga sandbox OS tidak membungkusnya.
+Setiap pemanggilan tool HTTP memerlukan approval jaringan satu kali; izin sesi tidak berlaku.
 Default `workspace-write`; `read-only`
 menolak penulisan dan jaringan, sedangkan `full` menonaktifkan sandbox OS secara sengaja (tampil
 sebagai peringatan di `loom doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
@@ -390,7 +395,8 @@ bisa berjalan setelah hasil error `blocked by hook` tersimpan. `session_start`, 
 `on_message` tidak memblokir turn; kegagalan hook dicatat sebagai event error. Payload memuat
 `event`, `session_id`, `turn_id` (bila ada), `tool` (event tool), `input` (argumen tool), `result`
 dan `is_error` (event `after_tool`), serta `message` untuk `on_message`. Output stdout/stderr
-dibatasi agar tidak menumpuk ke konteks model. Contoh:
+dibatasi agar tidak menumpuk ke konteks model. Hook berjalan di bawah `sandbox.policy` dengan
+environment terbatas; policy `full` tetap menonaktifkan sandbox secara eksplisit. Contoh:
 
 ```toml
 [[hooks]]

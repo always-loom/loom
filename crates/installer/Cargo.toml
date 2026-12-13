@@ -9,11 +9,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+flate2 = { workspace = true }
 loom-protocol = { workspace = true }
 loom-marketplace = { workspace = true }
 loom-plugin = { workspace = true }
 loom-skills = { workspace = true }
 loom-platform = { workspace = true }
+tar = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }

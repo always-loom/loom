@@ -108,28 +108,60 @@ pub fn prepare_verified_file(
     if std::fs::canonicalize(&path).ok().as_ref() != Some(&path) {
         return Err(AttachmentError::Path("file changed after approval".into()));
     }
-    prepare_resolved_file(path, limits)
+    let file = std::fs::File::open(&path)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    prepare_verified_file_from_handle(path, file, limits)
+}
+
+pub fn prepare_verified_file_from_handle(
+    path: PathBuf,
+    file: std::fs::File,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(AttachmentError::Path(
+            "attachment is not a regular file".into(),
+        ));
+    }
+    limits.validate_file_size(metadata.len())?;
+    if !metadata.is_file() {
+        return Err(AttachmentError::Path(
+            "attachment is not a regular file".into(),
+        ));
+    }
+    let bytes = read_bounded_file(file, &path, limits.max_file_bytes)?;
+    prepare_resolved_bytes(path, bytes, limits)
 }
 
 fn prepare_resolved_file(
     path: PathBuf,
     limits: &limits::AttachmentLimits,
 ) -> Result<PreparedAttachment> {
-    let metadata = std::fs::metadata(&path)
+    let file = std::fs::File::open(&path)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    let metadata = file
+        .metadata()
         .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
     limits.validate_file_size(metadata.len())?;
-    if !metadata.is_file() {
-        return Err(AttachmentError::Path(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
-    }
+    prepare_resolved_bytes(
+        path.clone(),
+        read_bounded_file(file, &path, limits.max_file_bytes)?,
+        limits,
+    )
+}
 
+fn prepare_resolved_bytes(
+    path: PathBuf,
+    bytes: Vec<u8>,
+    limits: &limits::AttachmentLimits,
+) -> Result<PreparedAttachment> {
     let kind = detect::detect(&path);
     if kind == detect::AttachmentKind::Unsupported {
         return Ok(PreparedAttachment::Reference { path });
     }
-    let bytes = read_bounded(&path, limits.max_file_bytes)?;
     let filename = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -159,7 +191,7 @@ fn prepare_resolved_file(
         }),
         detect::AttachmentKind::Spreadsheet => Ok(PreparedAttachment::Text {
             filename,
-            content: office::extract_spreadsheet_text(&path, limits)?,
+            content: office::extract_spreadsheet_text_from_bytes(&bytes, limits)?,
         }),
         detect::AttachmentKind::Csv => Ok(PreparedAttachment::Text {
             filename,
@@ -173,11 +205,8 @@ fn prepare_resolved_file(
     }
 }
 
-fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
+fn read_bounded_file(file: std::fs::File, path: &std::path::Path, limit: u64) -> Result<Vec<u8>> {
     use std::io::Read;
-
-    let file = std::fs::File::open(path)
-        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)

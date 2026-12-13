@@ -35,7 +35,7 @@ use crossterm::{
     },
 };
 use futures_util::StreamExt;
-use loom_core::{CoreBuilder, Credential, DiscoveredModel, InputAction};
+use loom_core::{CoreBuilder, DiscoveredModel, InputAction};
 use loom_protocol::{
     event::Event,
     op::{Approval, Op, UserInput},
@@ -395,6 +395,16 @@ async fn dispatch_action(
                     app.input_error("Usage: !<shell command>".into());
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Undo) => {
+                    match core.checkpoints(1) {
+                        Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
+                        Ok(items) => app.push_notice(format!(
+                            "Undo preview: restore {} ({}). This can discard newer changes. Run /undo confirm to continue.",
+                            items[0].short_id, items[0].message
+                        )),
+                        Err(error) => app.input_error(error.to_string()),
+                    }
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::UndoConfirm) => {
                     match core.checkpoint_undo() {
                         Ok(info) => app.push_notice(format!(
                             "Undo complete: restored to {} ({}).",
@@ -405,13 +415,9 @@ async fn dispatch_action(
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Rewind(target)) => {
                     match target {
-                        Some(target) => match core.checkpoint_rewind(&target) {
-                            Ok(info) => app.push_notice(format!(
-                                "Rewind complete: restored to {} ({}).",
-                                info.short_id, info.message
-                            )),
-                            Err(error) => app.input_error(error.to_string()),
-                        },
+                        Some(target) => app.push_notice(format!(
+                            "Rewind preview: restore checkpoint '{target}'. This can discard newer changes. Confirm with /rewind {target} --confirm."
+                        )),
                         None => match core.checkpoints(10) {
                             Ok(items) if items.is_empty() => {
                                 app.input_error("No checkpoints yet.".into())
@@ -436,6 +442,15 @@ async fn dispatch_action(
                             }
                             Err(error) => app.input_error(error.to_string()),
                         },
+                    }
+                }
+                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::RewindConfirm(target)) => {
+                    match core.checkpoint_rewind(&target) {
+                        Ok(info) => app.push_notice(format!(
+                            "Rewind complete: restored to {} ({}).",
+                            info.short_id, info.message
+                        )),
+                        Err(error) => app.input_error(error.to_string()),
                     }
                 }
                 loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
@@ -575,18 +590,20 @@ async fn dispatch_action(
         AppAction::Provider(action) => match action {
             ProviderDialogAction::DiscoverProvider { request } => {
                 let request_id = app.provider_detection_started();
-                let key = match &request.credential {
-                    Credential::Key(key) => Some(key.clone()),
-                    _ => None,
-                };
-                let target = loom_core::provider_setup::target_for_request(&request, key);
-                let sender = provider_results.clone();
-                tokio::spawn(async move {
-                    let result = loom_core::provider_setup::discover_target_details(target)
-                        .await
-                        .map_err(|error| error.to_string());
-                    let _ = sender.send(ProviderTaskResult { request_id, result });
-                });
+                match core.provider_discovery_target_for_request(&request) {
+                    Ok(target) => {
+                        let sender = provider_results.clone();
+                        tokio::spawn(async move {
+                            let result = loom_core::provider_setup::discover_target_details(target)
+                                .await
+                                .map_err(|error| error.to_string());
+                            let _ = sender.send(ProviderTaskResult { request_id, result });
+                        });
+                    }
+                    Err(error) => {
+                        app.provider_task_finished(request_id, Err(error.to_string()));
+                    }
+                }
             }
             ProviderDialogAction::DiscoverSaved { provider_id } => {
                 match core.provider_discovery_target(&provider_id) {

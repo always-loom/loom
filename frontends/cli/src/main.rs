@@ -482,6 +482,17 @@ async fn run_session(
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Exit)) => break,
             Ok(InputCommand::Builtin(BuiltinCommand::Undo)) => {
+                match core.checkpoints(1) {
+                    Ok(items) if items.is_empty() => eprintln!("No checkpoints yet."),
+                    Ok(items) => println!(
+                        "Undo preview: restore {} ({}). Run /undo confirm to continue.",
+                        items[0].short_id, items[0].message
+                    ),
+                    Err(error) => eprintln!("{error}"),
+                }
+                None
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::UndoConfirm)) => {
                 match core.checkpoint_undo() {
                     Ok(info) => println!(
                         "Undo complete: restored to {} ({}).",
@@ -493,9 +504,7 @@ async fn run_session(
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Rewind(target))) => {
                 let result = match target {
-                    Some(target) => core
-                        .checkpoint_rewind(&target)
-                        .map(|info| format!("Rewind complete: restored to {} ({}).", info.short_id, info.message)),
+                    Some(target) => Ok(format!("Rewind preview: restore checkpoint '{target}'. Confirm with /rewind {target} --confirm.")),
                     None => match core.checkpoints(10) {
                         Ok(items) if items.is_empty() => {
                             eprintln!("No checkpoints yet.");
@@ -521,6 +530,16 @@ async fn run_session(
                 };
                 match result {
                     Ok(message) => println!("{message}"),
+                    Err(error) => eprintln!("{error}"),
+                }
+                None
+            }
+            Ok(InputCommand::Builtin(BuiltinCommand::RewindConfirm(target))) => {
+                match core.checkpoint_rewind(&target) {
+                    Ok(info) => println!(
+                        "Rewind complete: restored to {} ({}).",
+                        info.short_id, info.message
+                    ),
                     Err(error) => eprintln!("{error}"),
                 }
                 None

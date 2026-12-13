@@ -2,7 +2,7 @@
 
 Fitur 1–15 tersedia sampai commit `1580ef9`. Snapshot verifikasi, binary lokal,
 serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-terverifikasi).
-- Checkpoint/undo: crates/checkpoint, tool checkpoint_tool, command /undo /rewind
+- Checkpoint/undo: `crates/checkpoint`, tool `checkpoint` (`save`/`list`), command pengguna `/undo` `/rewind`; model tidak dapat memulihkan workspace
 - Mode plan: crates/agent/modes.rs + plan_approval.rs
 - Subagent paralel dan progres per tugas pada TUI dan `loom exec`: `crates/agent/src/{subagent,parallel}.rs`, tool `task`, event `subagent_progress`.
 - Prompt builder (instruksi dasar, `AGENTS.md`, skema tool, konteks runtime, gaya jawaban): crates/prompt/builder.rs

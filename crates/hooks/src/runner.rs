@@ -4,24 +4,26 @@ use crate::{
     events::{HookInput, HookReport},
     matcher,
 };
-use command_group::{AsyncCommandGroup, AsyncGroupChild};
+use command_group::{CommandGroup, GroupChild};
 use loom_config::{HookConfig, HookEvent};
 use loom_platform::{
     exec::resolve_executable,
     os::Os,
+    process::safe_child_environment,
     shell::{select_shell, ShellSelection},
 };
 use loom_protocol::{LoomError, Result};
+use loom_sandbox::{SandboxLaunch, SandboxPolicy};
 use std::{
     collections::BTreeMap,
     io,
     path::Path,
-    process::{ExitStatus, Stdio},
+    process::{Command as StdCommand, ExitStatus, Stdio},
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::Command,
+    process::{ChildStderr, ChildStdin, ChildStdout},
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
@@ -52,21 +54,31 @@ impl HookRun {
 
 /// Runs the hooks configured in `[[hooks]]`.
 ///
-/// Hooks run sequentially and with the same privileges as the Loom process.
-/// They are intended for local, user-owned configuration; plugin-supplied
-/// hooks go through the plugin approval flow in 3.5.
+/// Hooks run sequentially under the workspace sandbox policy.
+/// The `full` policy intentionally runs them without OS confinement.
 pub struct HookRunner {
     hooks: Vec<HookConfig>,
     os: Os,
+    workspace: std::path::PathBuf,
+    policy: SandboxPolicy,
 }
 
 impl HookRunner {
     /// Build a runner for the current operating system.
-    pub fn new(hooks: Vec<HookConfig>) -> Result<Self> {
+    pub fn new(
+        hooks: Vec<HookConfig>,
+        workspace: impl Into<std::path::PathBuf>,
+        policy: SandboxPolicy,
+    ) -> Result<Self> {
         let os = Os::current().ok_or_else(|| {
             LoomError::Internal("this operating system is not supported by loom-hooks".into())
         })?;
-        Ok(Self { hooks, os })
+        Ok(Self {
+            hooks,
+            os,
+            workspace: workspace.into(),
+            policy,
+        })
     }
 
     /// True when no enabled hook is configured.
@@ -161,46 +173,57 @@ impl HookRunner {
         }
 
         let shell = self.shell()?;
-        let mut command = Command::new(&shell.program);
-        command
-            .args(&shell.command_args)
-            .arg(&hook.command)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        let mut child = command
-            .group()
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| {
-                LoomError::Internal(format!(
-                    "failed to start hook `{}`: {error}",
-                    hook.command.trim()
-                ))
-            })?;
-        let mut stdin = child
-            .inner()
-            .stdin
-            .take()
-            .ok_or_else(|| LoomError::Internal("hook stdin is unavailable".to_string()))?;
-        let stdout = child
-            .inner()
-            .stdout
-            .take()
-            .ok_or_else(|| LoomError::Internal("hook stdout is unavailable".to_string()))?;
-        let stderr = child
-            .inner()
-            .stderr
-            .take()
-            .ok_or_else(|| LoomError::Internal("hook stderr is unavailable".to_string()))?;
-
-        stdin
-            .write_all(&payload)
-            .await
-            .map_err(|error| LoomError::Internal(format!("failed to feed hook stdin: {error}")))?;
-        drop(stdin);
+        let mut args = shell.command_args;
+        args.push(hook.command.clone());
+        let launch =
+            SandboxLaunch::prepare(self.os, self.policy, &self.workspace, &shell.program, &args)?;
+        let program = launch.program().to_owned();
+        let args = launch.args().to_vec();
+        let workspace = self.workspace.clone();
+        let os = self.os;
+        let child = tokio::task::spawn_blocking(move || {
+            launch.run(move || {
+                let mut command = StdCommand::new(program);
+                command
+                    .args(args)
+                    .current_dir(workspace)
+                    .env_clear()
+                    .envs(safe_child_environment(os, std::env::vars_os()))
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                command
+                    .group_spawn()
+                    .map_err(|error| LoomError::Internal(format!("failed to start hook: {error}")))
+            })
+        })
+        .await
+        .map_err(|error| LoomError::Internal(format!("hook launcher task failed: {error}")))??;
+        let mut child = child;
+        let mut stdin = ChildStdin::from_std(
+            child
+                .inner()
+                .stdin
+                .take()
+                .ok_or_else(|| LoomError::Internal("hook stdin is unavailable".to_string()))?,
+        )
+        .map_err(|error| LoomError::Internal(format!("hook stdin failed: {error}")))?;
+        let stdout = ChildStdout::from_std(
+            child
+                .inner()
+                .stdout
+                .take()
+                .ok_or_else(|| LoomError::Internal("hook stdout is unavailable".to_string()))?,
+        )
+        .map_err(|error| LoomError::Internal(format!("hook stdout failed: {error}")))?;
+        let stderr = ChildStderr::from_std(
+            child
+                .inner()
+                .stderr
+                .take()
+                .ok_or_else(|| LoomError::Internal("hook stderr is unavailable".to_string()))?,
+        )
+        .map_err(|error| LoomError::Internal(format!("hook stderr failed: {error}")))?;
 
         let stdout_task = tokio::spawn(read_capped(stdout, OUTPUT_LIMIT));
         let stderr_task = tokio::spawn(read_capped(stderr, OUTPUT_LIMIT));
@@ -214,28 +237,33 @@ impl HookRunner {
         let completion = tokio::select! {
             _ = cancel.cancelled() => Completion::Cancelled,
             _ = tokio::time::sleep(Duration::from_millis(hook.timeout_ms)) => Completion::TimedOut,
-            status = wait_for_hook(&mut child) => match status {
-                Ok(status) => Completion::Exited(status),
-                Err(error) => {
-                    return Err(LoomError::Internal(format!(
-                        "failed while waiting for hook `{}`: {error}",
-                        hook.command.trim()
-                    )))
+            result = async {
+                if let Err(error) = stdin.write_all(&payload).await {
+                    if error.kind() != std::io::ErrorKind::BrokenPipe {
+                        return Err(error);
+                    }
                 }
+                drop(stdin);
+                wait_for_hook(&mut child).await
+            } => match result {
+                Ok(status) => Completion::Exited(status),
+                Err(error) => return Err(LoomError::Internal(format!(
+                    "hook process failed: {error}"
+                ))),
             },
         };
 
         let status = match completion {
             Completion::Exited(status) => status,
             Completion::TimedOut => {
-                let _ = terminate(&mut child).await;
+                terminate(&mut child).await?;
                 return Ok(HookRun {
                     denied: true,
                     message: format!("hook timed out after {} ms", hook.timeout_ms),
                 });
             }
             Completion::Cancelled => {
-                let _ = terminate(&mut child).await;
+                terminate(&mut child).await?;
                 return Err(LoomError::Cancelled);
             }
         };
@@ -291,21 +319,16 @@ impl HookRunner {
     }
 }
 
-async fn wait_for_hook(child: &mut AsyncGroupChild) -> io::Result<ExitStatus> {
-    #[cfg(windows)]
-    {
-        // Job completion notifications may be lost. Wait on the shell handle
-        // for its exit status and retain the job handle for process-tree cleanup.
-        child.inner().wait().await
-    }
-    #[cfg(not(windows))]
-    {
-        child.wait().await
+async fn wait_for_hook(child: &mut GroupChild) -> io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
-async fn terminate(child: &mut AsyncGroupChild) -> Result<()> {
-    #[cfg(not(windows))]
+async fn terminate(child: &mut GroupChild) -> Result<()> {
     if child
         .try_wait()
         .map_err(|error| LoomError::Internal(format!("failed to inspect hook process: {error}")))?
@@ -313,7 +336,7 @@ async fn terminate(child: &mut AsyncGroupChild) -> Result<()> {
     {
         return Ok(());
     }
-    match child.start_kill() {
+    match child.kill() {
         Ok(()) => wait_for_hook(child).await.map(|_| ()).map_err(|error| {
             LoomError::Internal(format!("failed to wait for the stopped hook: {error}"))
         }),
@@ -398,8 +421,17 @@ mod tests {
             .with_input(json!({"path": "a.txt"}))
     }
 
+    fn test_runner(hooks: Vec<HookConfig>) -> HookRunner {
+        HookRunner::new(
+            hooks,
+            std::env::current_dir().unwrap(),
+            SandboxPolicy::WorkspaceWrite,
+        )
+        .unwrap()
+    }
+
     fn denial_runner(denials: &[(&str, u8)]) -> HookRunner {
-        let mut runner = HookRunner::new(Vec::new()).unwrap();
+        let mut runner = test_runner(Vec::new());
         let shell = runner.shell().unwrap().kind;
         runner.hooks = denials
             .iter()
@@ -446,7 +478,7 @@ mod tests {
 
     #[tokio::test]
     async fn after_tool_failure_is_reported_but_does_not_deny() {
-        let runner = HookRunner::new(vec![hook("after_tool", None, "exit 7")]).unwrap();
+        let runner = test_runner(vec![hook("after_tool", None, "exit 7")]);
         let input = HookInput::new(HookEvent::AfterTool, "session-1")
             .with_tool("write")
             .with_result("ok".to_string(), false);
@@ -465,15 +497,14 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_and_non_matching_hooks_are_skipped() {
-        let runner = HookRunner::new(vec![
+        let runner = test_runner(vec![
             {
                 let mut disabled = hook("before_tool", None, "exit 1");
                 disabled.enabled = false;
                 disabled
             },
             hook("before_tool", Some("read"), "exit 1"),
-        ])
-        .unwrap();
+        ]);
         let report = runner
             .dispatch(&before_tool("write"), &CancellationToken::new())
             .await
@@ -484,20 +515,45 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn before_tool_timeout_denies() {
-        let runner = HookRunner::new(vec![HookConfig {
+        let runner = test_runner(vec![HookConfig {
             event: "before_tool".into(),
             command: "sleep 5".into(),
             matcher: None,
             enabled: true,
             timeout_ms: 100,
-        }])
-        .unwrap();
+        }]);
         let report = runner
             .dispatch(&before_tool("write"), &CancellationToken::new())
             .await
             .unwrap();
         assert!(report.denial.is_some());
         assert!(report.denial.unwrap().contains("timed out"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn workspace_policy_blocks_hook_writes_outside_workspace() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("hook-output.txt");
+        let runner = HookRunner::new(
+            vec![hook(
+                "before_tool",
+                Some("write"),
+                &format!("printf unsafe > '{}'", target.display()),
+            )],
+            workspace.path(),
+            SandboxPolicy::WorkspaceWrite,
+        )
+        .unwrap();
+
+        let report = runner
+            .dispatch(&before_tool("write"), &CancellationToken::new())
+            .await
+            .unwrap();
+
+        assert!(report.denial.is_some());
+        assert!(!target.exists());
     }
 
     #[test]

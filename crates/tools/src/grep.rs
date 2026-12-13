@@ -67,9 +67,18 @@ impl Tool for GrepTool {
         let max_bytes = context.max_output_bytes();
         let cancellation = context.cancellation().clone();
         let os = context.os();
+        let workspace_dir = Arc::clone(&context.workspace_dir);
         let regex = Arc::new(regex);
         let result = tokio::task::spawn_blocking(move || {
-            search_files(&root, &start, regex, max_bytes, cancellation, os)
+            search_files(
+                &root,
+                &start,
+                workspace_dir,
+                regex,
+                max_bytes,
+                cancellation,
+                os,
+            )
         });
         tokio::select! {
             _ = context.cancellation().cancelled() => Err(LoomError::Cancelled),
@@ -81,6 +90,7 @@ impl Tool for GrepTool {
 fn search_files(
     root: &Path,
     start: &Path,
+    workspace_dir: Arc<cap_std::fs::Dir>,
     regex: Arc<Regex>,
     max_bytes: usize,
     cancellation: tokio_util::sync::CancellationToken,
@@ -124,8 +134,27 @@ fn search_files(
         if !path_is_within(root, &canonical, os) && !(external_single_file && canonical == start) {
             continue;
         }
-        let file = std::fs::File::open(&canonical)
-            .map_err(|error| crate::io_error(NAME, "failed to read file", error))?;
+        let file = if path_is_within(root, &canonical, os) {
+            let relative = canonical.strip_prefix(root).map_err(|error| {
+                tool_error(NAME, format!("file path changed during search: {error}"))
+            })?;
+            workspace_dir
+                .open(relative)
+                .map(cap_std::fs::File::into_std)
+        } else {
+            let parent = canonical
+                .parent()
+                .ok_or_else(|| tool_error(NAME, "external file has no parent directory"))?;
+            let name = canonical
+                .file_name()
+                .ok_or_else(|| tool_error(NAME, "external file has no name"))?;
+            cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())
+                .and_then(|dir| dir.open(name))
+                .map(cap_std::fs::File::into_std)
+        }
+        .map_err(|error| {
+            crate::io_error(NAME, "failed to open file within approved directory", error)
+        })?;
         let mut reader = BufReader::new(file);
         let display_path = canonical
             .strip_prefix(root)

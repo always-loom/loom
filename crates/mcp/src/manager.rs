@@ -3,12 +3,13 @@
 use crate::{client::McpClient, transport::DefaultConnector};
 use async_trait::async_trait;
 use loom_config::{McpServerConfig, McpSettings};
-use loom_permission::PermissionRequest;
+use loom_permission::{PermissionAction, PermissionRequest};
 use loom_platform::os::Os;
 use loom_protocol::{op::Approval, LoomError, Result};
 use loom_sandbox::SandboxPolicy;
 use loom_tools::{ToolContext, ToolDefinition, ToolOutput};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -426,12 +427,39 @@ impl McpProvider for McpManager {
             });
         };
 
-        context
-            .authorize_permission(PermissionRequest::command(
-                name,
-                format!("mcp {server}:{original}"),
-            ))
-            .await?;
+        let request = match self
+            .settings
+            .servers
+            .get(&server)
+            .and_then(|config| config.url.as_ref().map(|_| config))
+        {
+            Some(config) => {
+                let serialized =
+                    serde_json::to_vec(&arguments).map_err(|error| LoomError::Tool {
+                        name: name.to_owned(),
+                        message: format!("could not summarize MCP request: {error}"),
+                    })?;
+                let fields = arguments
+                    .as_object()
+                    .map(|object| object.keys().cloned().collect::<Vec<_>>().join(", "))
+                    .unwrap_or_else(|| "non-object".into());
+                let digest = Sha256::digest(&serialized)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                PermissionRequest {
+                    tool: name.to_owned(),
+                    action: PermissionAction::Network,
+                    resource: format!(
+                        "HTTP MCP {server} at {} calls {original}; {} bytes; fields [{fields}]; payload sha256 {digest}",
+                        config.display_url().unwrap_or_else(|| "invalid endpoint".into()),
+                        serialized.len(),
+                    ),
+                }
+            }
+            None => PermissionRequest::command(name, format!("mcp {server}:{original}")),
+        };
+        context.authorize_permission(request).await?;
 
         let limit = context.max_output_bytes();
         let call = client.call(name, arguments, limit);

@@ -925,13 +925,14 @@ impl Core {
             .map(|id| {
                 let route = self.router.route(&id).ok();
                 let mut choice = ModelChoice::from(id.as_str());
+                choice.provider = self
+                    .config
+                    .models
+                    .get(&id)
+                    .map(|model| model.provider.clone())
+                    .or_else(|| route.as_ref().map(|route| route.model.provider.clone()));
                 if let Some(route) = route {
                     let caps = route.capabilities();
-                    choice.provider = self
-                        .config
-                        .models
-                        .get(&id)
-                        .map(|model| model.provider.clone());
                     choice.images = caps.images;
                     choice.pdf = caps.pdf;
                     choice.tools = caps.tools;
@@ -972,6 +973,51 @@ impl Core {
             }
         }
         provider_setup::target_for_saved(&config, provider_id)
+    }
+
+    /// Target discovery for a provider being added, including its selected environment key.
+    pub fn provider_discovery_target_for_request(
+        &self,
+        request: &AddProviderRequest,
+    ) -> Result<provider_setup::DiscoveryTarget> {
+        let key = match &request.credential {
+            Credential::Key(key) => Some(key.clone()),
+            Credential::Env(variable) => Some(
+                self.environment
+                    .get(variable)
+                    .filter(|value| !value.trim().is_empty())
+                    .cloned()
+                    .ok_or_else(|| {
+                        LoomError::Config(format!(
+                            "environment variable '{variable}' is not set or empty"
+                        ))
+                    })?,
+            ),
+            Credential::Existing if request.preset == Preset::Ollama => None,
+            Credential::Existing => {
+                let provider_id = request
+                    .preset
+                    .fixed_id()
+                    .or(request.id.as_deref())
+                    .ok_or_else(|| LoomError::Config("provider has no ID".into()))?;
+                let configured = self
+                    .config
+                    .providers
+                    .get(provider_id)
+                    .and_then(|provider| provider.api_key())
+                    .map(str::to_owned);
+                match configured {
+                    Some(key) => Some(key),
+                    None => self.key_store.load(provider_id)?,
+                }
+            }
+        };
+        if key.is_none() && request.preset != Preset::Ollama {
+            return Err(LoomError::Config(
+                "no API key is available for provider discovery".into(),
+            ));
+        }
+        Ok(provider_setup::target_for_request(request, key))
     }
 
     /// Simpan provider baru + model pertama, lalu muat ulang router.
@@ -2192,7 +2238,8 @@ impl CoreBuilder {
             let inner = if hook_configs.is_empty() {
                 None
             } else {
-                let runner = HookRunner::new(hook_configs)?;
+                let runner =
+                    HookRunner::new(hook_configs, workspace_root.clone(), self.sandbox_policy)?;
                 Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
             };
             Some(Arc::new(CheckpointObserver {
@@ -2202,7 +2249,8 @@ impl CoreBuilder {
         } else if hook_configs.is_empty() {
             None
         } else {
-            let runner = HookRunner::new(hook_configs)?;
+            let runner =
+                HookRunner::new(hook_configs, workspace_root.clone(), self.sandbox_policy)?;
             Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
         };
         let memory = self.configured_memory()?;
@@ -2599,8 +2647,12 @@ mod tests {
         let paths = ConfigPaths::from_roots(None, Some(root.path()));
         let config_path = paths.project_config.clone().unwrap();
         fs::write(&config_path, "version = 1\n").unwrap();
-        let builder =
-            CoreBuilder::from_config(Config::default(), root.path()).with_config_paths(paths);
+        let builder = CoreBuilder::from_config(Config::default(), root.path())
+            .with_config_paths(paths)
+            .with_environment(Environment::from([(
+                "LOOM_TRUST_PROJECT_CONFIG".into(),
+                "1".into(),
+            )]));
         let source = r#"{"mcpServers":{"local":{"command":"npx","args":["server"]}}}"#;
 
         assert_eq!(builder.import_mcp_json(source).unwrap(), 1);
@@ -2668,12 +2720,49 @@ provider = "ollama"
         .unwrap();
         let paths = ConfigPaths::from_roots(None, Some(&directory));
         let config = ConfigLoader::new(paths)
-            .load_with_env(&Environment::new())
+            .load_with_env(&Environment::from([(
+                "LOOM_TRUST_PROJECT_CONFIG".into(),
+                "1".into(),
+            )]))
             .unwrap();
         let router = ModelRouter::from_config(&config, None).unwrap();
 
         assert_eq!(router.default_route().provider.name(), "openai-compatible");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn provider_discovery_resolves_environment_credentials() {
+        let workspace = TestDir::new();
+        let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(workspace.path())))
+            .load_with_overrides(
+                None,
+                Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
+                &Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]),
+            )
+            .unwrap();
+        let environment = Environment::from([
+            ("GEMINI_API_KEY".into(), "test-secret".into()),
+            ("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into()),
+        ]);
+        let core = CoreBuilder::from_config(config, workspace.path())
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .with_environment(environment)
+            .build()
+            .unwrap();
+        let request = AddProviderRequest {
+            preset: Preset::Gemini,
+            endpoint: None,
+            id: Some("gemini".into()),
+            credential: Credential::Env("GEMINI_API_KEY".into()),
+        };
+
+        let target = core
+            .provider_discovery_target_for_request(&request)
+            .unwrap();
+        assert_eq!(target.key.as_deref(), Some("test-secret"));
+        assert_eq!(target.flavor, loom_provider::discovery::Flavor::Gemini);
     }
 
     #[test]
@@ -2686,7 +2775,7 @@ provider = "ollama"
             .load_with_overrides(
                 None,
                 Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
-                &Environment::new(),
+                &Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]),
             )
             .unwrap();
         let core = CoreBuilder::from_config(config, workspace.path())
@@ -3138,7 +3227,10 @@ provider = "ollama"
         )
         .unwrap();
         let config = ConfigLoader::new(paths.clone())
-            .load_with_env(&Environment::new())
+            .load_with_env(&Environment::from([(
+                "LOOM_TRUST_PROJECT_CONFIG".into(),
+                "1".into(),
+            )]))
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
             .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
@@ -3171,12 +3263,18 @@ provider = "ollama"
         )
         .unwrap();
         let config = ConfigLoader::new(paths.clone())
-            .load_with_env(&Environment::new())
+            .load_with_env(&Environment::from([(
+                "LOOM_TRUST_PROJECT_CONFIG".into(),
+                "1".into(),
+            )]))
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
             .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
             .with_config_paths(paths.clone())
-            .with_environment(Environment::new())
+            .with_environment(Environment::from([(
+                "LOOM_TRUST_PROJECT_CONFIG".into(),
+                "1".into(),
+            )]))
             .with_session_store(SessionStore::in_memory().unwrap())
             .build()
             .unwrap();

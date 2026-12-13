@@ -1100,9 +1100,11 @@ impl AgentRunner {
             return Err(invalid("active model or provider does not support images"));
         }
         let path = loom_tools::resolve_existing_path(context, path, "vision_analyze").await?;
+        let file = context.open_resolved_file(&path, "vision_analyze").await?;
         let worker = tokio::task::spawn_blocking(move || {
-            loom_attachments::prepare_verified_file(
+            loom_attachments::prepare_verified_file_from_handle(
                 path,
+                file,
                 &loom_attachments::limits::AttachmentLimits::default(),
             )
         });
@@ -1303,9 +1305,11 @@ impl TurnRunner for AgentRunner {
                     input.attachments.push(Attachment::File { path });
                     continue;
                 }
+                let file = tools.open_resolved_file(&path, "attachment").await?;
                 let worker = tokio::task::spawn_blocking(move || {
-                    loom_attachments::prepare_verified_file(
+                    loom_attachments::prepare_verified_file_from_handle(
                         path,
+                        file,
                         &loom_attachments::limits::AttachmentLimits::default(),
                     )
                 });

@@ -39,7 +39,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     sync::Arc,
@@ -75,6 +75,7 @@ impl ToolOutput {
 #[derive(Clone)]
 pub struct ToolContext {
     workspace_root: PathBuf,
+    workspace_dir: Arc<cap_std::fs::Dir>,
     cancellation: CancellationToken,
     command_timeout: Duration,
     max_output_bytes: usize,
@@ -113,10 +114,17 @@ impl ToolContext {
                 message: "workspace must be a directory".into(),
             });
         }
+        let workspace_dir =
+            cap_std::fs::Dir::open_ambient_dir(&workspace_root, cap_std::ambient_authority())
+                .map_err(|error| LoomError::Tool {
+                    name: "context".into(),
+                    message: format!("workspace could not be anchored: {error}"),
+                })?;
         let permissions =
             PermissionManager::new(SandboxPolicy::WorkspaceWrite, workspace_root.clone(), os);
         Ok(Self {
             workspace_root,
+            workspace_dir: Arc::new(workspace_dir),
             cancellation,
             command_timeout: Duration::from_secs(120),
             max_output_bytes: 32 * 1024,
@@ -257,6 +265,87 @@ impl ToolContext {
         &self.workspace_root
     }
 
+    pub async fn try_open_resolved_file(
+        &self,
+        path: &Path,
+        tool: &str,
+    ) -> Result<Option<fs::File>> {
+        let workspace_root = self.workspace_root.clone();
+        let workspace_dir = Arc::clone(&self.workspace_dir);
+        let path = path.to_path_buf();
+        let file = tokio::task::spawn_blocking(move || {
+            if path.starts_with(&workspace_root) {
+                let relative = path
+                    .strip_prefix(&workspace_root)
+                    .map_err(|error| io::Error::new(ErrorKind::InvalidInput, error))?;
+                workspace_dir.open(relative)
+            } else {
+                let parent = path.parent().ok_or_else(|| {
+                    io::Error::new(ErrorKind::InvalidInput, "external file has no parent")
+                })?;
+                let name = path.file_name().ok_or_else(|| {
+                    io::Error::new(ErrorKind::InvalidInput, "external file has no name")
+                })?;
+                cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())?.open(name)
+            }
+        })
+        .await
+        .map_err(|error| tool_error(tool, format!("file open task failed: {error}")))?;
+        let file = match file {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(io_error(
+                    tool,
+                    "failed to open file within approved directory",
+                    error,
+                ));
+            }
+        };
+        let metadata = file
+            .metadata()
+            .map_err(|error| io_error(tool, "failed to inspect opened file", error))?;
+        if !metadata.is_file() {
+            return Err(tool_error(tool, "path is not a regular file"));
+        }
+        Ok(Some(file.into_std()))
+    }
+
+    pub async fn open_resolved_file(&self, path: &Path, tool: &str) -> Result<fs::File> {
+        self.try_open_resolved_file(path, tool)
+            .await?
+            .ok_or_else(|| tool_error(tool, "file no longer exists"))
+    }
+
+    async fn open_write_parent(
+        &self,
+        path: &Path,
+        tool: &str,
+    ) -> Result<(cap_std::fs::Dir, PathBuf)> {
+        let workspace_root = self.workspace_root.clone();
+        let workspace_dir = Arc::clone(&self.workspace_dir);
+        let relative = path
+            .strip_prefix(&workspace_root)
+            .map_err(|_| tool_error(tool, "write path is outside the workspace"))?
+            .to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let parent = relative.parent().unwrap_or_else(|| Path::new("."));
+            let dir = if parent.as_os_str().is_empty() || parent == Path::new(".") {
+                workspace_dir.try_clone()?
+            } else {
+                workspace_dir.open_dir(parent)?
+            };
+            let name = relative
+                .file_name()
+                .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "file has no name"))?
+                .into();
+            Ok((dir, name))
+        })
+        .await
+        .map_err(|error| tool_error(tool, format!("directory open task failed: {error}")))?
+        .map_err(|error| io_error(tool, "failed to open directory within workspace", error))
+    }
+
     pub fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
     }
@@ -310,7 +399,7 @@ impl ToolContext {
         let contents = diff
             .ok_or_else(|| tool_error(tool, "no diff preview is available"))?
             .apply_hunks(&selected)?;
-        verify_preview_source(tool, path, before.unwrap_or_default()).await?;
+        verify_preview_source(self, tool, path, before.unwrap_or_default()).await?;
         Ok(Some(contents))
     }
 
@@ -388,17 +477,19 @@ pub trait QuestionHandler: Send + Sync {
     ) -> Result<Option<String>>;
 }
 
-pub(crate) async fn verify_preview_source(tool: &str, path: &Path, before: &str) -> Result<()> {
+pub(crate) async fn verify_preview_source(
+    context: &ToolContext,
+    tool: &str,
+    path: &Path,
+    before: &str,
+) -> Result<()> {
     use tokio::io::AsyncReadExt;
     let changed = || tool_error(tool, "file changed during diff approval");
-    if tokio::fs::canonicalize(path).await.ok().as_deref() != Some(path)
-        || !tokio::fs::metadata(path)
-            .await
-            .is_ok_and(|metadata| metadata.is_file())
-    {
-        return Err(changed());
-    }
-    let file = tokio::fs::File::open(path).await.map_err(|_| changed())?;
+    let file = context
+        .open_resolved_file(path, tool)
+        .await
+        .map_err(|_| changed())?;
+    let file = tokio::fs::File::from_std(file);
     let mut contents = Vec::with_capacity(before.len());
     file.take(before.len() as u64 + 1)
         .read_to_end(&mut contents)
@@ -670,9 +761,8 @@ pub(crate) async fn read_text_file(
 ) -> Result<String> {
     const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
     ensure_not_cancelled(context)?;
-    let file = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| io_error(tool, "failed to open file", error))?;
+    let file = context.open_resolved_file(path, tool).await?;
+    let file = tokio::fs::File::from_std(file);
     let mut reader = file.take(MAX_TEXT_FILE_BYTES + 1);
     let mut bytes = Vec::new();
     tokio::select! {
@@ -704,23 +794,19 @@ pub(crate) async fn write_file_atomically(
     tool: &str,
 ) -> Result<()> {
     ensure_not_cancelled(context)?;
-    let parent = path
-        .parent()
-        .ok_or_else(|| tool_error(tool, "file has no parent directory"))?;
+    let (parent, filename) = context.open_write_parent(path, tool).await?;
     let mut temporary = None;
     let mut file = None;
     for _ in 0..16 {
         let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".loom-{}-{id}.tmp", std::process::id()));
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
+        let candidate = PathBuf::from(format!(".loom-{}-{id}.tmp", std::process::id()));
+        match parent.open_with(
+            &candidate,
+            cap_std::fs::OpenOptions::new().write(true).create_new(true),
+        ) {
             Ok(created) => {
                 temporary = Some(candidate);
-                file = Some(created);
+                file = Some(tokio::fs::File::from_std(created.into_std()));
                 break;
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
@@ -755,15 +841,17 @@ pub(crate) async fn write_file_atomically(
     .await;
     drop(file);
     if let Err(error) = write_result {
-        return cleanup_temporary(&temporary, tool, error).await;
+        let _ = parent.remove_file(&temporary);
+        return Err(error);
     }
 
     for attempt in 0..5 {
         let rename = tokio::select! {
             _ = context.cancellation.cancelled() => {
-                return cleanup_temporary(&temporary, tool, LoomError::Cancelled).await;
+                let _ = parent.remove_file(&temporary);
+                return Err(LoomError::Cancelled);
             }
-            result = tokio::fs::rename(&temporary, path) => result,
+            result = rename_capability(&parent, &temporary, &filename) => result,
         };
         match rename {
             Ok(()) => return Ok(()),
@@ -773,38 +861,41 @@ pub(crate) async fn write_file_atomically(
                 if retryable && attempt < 4 {
                     tokio::select! {
                         _ = context.cancellation.cancelled() => {
-                            return cleanup_temporary(&temporary, tool, LoomError::Cancelled).await;
+                            let _ = parent.remove_file(&temporary);
+                            return Err(LoomError::Cancelled);
                         }
                         _ = tokio::time::sleep(Duration::from_millis(10 * (attempt + 1))) => {}
                     }
                 } else {
-                    return cleanup_temporary(
-                        &temporary,
-                        tool,
-                        io_error(tool, "failed to replace destination file", error),
-                    )
-                    .await;
+                    let _ = parent.remove_file(&temporary);
+                    return Err(io_error(tool, "failed to replace destination file", error));
                 }
             }
         }
     }
-    cleanup_temporary(
-        &temporary,
-        tool,
-        tool_error(tool, "rename failed after retrying"),
-    )
-    .await
+    let _ = parent.remove_file(&temporary);
+    Err(tool_error(tool, "rename failed after retrying"))
 }
 
-async fn cleanup_temporary(path: &Path, tool: &str, original: LoomError) -> Result<()> {
-    match tokio::fs::remove_file(path).await {
-        Ok(()) => Err(original),
-        Err(error) if error.kind() == ErrorKind::NotFound => Err(original),
-        Err(error) => Err(tool_error(
-            tool,
-            format!("{original}; failed to remove temporary file: {error}"),
-        )),
-    }
+async fn rename_capability(parent: &cap_std::fs::Dir, from: &Path, to: &Path) -> io::Result<()> {
+    let parent = parent.try_clone()?;
+    let from = from.to_path_buf();
+    let to = to.to_path_buf();
+    tokio::task::spawn_blocking(move || parent.rename(from, &parent, to))
+        .await
+        .map_err(|error| io::Error::other(format!("rename task failed: {error}")))?
+}
+
+pub(crate) async fn remove_resolved_file(
+    context: &ToolContext,
+    path: &Path,
+    tool: &str,
+) -> Result<()> {
+    let (parent, filename) = context.open_write_parent(path, tool).await?;
+    tokio::task::spawn_blocking(move || parent.remove_file(filename))
+        .await
+        .map_err(|error| tool_error(tool, format!("file removal task failed: {error}")))?
+        .map_err(|error| io_error(tool, "failed to remove file within workspace", error))
 }
 
 #[cfg(test)]

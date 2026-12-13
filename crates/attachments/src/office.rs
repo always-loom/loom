@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Read};
 
-use calamine::{open_workbook_auto, Reader};
+use calamine::{open_workbook_auto_from_rs, Reader};
 use quick_xml::{events::Event, Reader as XmlReader};
 
 use crate::{limits::AttachmentLimits, text, AttachmentError, Result};
@@ -96,9 +96,19 @@ pub fn extract_spreadsheet_text(
     path: &std::path::Path,
     limits: &AttachmentLimits,
 ) -> Result<String> {
-    let mut workbook = open_workbook_auto(path).map_err(|error| {
-        AttachmentError::Invalid(format!("could not read spreadsheet: {error}"))
-    })?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| AttachmentError::Path(format!("{}: {error}", path.display())))?;
+    extract_spreadsheet_text_from_bytes(&bytes, limits)
+}
+
+pub fn extract_spreadsheet_text_from_bytes(
+    bytes: &[u8],
+    limits: &AttachmentLimits,
+) -> Result<String> {
+    let mut workbook =
+        open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map_err(|error| {
+            AttachmentError::Invalid(format!("could not read spreadsheet: {error}"))
+        })?;
     let sheet_names = workbook.sheet_names().to_owned();
     let mut content = String::new();
     let mut cells = 0;

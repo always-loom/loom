@@ -1,8 +1,12 @@
 //! npm/npx package installation.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
+use flate2::read::GzDecoder;
 use loom_protocol::{LoomError, Result};
 
 /// Install an npm package as a plugin and copy its bundle into `dest`.
@@ -40,11 +44,7 @@ pub fn install(package: &str, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(&extracted).map_err(|source| {
         LoomError::Config(format!("could not create extraction directory: {source}"))
     })?;
-    run(
-        &["-xzf", tarball.to_str().unwrap_or("")],
-        &extracted,
-        "extract",
-    )?;
+    unpack_tarball(&tarball, &extracted)?;
     let source = find_plugin_root(&extracted)?;
     copy_dir(&source, dest)?;
     Ok(())
@@ -63,19 +63,13 @@ fn find_tarball(dir: &Path) -> Result<PathBuf> {
         .ok_or_else(|| LoomError::Config("npm pack did not produce a tarball".into()))
 }
 
-fn run(args: &[&str], cwd: &Path, what: &str) -> Result<()> {
-    let output = Command::new("tar")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|source| LoomError::Config(format!("could not run tar: {source}")))?;
-    if !output.status.success() {
-        return Err(LoomError::Config(format!(
-            "tar {what} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(())
+fn unpack_tarball(archive_path: &Path, destination: &Path) -> Result<()> {
+    let file = File::open(archive_path)
+        .map_err(|source| LoomError::Config(format!("could not read npm tarball: {source}")))?;
+    let decoder = GzDecoder::new(file);
+    tar::Archive::new(decoder)
+        .unpack(destination)
+        .map_err(|source| LoomError::Config(format!("could not extract npm tarball: {source}")))
 }
 
 fn find_plugin_root(root: &Path) -> Result<PathBuf> {
@@ -133,4 +127,61 @@ fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{write::GzEncoder, Compression};
+
+    #[test]
+    fn extracts_npm_tarball_without_a_system_tar_command() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("plugin.tgz");
+        let file = File::create(&archive_path).unwrap();
+        let encoder = GzEncoder::new(file, Compression::fast());
+        let mut archive = tar::Builder::new(encoder);
+        let manifest = br#"{"name":"demo"}"#;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(manifest.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, "package/plugin.json", &manifest[..])
+            .unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+
+        let destination = temp.path().join("extracted");
+        std::fs::create_dir(&destination).unwrap();
+        unpack_tarball(&archive_path, &destination).unwrap();
+
+        assert_eq!(
+            std::fs::read(destination.join("package/plugin.json")).unwrap(),
+            manifest
+        );
+    }
+
+    #[test]
+    fn keeps_tarball_paths_inside_the_extraction_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("plugin.tgz");
+        let file = File::create(&archive_path).unwrap();
+        let encoder = GzEncoder::new(file, Compression::fast());
+        let mut archive = tar::Builder::new(encoder);
+        let contents = b"outside";
+        let mut header = tar::Header::new_gnu();
+        let path = b"../escape";
+        header.as_mut_bytes()[..100].fill(0);
+        header.as_mut_bytes()[..path.len()].copy_from_slice(path);
+        header.set_size(contents.len() as u64);
+        header.set_cksum();
+        archive.append(&header, &contents[..]).unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+
+        let destination = temp.path().join("extracted");
+        std::fs::create_dir(&destination).unwrap();
+        unpack_tarball(&archive_path, &destination).unwrap();
+        assert!(!destination.join("escape").exists());
+        assert!(!temp.path().join("escape").exists());
+    }
 }

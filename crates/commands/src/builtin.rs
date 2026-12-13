@@ -6,7 +6,9 @@ pub enum BuiltinCommand {
     Clear,
     Exit,
     Undo,
+    UndoConfirm,
     Rewind(Option<String>),
+    RewindConfirm(String),
     Unknown(String),
 }
 
@@ -56,9 +58,18 @@ pub fn parse_input(input: &str) -> InputCommand {
             "/help" => BuiltinCommand::Help,
             "/clear" => BuiltinCommand::Clear,
             "/undo" => BuiltinCommand::Undo,
+            "/undo confirm" => BuiltinCommand::UndoConfirm,
             "/rewind" => BuiltinCommand::Rewind(None),
             "/exit" | "/quit" => BuiltinCommand::Exit,
             other => match other.strip_prefix("/rewind ") {
+                Some(target) if target.trim_end().ends_with(" --confirm") => {
+                    let target = target.trim_end().strip_suffix(" --confirm").unwrap().trim();
+                    if target.is_empty() {
+                        BuiltinCommand::Unknown(other.to_owned())
+                    } else {
+                        BuiltinCommand::RewindConfirm(target.to_owned())
+                    }
+                }
                 Some(target) => BuiltinCommand::Rewind(Some(target.trim().to_owned())),
                 None => BuiltinCommand::Unknown(other.to_owned()),
             },
@@ -110,6 +121,10 @@ mod tests {
             InputCommand::Builtin(BuiltinCommand::Undo)
         );
         assert_eq!(
+            parse_input("/undo confirm"),
+            InputCommand::Builtin(BuiltinCommand::UndoConfirm)
+        );
+        assert_eq!(
             parse_input("/rewind"),
             InputCommand::Builtin(BuiltinCommand::Rewind(None))
         );
@@ -120,6 +135,10 @@ mod tests {
         assert_eq!(
             parse_input("/rewind   3  "),
             InputCommand::Builtin(BuiltinCommand::Rewind(Some("3".into())))
+        );
+        assert_eq!(
+            parse_input("/rewind abc --confirm"),
+            InputCommand::Builtin(BuiltinCommand::RewindConfirm("abc".into()))
         );
         assert_eq!(
             parse_input("/unknown"),

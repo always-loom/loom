@@ -1,4 +1,4 @@
-//! Model-facing checkpoint tool: save a snapshot, list checkpoints, undo, rewind.
+//! Model-facing checkpoint tool: save and list snapshots.
 
 use crate::{parse_arguments, tool_error, Tool, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
@@ -30,8 +30,6 @@ pub struct CheckpointInfo {
 #[serde(deny_unknown_fields)]
 struct Arguments {
     action: Action,
-    #[serde(default)]
-    target: Option<String>,
     #[serde(default)]
     limit: Option<u32>,
     #[serde(default)]
@@ -66,13 +64,12 @@ impl<A: CheckpointApi + 'static> Tool for CheckpointTool<A> {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description: "Save a checkpoint of the workspace, list checkpoints, undo the latest edit, or rewind to a checkpoint."
+            description: "Save a checkpoint of the workspace or list checkpoints. Restoring a checkpoint requires an explicit user command."
                 .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["save", "list", "undo", "rewind"]},
-                    "target": {"type": "string", "description": "For rewind: checkpoint id, prefix, message fragment, or 1-based index (1 = newest)."},
+                    "action": {"type": "string", "enum": ["save", "list"]},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "For list: number of checkpoints (default 10)."},
                     "message": {"type": "string", "description": "For save: optional label."}
                 },
@@ -87,6 +84,12 @@ impl<A: CheckpointApi + 'static> Tool for CheckpointTool<A> {
             return Err(LoomError::Cancelled);
         }
         let arguments: Arguments = parse_arguments(NAME, arguments)?;
+        if matches!(arguments.action, Action::Undo | Action::Rewind) {
+            return Err(tool_error(
+                NAME,
+                "restoring checkpoints is unavailable to the model; use /undo or /rewind explicitly",
+            ));
+        }
         let api = Arc::clone(&self.api);
         let output = tokio::task::spawn_blocking(move || execute_action(&api, &arguments))
             .await
@@ -134,30 +137,10 @@ fn execute_action<A: CheckpointApi>(api: &Arc<A>, arguments: &Arguments) -> Resu
                 lines.join("\n")
             )))
         }
-        Action::Undo => {
-            let info = api.undo()?;
-            Ok(ToolOutput::new(format!(
-                "Undone: workspace restored to {} ({}).",
-                info.short_id, info.message
-            )))
-        }
-        Action::Rewind => {
-            let target = arguments
-                .target
-                .as_deref()
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| {
-                    tool_error(
-                        NAME,
-                        "rewind requires a target checkpoint id, prefix, or index",
-                    )
-                })?;
-            let info = api.rewind(target)?;
-            Ok(ToolOutput::new(format!(
-                "Rewind complete: workspace restored to {} ({}).",
-                info.short_id, info.message
-            )))
-        }
+        Action::Undo | Action::Rewind => Err(tool_error(
+            NAME,
+            "restoring checkpoints is unavailable to the model; use /undo or /rewind explicitly",
+        )),
     }
 }
 
@@ -308,59 +291,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undo_reports_the_restored_checkpoint() {
+    async fn model_cannot_restore_or_rewind_checkpoints() {
         let temp = TempDir::new();
-        let api = Arc::new(FakeApi {
-            undo_result: Mutex::new(Some(info("cccc55556666", "before edit"))),
-            ..FakeApi::new()
-        });
+        let api = Arc::new(FakeApi::new());
         let tool = CheckpointTool::with_shared(Arc::clone(&api));
-        let output = tool
+        let undo = tool
             .execute(json!({"action": "undo"}), &context(temp.path()))
             .await
-            .unwrap();
-        assert_eq!(
-            output.text,
-            "Undone: workspace restored to cccc55556666 (before edit)."
-        );
-        assert_eq!(calls(&api), vec!["undo".to_string()]);
-    }
+            .unwrap_err();
+        assert!(undo.to_string().contains("unavailable to the model"));
 
-    #[tokio::test]
-    async fn rewind_requires_a_target_and_reports_the_restored_checkpoint() {
-        let temp = TempDir::new();
-        let api = Arc::new(FakeApi {
-            rewind_result: Mutex::new(Some(info("dddd77778888", "before edit"))),
-            ..FakeApi::new()
-        });
-        let tool = CheckpointTool::with_shared(Arc::clone(&api));
-
-        let missing = tool
+        let rewind = tool
             .execute(json!({"action": "rewind"}), &context(temp.path()))
             .await
             .unwrap_err();
-        assert!(missing.to_string().contains("rewind requires a target"));
-        let empty = tool
-            .execute(
-                json!({"action": "rewind", "target": "   "}),
-                &context(temp.path()),
-            )
-            .await
-            .unwrap_err();
-        assert!(empty.to_string().contains("rewind requires a target"));
+        assert!(rewind.to_string().contains("unavailable to the model"));
         assert_eq!(calls(&api), Vec::<String>::new());
-
-        let output = tool
-            .execute(
-                json!({"action": "rewind", "target": "42"}),
-                &context(temp.path()),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            output.text,
-            "Rewind complete: workspace restored to dddd77778888 (before edit)."
-        );
-        assert_eq!(calls(&api), vec!["rewind:42".to_string()]);
     }
 }

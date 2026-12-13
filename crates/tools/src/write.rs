@@ -1,13 +1,14 @@
 //! Workspace file-writing tool with atomic replacement.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, resolve_write_path, tool_error, write_file_atomically,
-    Tool, ToolContext, ToolDefinition, ToolOutput,
+    ensure_not_cancelled, parse_arguments, resolve_write_path, write_file_atomically, Tool,
+    ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use loom_protocol::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::io::AsyncReadExt;
 
 const NAME: &str = "write";
 
@@ -42,12 +43,23 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        let before = match tokio::fs::metadata(&path).await {
-            Ok(metadata) if metadata.is_file() && metadata.len() <= 1_000_000 => {
-                tokio::fs::read_to_string(&path).await.ok()
+        let before = match context.try_open_resolved_file(&path, NAME).await? {
+            Some(file) => {
+                let metadata = file.metadata().map_err(|error| {
+                    crate::io_error(NAME, "failed to inspect existing file", error)
+                })?;
+                if metadata.is_file() && metadata.len() <= 1_000_000 {
+                    let mut file = tokio::fs::File::from_std(file);
+                    let mut contents = String::new();
+                    file.read_to_string(&mut contents)
+                        .await
+                        .ok()
+                        .map(|_| contents)
+                } else {
+                    None
+                }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
-            _ => None,
+            None => Some(String::new()),
         };
         let selected = context
             .authorize_file_write_preview(
@@ -64,20 +76,6 @@ impl Tool for WriteTool {
             "written"
         };
         let contents = selected.as_deref().unwrap_or(&arguments.content);
-        match tokio::fs::metadata(&path).await {
-            Ok(metadata) if metadata.is_dir() => {
-                return Err(tool_error(NAME, "destination path is a directory"));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(crate::io_error(
-                    NAME,
-                    "failed to inspect destination path",
-                    error,
-                ));
-            }
-        }
         write_file_atomically(context, &path, contents.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
             "File '{}' was {result} successfully.",

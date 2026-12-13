@@ -12,6 +12,6 @@ Suite regresi untuk model sungguhan (`crates/core/tests/live_evals.rs`):
 ```bash
 export LOOM_EVAL_ENDPOINT="http://127.0.0.1:20128/v1"
 export LOOM_EVAL_API_KEY="..."
-export LOOM_EVAL_MODEL="cf/@cf/qwen/qwen2.5-coder-32b-instruct"
+export LOOM_EVAL_MODEL="nous/upstage/solar-mini4:free"
 ./evals/run.sh
 ```

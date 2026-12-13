@@ -55,9 +55,8 @@ impl Tool for TailLogTool {
         }
         let path = resolve_existing_path(context, &arguments.path, NAME).await?;
         ensure_not_cancelled(context)?;
-        let mut file = tokio::fs::File::open(&path)
-            .await
-            .map_err(|error| crate::io_error(NAME, "failed to open log file", error))?;
+        let file = context.open_resolved_file(&path, NAME).await?;
+        let mut file = tokio::fs::File::from_std(file);
         let length = file
             .metadata()
             .await

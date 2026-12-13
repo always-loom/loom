@@ -27,6 +27,7 @@ all = { level = "warn", priority = -1 }
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
 async-trait = "0.1"
+cap-std = "4.0.3"
 base64 = "0.23"
 command-group = "5"
 crossterm = { version = "0.29", features = ["bracketed-paste", "event-stream", "osc52"] }

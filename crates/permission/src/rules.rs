@@ -94,14 +94,15 @@ impl PermissionManager {
             PermissionOutcome::Denied(reason) => PermissionOutcome::Denied(reason),
             PermissionOutcome::RequiresApproval(reason) => {
                 let key = self.approval_key(request);
-                let session_approved = match self.session.lock() {
-                    Ok(approvals) => approvals.contains(&key),
-                    Err(_) => {
-                        return PermissionOutcome::Denied(
-                            "session approval storage is unavailable".into(),
-                        )
-                    }
-                };
+                let session_approved = request.action != PermissionAction::Network
+                    && match self.session.lock() {
+                        Ok(approvals) => approvals.contains(&key),
+                        Err(_) => {
+                            return PermissionOutcome::Denied(
+                                "session approval storage is unavailable".into(),
+                            )
+                        }
+                    };
                 if session_approved {
                     return PermissionOutcome::Allowed;
                 }
@@ -125,14 +126,15 @@ impl PermissionManager {
         match self.evaluate_base(request) {
             PermissionOutcome::RequiresApproval(reason) => {
                 let key = self.approval_key(request);
-                let has_session_approval = match self.session.lock() {
-                    Ok(approvals) => approvals.contains(&key),
-                    Err(_) => {
-                        return PermissionOutcome::Denied(
-                            "session approval storage is unavailable".into(),
-                        )
-                    }
-                };
+                let has_session_approval = request.action != PermissionAction::Network
+                    && match self.session.lock() {
+                        Ok(approvals) => approvals.contains(&key),
+                        Err(_) => {
+                            return PermissionOutcome::Denied(
+                                "session approval storage is unavailable".into(),
+                            )
+                        }
+                    };
                 let has_one_time_approval = match self.once.lock() {
                     Ok(approvals) => approvals.contains(&key),
                     Err(_) => {
@@ -162,6 +164,11 @@ impl PermissionManager {
             Approval::Deny | Approval::TrustPath | Approval::AllowHunks(_)
         ) {
             return PermissionOutcome::Denied("approval denied".into());
+        }
+        if request.action == PermissionAction::Network && decision == Approval::AllowForSession {
+            return PermissionOutcome::Denied(
+                "network access can only be approved for one call".into(),
+            );
         }
         let key = self.approval_key(request);
         let approvals = if decision == Approval::AllowForSession {
@@ -267,15 +274,13 @@ impl PermissionManager {
                     PermissionOutcome::Allowed
                 }
             }
-            PermissionAction::Network => {
-                if self.policy == SandboxPolicy::Full {
-                    PermissionOutcome::Allowed
-                } else {
-                    PermissionOutcome::Denied(
-                        "network access is disabled by the sandbox policy".into(),
-                    )
-                }
+            PermissionAction::Network if self.policy != SandboxPolicy::Full => {
+                PermissionOutcome::Denied("network access is disabled by the sandbox policy".into())
             }
+            PermissionAction::Network => PermissionOutcome::RequiresApproval(format!(
+                "network access requires one-call approval: {}",
+                request.resource
+            )),
         }
     }
 
@@ -449,6 +454,34 @@ mod tests {
         let manager = manager(SandboxPolicy::Full, Os::Windows);
         assert!(matches!(
             manager.check(&PermissionRequest::command("shell", "echo safe")),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+    }
+
+    #[test]
+    fn network_access_needs_a_fresh_one_call_approval() {
+        let manager = manager(SandboxPolicy::Full, Os::Linux);
+        let request = PermissionRequest {
+            tool: "mcp__remote__search".into(),
+            action: PermissionAction::Network,
+            resource: "remote search payload sha256 abc".into(),
+        };
+        assert!(matches!(
+            manager.precheck(&request),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        assert!(matches!(
+            manager.resolve(&request, Approval::AllowForSession),
+            PermissionOutcome::Denied(_)
+        ));
+        assert_eq!(
+            manager.resolve(&request, Approval::Allow),
+            PermissionOutcome::Allowed
+        );
+        assert_eq!(manager.precheck(&request), PermissionOutcome::Allowed);
+        manager.authorize(&request).unwrap();
+        assert!(matches!(
+            manager.precheck(&request),
             PermissionOutcome::RequiresApproval(_)
         ));
     }

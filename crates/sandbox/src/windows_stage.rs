@@ -16,6 +16,11 @@ enum Entry {
 
 type Snapshot = BTreeMap<PathBuf, Entry>;
 
+struct SnapshotBackup {
+    _directory: tempfile::TempDir,
+    files: BTreeMap<PathBuf, PathBuf>,
+}
+
 pub(super) struct StagedWorkspace {
     baseline: Snapshot,
 }
@@ -83,40 +88,171 @@ impl StagedWorkspace {
             check_current(destination, path, None)?;
         }
 
+        let backup = backup_changed_files(destination, &self.baseline, &staged)?;
+
         // Terapkan penghapusan anak lebih dulu agar direktori yang masih berisi data tetap aman.
-        for (path, entry) in self.baseline.iter().rev() {
-            if !staged.contains_key(path) {
-                let target = destination.join(path);
-                match entry {
-                    Entry::Directory => fs::remove_dir(target)?,
-                    Entry::File(_) => fs::remove_file(target)?,
-                }
-            }
-        }
-        for (path, entry) in &staged {
-            if self.baseline.get(path) == Some(entry) {
-                continue;
-            }
-            let target = destination.join(path);
-            match entry {
-                Entry::Directory => fs::create_dir(target)?,
-                Entry::File(_) => {
-                    let parent = target
-                        .parent()
-                        .ok_or_else(|| conflict(path, "missing parent"))?;
-                    let mut output = tempfile::NamedTempFile::new_in(parent)?;
-                    io::copy(&mut File::open(stage.join(path))?, &mut output)?;
-                    if self.baseline.contains_key(path) {
-                        output.persist(target).map_err(|error| error.error)?;
-                    } else {
-                        output
-                            .persist_noclobber(target)
-                            .map_err(|error| error.error)?;
+        let result: io::Result<()> = (|| {
+            for (path, entry) in self.baseline.iter().rev() {
+                if !staged.contains_key(path) {
+                    let target = destination.join(path);
+                    match entry {
+                        Entry::Directory => fs::remove_dir(target)?,
+                        Entry::File(_) => fs::remove_file(target)?,
                     }
                 }
             }
+            for (path, entry) in &staged {
+                if self.baseline.get(path) == Some(entry) {
+                    continue;
+                }
+                let target = destination.join(path);
+                match entry {
+                    Entry::Directory => fs::create_dir(target)?,
+                    Entry::File(_) => {
+                        let parent = target
+                            .parent()
+                            .ok_or_else(|| conflict(path, "missing parent"))?;
+                        let mut output = tempfile::NamedTempFile::new_in(parent)?;
+                        io::copy(&mut File::open(stage.join(path))?, &mut output)?;
+                        if self.baseline.contains_key(path) {
+                            output.persist(target).map_err(|error| error.error)?;
+                        } else {
+                            output
+                                .persist_noclobber(target)
+                                .map_err(|error| error.error)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            return match rollback_changes(destination, &self.baseline, &staged, &backup.files) {
+                Ok(()) => Err(error),
+                Err(rollback_error) => Err(Error::other(format!(
+                    "workspace update failed ({error}); rollback was incomplete ({rollback_error})"
+                ))),
+            };
         }
         Ok(())
+    }
+}
+
+fn backup_changed_files(
+    destination: &Path,
+    baseline: &Snapshot,
+    staged: &Snapshot,
+) -> io::Result<SnapshotBackup> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| Error::other("workspace has no parent directory"))?;
+    let directory = tempfile::tempdir_in(parent)?;
+    let mut files = BTreeMap::new();
+    for (index, (path, entry)) in baseline.iter().enumerate() {
+        if !matches!(entry, Entry::File(_)) || staged.get(path) == Some(entry) {
+            continue;
+        }
+        let backup = directory.path().join(index.to_string());
+        fs::copy(destination.join(path), &backup)?;
+        files.insert(path.clone(), backup);
+    }
+    Ok(SnapshotBackup {
+        _directory: directory,
+        files,
+    })
+}
+
+fn rollback_changes(
+    destination: &Path,
+    baseline: &Snapshot,
+    staged: &Snapshot,
+    backups: &BTreeMap<PathBuf, PathBuf>,
+) -> io::Result<()> {
+    let mut failures = Vec::new();
+    for (path, entry) in staged.iter().rev() {
+        if baseline.contains_key(path) {
+            continue;
+        }
+        let target = destination.join(path);
+        let result = match entry {
+            Entry::Directory => fs::remove_dir(&target),
+            Entry::File(expected) => match digest(&target) {
+                Ok(actual) if &actual == expected => fs::remove_file(&target),
+                Ok(_) => Err(conflict(path, "new file changed during rollback")),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            },
+        };
+        if let Err(error) = result {
+            if error.kind() != ErrorKind::NotFound {
+                failures.push(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+
+    for (path, entry) in baseline {
+        if matches!(entry, Entry::Directory) && staged.get(path) != Some(entry) {
+            if let Err(error) = fs::create_dir_all(destination.join(path)) {
+                failures.push(format!("{}: {error}", path.display()));
+            }
+        }
+    }
+
+    for (path, backup) in backups {
+        let target = destination.join(path);
+        let expected = staged.get(path);
+        let current = match fs::symlink_metadata(&target) {
+            Ok(metadata) if is_link(&metadata) || !metadata.is_file() => {
+                failures.push(format!(
+                    "{}: changed type during rollback; refusing to overwrite",
+                    path.display()
+                ));
+                continue;
+            }
+            Ok(_) => match digest(&target) {
+                Ok(current) => Some(current),
+                Err(error) => {
+                    failures.push(format!("{}: {error}", path.display()));
+                    continue;
+                }
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => {
+                failures.push(format!("{}: {error}", path.display()));
+                continue;
+            }
+        };
+        if let Some(current) = current {
+            if matches!(baseline.get(path), Some(Entry::File(original)) if *original == current) {
+                continue;
+            }
+            if !matches!(expected, Some(Entry::File(expected)) if *expected == current) {
+                failures.push(format!(
+                    "{}: changed concurrently; refusing to overwrite during rollback",
+                    path.display()
+                ));
+                continue;
+            }
+        }
+        let Some(parent) = target.parent() else {
+            failures.push(format!("{}: missing parent directory", path.display()));
+            continue;
+        };
+        let result: io::Result<()> = (|| {
+            let mut restored = tempfile::NamedTempFile::new_in(parent)?;
+            io::copy(&mut File::open(backup)?, &mut restored)?;
+            restored.persist(&target).map_err(|error| error.error)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            failures.push(format!("{}: {error}", path.display()));
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::other(failures.join("; ")))
     }
 }
 
@@ -274,5 +410,38 @@ mod tests {
             fs::read_to_string(original.join("original.txt")).unwrap(),
             "child edit"
         );
+    }
+
+    #[test]
+    fn rollback_restores_deleted_and_replaced_files_after_partial_apply() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let original = root.join("original");
+        let stage = root.join("stage");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("replace.txt"), "before").unwrap();
+        fs::write(original.join("delete.txt"), "restore me").unwrap();
+        let snapshot = StagedWorkspace::copy(&original, &stage).unwrap();
+
+        fs::write(stage.join("replace.txt"), "after").unwrap();
+        fs::remove_file(stage.join("delete.txt")).unwrap();
+        fs::write(stage.join("new.txt"), "new").unwrap();
+        let mut staged = Snapshot::new();
+        scan(&stage, Path::new(""), None, &mut staged).unwrap();
+        let backup = backup_changed_files(&original, &snapshot.baseline, &staged).unwrap();
+
+        fs::write(original.join("replace.txt"), "after").unwrap();
+        fs::remove_file(original.join("delete.txt")).unwrap();
+        rollback_changes(&original, &snapshot.baseline, &staged, &backup.files).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(original.join("replace.txt")).unwrap(),
+            "before"
+        );
+        assert_eq!(
+            fs::read_to_string(original.join("delete.txt")).unwrap(),
+            "restore me"
+        );
+        assert!(!original.join("new.txt").exists());
     }
 }
