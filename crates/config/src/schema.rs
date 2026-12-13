@@ -105,7 +105,9 @@ pub fn json_schema() -> Value {
                                 "env": { "type": "object", "additionalProperties": { "type": "string" } },
                                 "url": { "type": "string", "format": "uri" },
                                 "headers": { "type": "object", "additionalProperties": { "type": "string" } },
-                                "bearer_token_env": { "type": "string" }
+                                "bearer_token_env": { "type": "string" },
+                                "oauth_client_id": { "type": "string" },
+                                "oauth_callback_port": { "type": "integer", "minimum": 1, "maximum": 65535 }
                             }
                         }
                     }

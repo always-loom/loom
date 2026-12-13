@@ -247,6 +247,9 @@ fn valid_telegram_token(token: &str) -> bool {
 }
 
 fn prompt(value: String) -> Option<String> {
+    if value.split_whitespace().next() == Some("/answer") {
+        return Some(value);
+    }
     let task = value.strip_prefix("!loom ")?.trim();
     (!task.is_empty() && task.len() <= 8192).then(|| task.to_owned())
 }
@@ -350,6 +353,10 @@ mod tests {
     fn validates_commands_and_token_url_components() {
         assert_eq!(prompt("!loom hello".into()).as_deref(), Some("hello"));
         assert!(prompt("!loomish hello".into()).is_none());
+        assert_eq!(
+            prompt("/answer question 1".into()).as_deref(),
+            Some("/answer question 1")
+        );
         assert!(prompt("!loom    ".into()).is_none());
         assert!(valid_telegram_token("12:example-1"));
         assert!(!valid_telegram_token("12:example/other"));

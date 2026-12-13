@@ -399,3 +399,10 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
   ekspansi skill, dan perkiraan dari metadata lampiran. File eksternal tetap menunggu izin.
 - **13 Des 2026 — Pencarian simbol menerima root Git eksplisit.** Pencocokan identifier
   dilakukan lokal di file sumber dengan aturan ignore. Hasil menunjuk lokasi dan jenis kecocokan.
+
+- **13 Des 2026 — Tes MCP memakai koneksi terpisah.** Startup satu kali melewati connector dan
+  sandbox yang sama. Hasil menampilkan metode autentikasi dan nama tool. OAuth public client
+  terdaftar menyimpan kredensial di keyring OS dan mendukung callback loopback pada port terdaftar.
+- **13 Des 2026 — Frontend menjawab pertanyaan pada giliran aktif.** ACP memakai form jika
+  koneksi mengiklankan dukungan. Gateway menerima jawaban dengan ID pertanyaan dari channel
+  dan pengguna yang masuk allowlist. Sesi gateway hanya menawarkan tool klarifikasi.

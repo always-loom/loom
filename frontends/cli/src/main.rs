@@ -592,6 +592,14 @@ mod tests {
     }
 
     #[test]
+    fn cli_accepts_named_mcp_connection_test() {
+        let cli = Cli::try_parse_from(["loom", "mcp", "test", "example", "--yes"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Mcp {
+            command: mcp_cmd::McpCommand::Test { server, yes: true },
+        }) if server == "example"));
+    }
+
+    #[test]
     fn cli_accepts_mcp_login_and_logout() {
         assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
         assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());

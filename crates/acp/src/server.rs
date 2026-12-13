@@ -13,7 +13,10 @@ use loom_runtime::SessionHandle;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
@@ -80,6 +83,8 @@ async fn serve_on(
     let cancel = sessions.clone();
     let factory_new = Arc::clone(&factory);
     let factory_prompt = Arc::clone(&factory);
+    let forms = Arc::new(AtomicBool::new(false));
+    let initialize_forms = Arc::clone(&forms);
     let slots = Arc::new(Semaphore::new(32));
     Agent
         .v1()
@@ -94,7 +99,14 @@ async fn serve_on(
             Ok(())
         })
         .on_receive_request(
-            async |_: InitializeRequest, responder, _| {
+            async move |request: InitializeRequest, responder, _| {
+                initialize_forms.store(
+                    request
+                        .client_capabilities
+                        .elicitation
+                        .is_some_and(|capability| capability.form.is_some()),
+                    Ordering::Relaxed,
+                );
                 responder.respond(
                     InitializeResponse::new(ProtocolVersion::V1)
                         .agent_capabilities(AgentCapabilities::new()),
@@ -182,12 +194,19 @@ async fn serve_on(
                     .map_err(|_| Error::internal_error())?;
                 let prompt = prompt.clone();
                 let client = connection.clone();
+                let form_supported = forms.load(Ordering::Relaxed);
                 // The SDK runs callbacks sequentially. Run turns in a connection task
                 // so cancellation and permission responses can arrive during an active turn.
                 connection.spawn(async move {
                     let _active = active;
-                    let result =
-                        run_prompt(&request.session_id, &handle, &mut events, &client).await;
+                    let result = run_prompt(
+                        &request.session_id,
+                        &handle,
+                        &mut events,
+                        &client,
+                        form_supported,
+                    )
+                    .await;
                     if result.is_err() {
                         let _ = handle.submit(Op::Interrupt).await;
                         // Wait for the turn to finish before releasing the permit for the next prompt.
@@ -341,11 +360,72 @@ async fn handle_slash_command(
     Ok("Usage: /compact | /model [id] | /provider [list | add <preset> <model> [endpoint] [key_env]]".into())
 }
 
+fn question_form(
+    session: &SessionId,
+    question: String,
+    options: &[String],
+    custom: bool,
+) -> CreateElicitationRequest {
+    let options = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| EnumOption::new(index.to_string(), option))
+        .chain(custom.then(|| EnumOption::new("custom", "Other")))
+        .collect::<Vec<_>>();
+    let mut schema = ElicitationSchema::new().property(
+        "choice",
+        StringPropertySchema::new()
+            .title("Answer".to_owned())
+            .one_of(options),
+        true,
+    );
+    if custom {
+        schema = schema.property(
+            "custom",
+            StringPropertySchema::new()
+                .title("Other answer".to_owned())
+                .max_length(2000),
+            false,
+        );
+    }
+    CreateElicitationRequest::new(
+        ElicitationFormMode::new(ElicitationSessionScope::new(session.clone()), schema),
+        question,
+    )
+}
+
+fn form_answer(
+    response: CreateElicitationResponse,
+    options: &[String],
+    custom: bool,
+) -> Option<String> {
+    let ElicitationAction::Accept(answer) = response.action else {
+        return None;
+    };
+    let content = answer.content?;
+    let ElicitationContentValue::String(choice) = content.get("choice")? else {
+        return None;
+    };
+    if choice == "custom" && custom {
+        let ElicitationContentValue::String(value) = content.get("custom")? else {
+            return None;
+        };
+        let value = value.trim();
+        return (!value.is_empty() && value.chars().count() <= 2000).then(|| value.to_owned());
+    }
+    choice
+        .parse::<usize>()
+        .ok()
+        .and_then(|index| options.get(index))
+        .cloned()
+}
+
 async fn run_prompt(
     session_id: &SessionId,
     handle: &SessionHandle,
     events: &mut tokio::sync::broadcast::Receiver<Event>,
     connection: &ConnectionTo<Client>,
+    form_supported: bool,
 ) -> Result<Option<StopReason>, Error> {
     let notify =
         |update| connection.send_notification(SessionNotification::new(session_id.clone(), update));
@@ -384,6 +464,35 @@ async fn run_prompt(
                     format!("{turn_id}:{call_id}"),
                     ToolCallUpdateFields::new().status(status),
                 )))?;
+            }
+            Event::QuestionRequested {
+                call_id,
+                question,
+                options,
+                allow_custom,
+            } => {
+                let answer = if form_supported {
+                    let request = question_form(session_id, question, &options, allow_custom);
+                    let response = connection.send_request(request).block_task();
+                    tokio::pin!(response);
+                    loop {
+                        tokio::select! {
+                            result = &mut response => break result.ok().and_then(|result| form_answer(result, &options, allow_custom)),
+                            event = events.recv() => match event.map_err(|_| Error::internal_error())? {
+                                Event::TurnFinished { reason, .. } => return Ok(stop_reason(reason)),
+                                Event::ShutdownComplete => return Ok(None),
+                                event if pending.len() < 1024 => pending.push_back(event),
+                                _ => return Err(Error::internal_error()),
+                            },
+                        }
+                    }
+                } else {
+                    None
+                };
+                handle
+                    .submit(Op::QuestionResponse { call_id, answer })
+                    .await
+                    .map_err(|_| Error::internal_error())?;
             }
             Event::ApprovalRequested {
                 call_id,
@@ -472,6 +581,36 @@ fn stop_reason(reason: FinishReason) -> Option<StopReason> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_answers_validate_selected_options_and_custom_text() {
+        let options = vec!["one".to_owned(), "two".to_owned()];
+        let response = |choice: &str, custom: &str| {
+            CreateElicitationResponse::new(
+                ElicitationAcceptAction::new().content(
+                    [
+                        ("choice".into(), ElicitationContentValue::from(choice)),
+                        ("custom".into(), ElicitationContentValue::from(custom)),
+                    ]
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+                ),
+            )
+        };
+        assert_eq!(
+            form_answer(response("1", ""), &options, false),
+            Some("two".into())
+        );
+        assert_eq!(form_answer(response("4", ""), &options, true), None);
+        assert_eq!(
+            form_answer(response("custom", " alternate "), &options, true),
+            Some("alternate".into())
+        );
+        assert_eq!(
+            form_answer(response("custom", "alternate"), &options, false),
+            None
+        );
+    }
 
     #[test]
     fn accepts_nonempty_text_only() {

@@ -56,6 +56,27 @@ OAuth untuk server MCP tetap dikonfigurasi melalui `loom mcp login`.
 Set `LOOM_LOG=info` atau `LOOM_LOG=loom_core=debug` untuk tracing ke stderr. Event yang
 cocok dengan pola secret atau kredensial aplikasi yang diketahui diganti penanda redaksi.
 
+### Tes koneksi dan OAuth MCP
+
+`loom mcp test <server>` menguji handshake dan mengambil daftar tool dari satu server.
+Perintah menampilkan transport atau metode autentikasi yang dipakai. Gunakan `--yes`
+untuk menyetujui startup tanpa prompt interaktif.
+
+Untuk client OAuth publik yang sudah terdaftar, isi client ID dan port loopback jika
+server memerlukan redirect URI tetap.
+
+```toml
+[mcp.servers.example]
+url = "https://example.com/mcp"
+oauth_client_id = "loom-client"
+oauth_callback_port = 41237
+```
+
+Daftarkan redirect URI `http://127.0.0.1:41237/callback` pada server otorisasi untuk contoh ini.
+Jalankan `loom mcp login example`. Token client terdaftar disimpan di keyring OS. Jalankan
+`loom mcp logout example` untuk menghapusnya. Konfigurasi lama tetap memakai alur DCR.
+[Registrasi client MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration#pre-registration)
+
 ### WebSocket dan ACP
 
 Jalankan `loom-server` di workspace dari konfigurasi provider yang aktif. Set
@@ -74,7 +95,9 @@ dapat diteruskan melalui reverse proxy TLS yang meneruskan header otorisasi.
 Untuk IDE yang mendukung ACP, konfigurasikan executable Loom dengan argumen `acp` dan
 direktori kerja workspace. `loom acp` memakai stdin/stdout untuk ACP v1, sedangkan log memakai
 stderr. Prompt teks, stream balasan, aktivitas tool, persetujuan sekali, dan pembatalan
-dipetakan ke sesi Loom. [ACP v1 Prompt Turn](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+dipetakan ke sesi Loom. IDE yang mengiklankan kapabilitas form menerima pertanyaan
+`ask_question` sebagai formulir. [ACP Elicitation](https://agentclientprotocol.com/protocol/v1/elicitation)
+[ACP v1 Prompt Turn](https://agentclientprotocol.com/protocol/v1/prompt-turn)
 
 ### Gateway Telegram dan Discord
 
@@ -87,7 +110,9 @@ pesan via REST. Berikan akses melihat channel, riwayat pesan, dan mengirim pesan
 aktifkan akses Message Content bila diperlukan pada channel guild.
 
 Kirim `!loom <tugas>` dari pengguna terdaftar. Setiap pesan yang diterima membuka sesi
-Plan tersendiri dan membalas di channel yang sama. Gunakan channel privat yang memang
-ditujukan untuk berbagi jawaban Loom.
+Plan tersendiri dan membalas di channel yang sama. Jika Loom meminta pilihan,
+balas dengan `/answer <id> <nomor>`, atau `/answer <id> cancel`. Saat opsi teks tersedia,
+pakai `/answer <id> text <jawaban>`. Pertanyaan diproses dari pengguna dan channel yang sama.
+Gunakan channel privat yang memang ditujukan untuk berbagi jawaban Loom.
 [Telegram Bot API](https://core.telegram.org/bots/api)
 [Discord Message Resource](https://docs.discord.com/developers/resources/message)

@@ -65,6 +65,8 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, McpServerConfig>> {
                 url: server.url,
                 headers: server.headers,
                 bearer_token_env: None,
+                oauth_client_id: None,
+                oauth_callback_port: None,
                 bearer_token: None,
             };
             match (

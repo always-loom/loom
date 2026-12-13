@@ -24,6 +24,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct McpClient {
     service: RunningService<RoleClient, ()>,
     server: String,
+    authentication: &'static str,
     tools: Vec<Tool>,
     routes: Vec<McpToolRoute>,
     process: Mutex<Option<ChildProcess>>,
@@ -83,10 +84,20 @@ impl McpClient {
         Ok(Self {
             service,
             server,
+            authentication: "stdio",
             tools,
             routes,
             process: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn with_authentication(mut self, authentication: &'static str) -> Self {
+        self.authentication = authentication;
+        self
+    }
+
+    pub fn authentication(&self) -> &'static str {
+        self.authentication
     }
 
     pub fn server(&self) -> &str {

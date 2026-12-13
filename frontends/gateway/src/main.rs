@@ -6,7 +6,7 @@ use loom_protocol::{
     event::{Event, FinishReason},
     op::{Op, UserInput},
 };
-use std::{error::Error, time::Duration};
+use std::{collections::VecDeque, error::Error, time::Duration};
 use transport::Transport;
 
 const FAILED: &str = "Loom could not complete the request.";
@@ -27,20 +27,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn run(mut transport: Transport, core: &mut Core) -> Result<(), transport::ApiError> {
+    let mut queued = VecDeque::new();
     loop {
+        while let Some(prompt) = queued.pop_front() {
+            let answer = answer(core, prompt, &mut transport, &mut queued)
+                .await
+                .unwrap_or_else(|| FAILED.into());
+            if let Err(error) = transport.reply(&answer).await {
+                if let Some(delay) = error.retry_delay() {
+                    eprintln!("gateway failed to send a reply: {error}");
+                    tokio::time::sleep(delay).await;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
         match transport.poll().await {
             Ok(prompts) => {
-                for prompt in prompts {
-                    let answer = answer(core, prompt).await.unwrap_or_else(|| FAILED.into());
-                    if let Err(error) = transport.reply(&answer).await {
-                        if let Some(delay) = error.retry_delay() {
-                            eprintln!("gateway failed to send a reply: {error}");
-                            tokio::time::sleep(delay).await;
-                        } else {
-                            return Err(error);
-                        }
-                    }
-                }
+                queued.extend(prompts.into_iter().filter(|text| !is_answer_command(text)));
                 transport.wait_next_poll().await;
             }
             Err(error) => {
@@ -54,11 +58,16 @@ async fn run(mut transport: Transport, core: &mut Core) -> Result<(), transport:
     }
 }
 
-async fn answer(core: &mut Core, prompt: String) -> Option<String> {
+async fn answer(
+    core: &mut Core,
+    prompt: String,
+    transport: &mut Transport,
+    queued: &mut VecDeque<String>,
+) -> Option<String> {
     if let Some(reply) = handle_gateway_command(core, prompt.trim()) {
         return Some(reply);
     }
-    let session = core.new_plan_only_session().await.ok()?;
+    let session = core.new_gateway_session().await.ok()?;
     let handle = session.handle();
     let mut subscriber = handle.subscribe();
     handle
@@ -76,6 +85,26 @@ async fn answer(core: &mut Core, prompt: String) -> Option<String> {
                     }
                     text.push_str(&delta[..limit]);
                 }
+                Event::QuestionRequested {
+                    call_id,
+                    question,
+                    options,
+                    allow_custom,
+                } => {
+                    let answer = gateway_question(
+                        transport,
+                        queued,
+                        &call_id,
+                        &question,
+                        &options,
+                        allow_custom,
+                    )
+                    .await;
+                    handle
+                        .submit(Op::QuestionResponse { call_id, answer })
+                        .await
+                        .ok()?;
+                }
                 Event::TurnFinished {
                     reason: FinishReason::Completed,
                     ..
@@ -91,6 +120,78 @@ async fn answer(core: &mut Core, prompt: String) -> Option<String> {
     .flatten();
     let _ = handle.submit(Op::Shutdown).await;
     answer
+}
+
+fn is_answer_command(text: &str) -> bool {
+    text.split_whitespace().next() == Some("/answer")
+}
+
+fn question_response(
+    text: &str,
+    id: &str,
+    options: &[String],
+    allow_custom: bool,
+) -> Option<Option<String>> {
+    let arguments = text.trim().strip_prefix("/answer ")?;
+    let (submitted, answer) = arguments.trim_start().split_once(char::is_whitespace)?;
+    if submitted != id {
+        return None;
+    }
+    let answer = answer.trim();
+    if answer == "cancel" {
+        return Some(None);
+    }
+    if let Ok(number) = answer.parse::<usize>() {
+        return number
+            .checked_sub(1)
+            .and_then(|index| options.get(index))
+            .cloned()
+            .map(Some);
+    }
+    let custom = answer.strip_prefix("text ")?.trim();
+    (allow_custom && !custom.is_empty() && custom.chars().count() <= 2000)
+        .then(|| Some(custom.to_owned()))
+}
+
+async fn gateway_question(
+    transport: &mut Transport,
+    queued: &mut VecDeque<String>,
+    id: &str,
+    question: &str,
+    options: &[String],
+    allow_custom: bool,
+) -> Option<String> {
+    use std::fmt::Write;
+    let mut message = question.to_owned();
+    for (index, option) in options.iter().enumerate() {
+        let _ = write!(message, "\n{}. {option}", index + 1);
+    }
+    let _ = write!(message, "\n/answer {id} <number> or /answer {id} cancel");
+    if allow_custom {
+        let _ = write!(message, "\n/answer {id} text <your answer>");
+    }
+    transport.reply(&message).await.ok()?;
+    loop {
+        match transport.poll().await {
+            Ok(messages) => {
+                let mut response = None;
+                for message in messages {
+                    if is_answer_command(&message) {
+                        if response.is_none() {
+                            response = question_response(&message, id, options, allow_custom);
+                        }
+                    } else {
+                        queued.push_back(message);
+                    }
+                }
+                if let Some(answer) = response {
+                    return answer;
+                }
+            }
+            Err(error) => tokio::time::sleep(error.retry_delay()?).await,
+        }
+        transport.wait_next_poll().await;
+    }
 }
 
 enum GatewayCommand<'a> {
@@ -212,6 +313,29 @@ fn handle_gateway_command(core: &mut Core, command: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_replies_are_bound_to_the_active_question() {
+        let options = vec!["First".into(), "Second".into()];
+        assert_eq!(
+            question_response("/answer a 2", "a", &options, false),
+            Some(Some("Second".into()))
+        );
+        assert_eq!(question_response("/answer b 1", "a", &options, true), None);
+        assert_eq!(question_response("/answer a 0", "a", &options, true), None);
+        assert_eq!(
+            question_response("/answer a text choice", "a", &options, false),
+            None
+        );
+        assert_eq!(
+            question_response("/answer a text choice", "a", &options, true),
+            Some(Some("choice".into()))
+        );
+        assert_eq!(
+            question_response("/answer a cancel", "a", &options, true),
+            Some(None)
+        );
+    }
 
     #[test]
     fn gateway_parses_model_provider_and_compact_commands() {

@@ -266,36 +266,30 @@ ditampilkan utuh, dan nilai header/token tidak pernah dicetak. Header `Accept`, 
 `Mcp-Protocol-Version`, `Last-Event-Id`, nama yang hanya berbeda kapitalisasi, serta kombinasi
 header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang membawa token/header memunculkan Warning di `loom doctor` (bukan error load).
 
-### OAuth interaktif
+### Tes koneksi dan OAuth
 
-Server remote yang memakai OAuth (bukan header/bearer statis) dipakai lewat dua perintah eksplisit:
-
-```
+```text
+loom mcp test <server> [--yes]
 loom mcp login <server>
 loom mcp logout <server>
 ```
 
-`login` menvalidasi server, membuka browser (best-effort; URL selalu dicetak bila browser tidak
-terbuka), menunggu callback di loopback episodik (batas 5 menit, Ctrl-C membatalkan tanpa
-menyimpan kredensial), lalu menukar kode dan menyimpan token. Alur memakai authorization code +
-PKCE S256 dan Dynamic Client Registration (DCR); server yang mewajibkan client pra-terdaftar
-belum didukung. `logout` menghapus kredensial dan bersifat idempoten.
+`test` menghubungi satu server, menjalankan handshake, dan meminta daftar tool. Perintah
+menampilkan metode autentikasi atau transport yang dipakai lalu menutup koneksi tes.
+`--yes` menyetujui startup ketika perintah dijalankan tanpa terminal interaktif.
 
-OAuth berlaku untuk server `url` yang tidak punya `bearer_token_env`, token statis, atau header
-`Authorization`, dan memakai `https://` atau `http://` ke host loopback (`localhost`,
-`*.localhost`, IP loopback). Server stdio, server bearer/header statis, dan `http://` non-loopback
-ditolak saat login dengan alasan yang jelas. `enabled = false` tidak menghalangi login; kredensial
-disimpan untuk dipakai bila server diaktifkan.
+`login` memakai authorization code dan PKCE S256 melalui browser. Callback hanya
+mendengarkan di loopback selama lima menit. Untuk client publik yang terdaftar, pakai
+`oauth_client_id` dan, bila pendaftaran membutuhkan port tetap, `oauth_callback_port`.
+Daftarkan URL callback seperti `http://127.0.0.1:41237/callback` jika portnya 41237.
+Loom menyimpan token client terdaftar di keyring OS. Konfigurasi DCR menyimpan token di
+file privat dalam `<LOOM_HOME>/mcp-oauth/`.
+[Registrasi client MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
 
-Kredensial disimpan per server sebagai file JSON 0600 di direktori 0700 Unix di
-`<LOOM_HOME>/mcp-oauth/` (nama file di-encode hex), ditulis atomik. File menyimpan URL server,
-issuer OAuth, dan token; token tidak pernah di TOML, `.env`, atau argumen CLI, dan tidak dicetak
-di output/error/Debug. Saat load, kredensial hanya dipakai bila URL dan issuer OAuth masih sama
-dengan metadata terbaru; mismatch menghapus kredensial lama. Setelah login, `loom exec`, REPL, dan
-TUI memakai token itu otomatis, termasuk refresh otomatis bila ada refresh token; token yang
-ditolak memicu pesan `MCP server '<server>' requires authentication; run 'loom mcp login <server>'`.
-Dua proses Loom yang me-refresh token yang sama diserialkan lewat lock file. Windows memakai ACL
-profil pengguna (bukan keyring OS); perilaku native macOS/Windows belum diverifikasi.
+OAuth membutuhkan URL HTTPS atau HTTP loopback. Kombinasi dengan `bearer_token_env`
+atau header `Authorization` statis ditolak. Transport memeriksa identitas server sebelum
+memakai kredensial dan menserialkan refresh token lintas proses. `logout` menghapus
+kredensial. Pada Linux, keyring OS memerlukan layanan Secret Service yang aktif.
 
 ### Skills
 

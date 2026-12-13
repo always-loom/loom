@@ -110,6 +110,10 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
   - `/import <path.json>` membuka hasil `/export` pada workspace aktif.
   - [ ] Verifikasi review hunk, fork, dan impor JSON pada CI native tiga OS.
 
+- Tes koneksi satu server melalui `loom mcp test <server>` mencakup autentikasi dan daftar tool.
+- Pertanyaan interaktif tersedia di form ACP dan Telegram/Discord saat mode keputusan meminta jawaban.
+- [ ] Verifikasi integrasi dengan server OAuth, keyring, IDE, dan bot nyata.
+
 ## Fase 3 — Ekstensibilitas
 - [x] **3.1 mcp** (dipecah menjadi tiga sub-iterasi):
   - [x] 3.1a client stdio + `manager` + integrasi tool: `list_tools`, `call_tool`, prompts/resources, nama
@@ -121,14 +125,11 @@ pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow i
         query/header/token diredaksi, server 401/403 dilaporkan sebagai kebutuhan autentikasi. Dispatcher
         `DefaultConnector` memilih stdio atau HTTP tanpa mengubah manager/agent. *Selesai secara lokal di Linux;
         uji server HTTP nyata dan native Windows/macOS menyusul.*
-  - [x] 3.1c OAuth interaktif untuk server remote: `loom mcp login <server>` (authorization code + PKCE
-        S256 + DCR, browser best-effort, callback loopback episodik, batas 5 menit) dan
-        `loom mcp logout <server>`; kredensial tersimpan per server di
-        `<LOOM_HOME>/mcp-oauth/<hex>.json` (0600/0700 Unix, tulis atomik, terikat URL + issuer,
-        dikunci lintas proses via `fs4`) dan dipakai otomatis oleh transport HTTP,
-        termasuk refresh token. Tanpa kredensial perilaku 3.1b tidak berubah; 401/403 memandu ke
-        `loom mcp login`. Batas: DCR saja (tanpa client pra-terdaftar), token tidak berada di keyring
-        OS, native Windows/macOS belum diuji, dan `just platforms` tidak menambah target/exclusion.
+  - [x] 3.1c OAuth interaktif melalui `loom mcp login/logout <server>`. Authorization code
+        memakai PKCE S256 dan callback loopback dengan batas lima menit. Kredensial client
+        pra-terdaftar memakai keyring OS. Alur DCR memakai file privat di `<LOOM_HOME>/mcp-oauth/`.
+        Transport HTTP memakai dan memperbarui token yang terikat pada URL serta issuer.
+        Verifikasi native dan interoperabilitas dengan server nyata masih menyusul.
 - [x] 3.1d impor format JSON `mcpServers` melalui `loom mcp import <path>`; hanya stdio dan HTTP yang didukung, server bernama sama ditolak, dan hasil divalidasi sebelum ditulis. Env/header disalin verbatim, jadi periksa sebelum commit. `just check` lulus di Linux.
 - [x] **3.2 skills**: loader `SKILL.md` (frontmatter subset YAML), indeks global `~/.loom/skills` + proyek `.loom/skills` (proyek menang), warning skill rusak, dan muat isi on-demand lewat tool `skill`, `loom skills load`, atau `/nama-skill`/`@skill:nama` di TUI; hanya `name`/`description` (opsional `disable-model-invocation`) masuk prompt. Batas: lokal saja, tanpa plugin/marketplace, dan skill proyek perlu ditinjau bila dari repo pihak ketiga.
 - [x] **3.3 custom_tools**: tool dari `[[tools]]` di config (command argv + `input_schema` JSON string) dengan parser/validator subset JSON Schema, substitusi placeholder setelah split, permission/sandbox/timeout/batas output/pembatalan, hubungannya ke `ToolRegistry` di core, `loom tools list`, tes dan dokumentasi. Batas: definisi lokal saja, tanpa plugin/URL/setting per tool, dan native Windows/macOS belum diverifikasi.

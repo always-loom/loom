@@ -51,6 +51,7 @@ static NEXT_APPROVAL_ID: AtomicU64 = AtomicU64::new(0);
 
 pub struct AgentRunner {
     provider: Arc<dyn LlmProvider>,
+    plan_questions: bool,
     tools: Arc<ToolRegistry>,
     store: SharedSessionStore,
     config: AgentConfig,
@@ -97,6 +98,7 @@ impl AgentRunner {
 
         Ok(Self {
             provider,
+            plan_questions: false,
             tools,
             store,
             config,
@@ -168,22 +170,70 @@ impl AgentRunner {
         self
     }
 
+    /// Aktifkan klarifikasi di PlanOnly untuk frontend yang menjawab pertanyaan.
+    pub fn with_plan_questions(mut self) -> Self {
+        self.plan_questions = true;
+        self.with_hooks(None)
+    }
+
     async fn run_plan(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
-        let prompt = self.build_prompt(context, AgentMode::Plan, &[]).await?;
-        self.compact_if_needed(context, history, &prompt.system_message, &[])
+        let definitions = if self.plan_questions
+            && self.config.mode == AgentMode::PlanOnly
+            && self.config.model.supports_tools
+            && self.provider.capabilities().tools
+        {
+            let question = loom_tools::ask_question::AskQuestionTool.definition();
+            vec![ToolDefinition {
+                name: question.name,
+                description: question.description,
+                input_schema: question.input_schema,
+            }]
+        } else {
+            Vec::new()
+        };
+        let prompt = self
+            .build_prompt(context, AgentMode::Plan, &definitions)
             .await?;
-        let request = self.chat_request(&prompt.system_message, history, &[]);
-        let response = self.stream_response(context, request, true).await?;
-        if !response.tool_calls.is_empty() {
-            let message = assistant_message(&response, false);
-            if !message.content.is_empty() {
-                self.append_message(message.clone()).await?;
-                history.push(message);
+        self.compact_if_needed(context, history, &prompt.system_message, &definitions)
+            .await?;
+        let mut rounds = 0;
+        let response = loop {
+            let request = self.chat_request(&prompt.system_message, history, &definitions);
+            let response = self.stream_response(context, request, true).await?;
+            if response.tool_calls.is_empty() {
+                break response;
             }
-            return Err(LoomError::Provider(
-                "provider sent a tool call when plan mode provides no tools".into(),
-            ));
-        }
+            if definitions.is_empty()
+                || rounds == 4
+                || response
+                    .tool_calls
+                    .iter()
+                    .any(|call| call.name != "ask_question")
+            {
+                let message = assistant_message(&response, false);
+                if !message.content.is_empty() {
+                    self.append_message(message.clone()).await?;
+                    history.push(message);
+                }
+                return Err(LoomError::Provider(
+                    "provider sent a tool call unavailable in this planning session".into(),
+                ));
+            }
+
+            let mut messages = vec![assistant_message(&response, true)];
+            for call in &response.tool_calls {
+                let (answer, is_error) = self
+                    .run_tool_call(context, call, &definitions, true)
+                    .await?;
+                messages.push(tool_result(call.id.clone(), answer, is_error));
+            }
+            let session_id = self.config.session_id.clone();
+            let stored = self
+                .store_call(move |store| store.append_messages(&session_id, messages))
+                .await?;
+            history.extend(stored.into_iter().map(|stored| stored.message));
+            rounds += 1;
+        };
         if response.text.trim().is_empty() {
             return Err(LoomError::Provider(
                 "provider did not produce a plan in plan mode".into(),
@@ -509,9 +559,17 @@ impl AgentRunner {
         }
 
         let tool_context = self.tool_context(context)?;
-        let result = self
-            .execute_tool(&call.name, call.input.clone(), &tool_context)
-            .await;
+        let result = if self.plan_questions
+            && self.config.mode == AgentMode::PlanOnly
+            && call.name == "ask_question"
+        {
+            loom_tools::ask_question::AskQuestionTool
+                .execute(call.input.clone(), &tool_context)
+                .await
+        } else {
+            self.execute_tool(&call.name, call.input.clone(), &tool_context)
+                .await
+        };
         if context.cancel.is_cancelled() {
             return Err(LoomError::Cancelled);
         }
@@ -876,6 +934,9 @@ impl AgentRunner {
                     runtime_context.push("Make task decisions yourself using the user's stated goals. Continue with a reasonable assumption when needed. Respect permission requests and denials.".into());
                 }
             }
+        }
+        if mode == AgentMode::Plan && tools.iter().any(|tool| tool.name == "ask_question") {
+            runtime_context.push("Use ask_question when the planning request needs a choice or missing information from the user.".into());
         }
         let mut builder = PromptBuilder::new()
             .with_project_context(self.project_context.clone())

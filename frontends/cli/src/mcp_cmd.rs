@@ -12,6 +12,13 @@ use tokio_util::sync::CancellationToken;
 pub enum McpCommand {
     /// Import servers from a client JSON file into the project config.
     Import { path: std::path::PathBuf },
+    /// Handshake dan daftar tool dari satu server MCP.
+    Test {
+        server: String,
+        /// Izinkan startup server yang disebut pada perintah ini.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Sign in to a remote MCP server with OAuth.
     Login { server: String },
     /// Remove OAuth credentials for an MCP server.
@@ -31,12 +38,23 @@ pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
             println!("Imported {count} MCP server(s) into project config. Review env/header values before commit.");
             Ok(())
         }
+        McpCommand::Test { server, yes } => test_connection(builder, &server, yes).await,
         McpCommand::Login { server } => login(builder, &server).await,
         McpCommand::Logout { server } => {
             let home = builder.data_home().ok_or_else(|| {
                 LoomError::Config("data directory not found; set LOOM_HOME or HOME".into())
             })?;
-            let removed = logout(&home.join("mcp-oauth"), &server)?;
+            let root = home.join("mcp-oauth");
+            let registered = builder
+                .mcp_server(&server)
+                .and_then(|config| config.oauth_client_id.as_deref());
+            if registered.is_some() {
+                OAuthStore::new(&root, &server, "")
+                    .with_registered_client(registered)
+                    .remove_registered_credentials()
+                    .await?;
+            }
+            let removed = logout(&root, &server)? || registered.is_some();
             if removed {
                 println!("Removed OAuth credentials for '{server}'.");
             } else {
@@ -45,6 +63,46 @@ pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn test_connection(builder: &CoreBuilder, server: &str, yes: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    let summary = builder.describe_mcp_test(server)?;
+    println!(
+        "{}",
+        summary.replace(|ch: char| ch.is_control() && ch != '\n', "�")
+    );
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(LoomError::Config(
+                "Use --yes to approve starting this MCP server.".into(),
+            ));
+        }
+        print!("Start this server once? [y/N] ");
+        std::io::stdout()
+            .flush()
+            .map_err(|error| LoomError::Internal(error.to_string()))?;
+        let mut answer = String::new();
+        std::io::stdin()
+            .read_line(&mut answer)
+            .map_err(|error| LoomError::Internal(error.to_string()))?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            return Err(LoomError::Cancelled);
+        }
+    }
+    let cancel = CancellationToken::new();
+    let (auth, tools) = tokio::select! {
+        result = builder.test_mcp_connection(server, &cancel) => result?,
+        _ = tokio::signal::ctrl_c() => {
+            cancel.cancel();
+            return Err(LoomError::Cancelled);
+        }
+    };
+    println!("Handshake OK · {auth} · {} tool(s)", tools.len());
+    for name in tools {
+        println!("  {name}");
+    }
+    Ok(())
 }
 
 async fn login(builder: &CoreBuilder, server: &str) -> Result<()> {
@@ -58,7 +116,10 @@ async fn login(builder: &CoreBuilder, server: &str) -> Result<()> {
     let root = home.join("mcp-oauth");
     let store = OAuthStore::new(root, server, &target.url);
 
-    let listener = CallbackListener::bind().await?;
+    let listener = match target.callback_port {
+        Some(port) => CallbackListener::bind_on(port).await?,
+        None => CallbackListener::bind().await?,
+    };
     let pending = begin_login(&target, store, listener.redirect_uri().to_string()).await?;
 
     println!("Opening the browser to authorize '{server}'...");

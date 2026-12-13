@@ -25,7 +25,7 @@ impl Tool for AskQuestionTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "ask_question".into(),
-            description: "Ask the user a multiple-choice question in an interactive prompt and wait for their selection. Use this whenever you want the user to choose from options.".into(),
+            description: "Ask the user a multiple-choice question in an interactive prompt and wait for their selection. Ask for non-sensitive choices only. Never request passwords, keys, tokens, or payment credentials.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {

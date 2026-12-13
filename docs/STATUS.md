@@ -238,8 +238,8 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - Sandbox Windows hanya berupa rencana tahap awal (path policy + approval); belum ada isolasi tingkat OS.
 - `loom mcp import <path>` mengimpor `mcpServers` JSON ke `loom.toml`; entri bernama sama ditolak, dan hasil divalidasi sebelum tulis. Env dan header dari sumber disalin apa adanya.
 - MCP 3.1a mendukung transport stdio, 3.1b menambahkan Streamable HTTP untuk server remote, dan 3.1c
-  menambahkan OAuth interaktif via `loom mcp login/logout`. OAuth memakai DCR saja (tanpa client
-  pra-terdaftar), tanpa keyring OS, dan belum diuji native Windows/macOS. Impor hanya mendukung bentuk
+  menambahkan OAuth interaktif via `loom mcp login/logout`. OAuth menerima client publik pra-terdaftar
+  dengan keyring OS. Server DCR memakai penyimpanan privat, tanpa keyring OS, dan belum diuji native Windows/macOS. Impor hanya mendukung bentuk
   `mcpServers` dengan field command/args/env/cwd atau type/url/headers; field klien lain ditolak.
 - Server MCP dijalankan lazy hanya pada mode Build, dengan approval sekali dan tanpa retry otomatis; `loom doctor`
   memeriksa command/cwd atau URL/header/keberadaan token, bukan handshake protokol.
@@ -261,3 +261,6 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - macOS memakai Seatbelt melalui `sandbox-exec` yang deprecated. Windows menerapkan path policy,
   approval shell, dan Job Object. Isolasi filesystem dan jaringan tingkat OS pada Windows masih terbuka.
 - `scripts/check_platforms.sh` mengecualikan crate dengan dependensi C (rusqlite) dan dependennya; perbarui daftar `EXCLUDE` saat menambah crate serupa.
+
+- `loom mcp test <server>` menampilkan hasil handshake, metode autentikasi, dan daftar tool.
+- Pertanyaan `ask_question` tersedia pada form ACP dan gateway Telegram/Discord. Gateway tetap membatasi tool Plan pada klarifikasi.

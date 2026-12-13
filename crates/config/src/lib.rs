@@ -312,6 +312,8 @@ pub struct McpServerConfig {
     pub url: Option<String>,
     pub headers: BTreeMap<String, String>,
     pub bearer_token_env: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_callback_port: Option<u16>,
     #[serde(skip)]
     bearer_token: Option<String>,
 }
@@ -327,6 +329,8 @@ impl Default for McpServerConfig {
             url: None,
             headers: BTreeMap::new(),
             bearer_token_env: None,
+            oauth_client_id: None,
+            oauth_callback_port: None,
             bearer_token: None,
         }
     }
@@ -450,6 +454,25 @@ fn validate_mcp_settings(settings: &mut McpSettings, environment: &Environment) 
             .as_deref()
             .filter(|url| !url.trim().is_empty())
             .map(str::to_string);
+        if server.oauth_callback_port == Some(0)
+            || server.oauth_callback_port.is_some() && server.oauth_client_id.is_none()
+            || server.oauth_client_id.as_deref().is_some_and(|id| {
+                id.trim().is_empty()
+                    || id.contains(char::is_whitespace)
+                    || id.contains(char::is_control)
+                    || server.url.is_none()
+                    || server.bearer_token_env.is_some()
+                    || server
+                        .headers
+                        .keys()
+                        .any(|header| header.eq_ignore_ascii_case("authorization"))
+                    || server.url_is_remote_plain_http()
+            })
+        {
+            return Err(LoomError::Config(format!(
+                "[mcp.servers.{name}] invalid registered OAuth client settings"
+            )));
+        }
         match (command.as_deref(), url.as_deref()) {
             (Some(command), None) => {
                 if command.contains('\0') {
@@ -1646,6 +1669,31 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
             &[],
         );
         assert!(!config.mcp.servers["local"].url_is_remote_plain_http());
+    }
+
+    #[test]
+    fn accepts_registered_oauth_only_for_compatible_http_servers() {
+        let config = load_with(
+            r#"version = 1
+[mcp.servers.remote]
+url = "https://example.com/mcp"
+oauth_client_id = "registered"
+oauth_callback_port = 41237
+"#,
+            &[],
+        );
+        let settings = &config.mcp.servers["remote"];
+        assert_eq!(settings.oauth_client_id.as_deref(), Some("registered"));
+        assert_eq!(settings.oauth_callback_port, Some(41237));
+        let error = load_error(
+            r#"version = 1
+[mcp.servers.remote]
+url = "https://example.com/mcp"
+oauth_client_id = "registered"
+bearer_token_env = "LOOM_TEST_TOKEN"
+"#,
+        );
+        assert!(error.contains("registered OAuth"));
     }
 
     #[test]

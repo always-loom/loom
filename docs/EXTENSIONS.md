@@ -91,8 +91,9 @@ dan entri lock.
 
 ## MCP
 
-`loom mcp add nama -- npx -y paket` (stdio) atau URL (HTTP). Server MCP dijalankan sebagai subprocess di bawah sandbox
-dan butuh approval pertama kali.
+Daftarkan server stdio atau Streamable HTTP di `[mcp.servers.<nama>]`. Server stdio
+berjalan di sandbox. Jalankan `loom mcp test <server>` untuk menguji koneksi dan melihat
+daftar tool. [Konfigurasi dan OAuth](CONFIGURATION.md#tes-koneksi-dan-oauth)
 
 ## Custom tool
 

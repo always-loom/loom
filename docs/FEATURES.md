@@ -36,9 +36,9 @@
 - Ambil teks HTTPS publik dengan `web_fetch` dan cari lewat Brave atau Firecrawl dengan `web_search` di `crates/tools/src`
 - Daftar tugas selama sesi aktif: `crates/tools/src/todo.rs`
 - Ekstraksi teks lampiran di workspace atau dari file eksternal yang disetujui: `crates/tools/src/read_media.rs`
-- ACP/IDE: `loom acp`, `crates/acp`
+- ACP/IDE memakai `loom acp` dan `crates/acp`, termasuk form pertanyaan pada klien yang mendukungnya.
 - Mode server Axum/WebSocket: `frontends/server`
-- Gateway Telegram/Discord: `frontends/gateway`, mode Plan
+- Gateway Telegram/Discord memakai `frontends/gateway`, sesi Plan, dan tanggapan `/answer`.
 - Git workflow: crates/git
 - Secret scan, audit log, batas biaya: crates/security
 - Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
@@ -52,7 +52,7 @@
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
-- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`, `oauth`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`; OAuth interaktif via `loom mcp login/logout` dan kredensial di `<LOOM_HOME>/mcp-oauth`
+- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`, `oauth`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`; `loom mcp test` untuk handshake dan daftar tool. OAuth client terdaftar memakai keyring OS.
 - Skills `SKILL.md` (frontmatter, indeks global/proyek, muat on-demand): crates/skills, tool `skill`, bagian `# Skills` di prompt, `loom skills list/load`
 - Custom tool dari `[[tools]]` (command argv + subset JSON Schema): crates/custom_tools, `CoreBuilder::tool_registry`, `loom tools list`
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)

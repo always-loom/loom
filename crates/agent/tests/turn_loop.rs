@@ -1422,6 +1422,123 @@ async fn direct_tool_call_unknown_tool_is_a_failed_output() {
 }
 
 #[tokio::test]
+async fn gateway_plan_can_ask_a_question_without_enabling_write_tools() {
+    let workspace = TestDir::new();
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call(
+            "ask_question",
+            "choice",
+            r#"{"question":"Choose a greeting","options":["Hi","Hello"]}"#,
+        ),
+        vec![
+            StreamEvent::TextDelta {
+                text: "Use the selected greeting.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let guard = Arc::new(TestGuard::default());
+    let agent = runner(
+        provider,
+        shared_store(workspace.path()),
+        workspace.path(),
+        AgentMode::PlanOnly,
+        guard.clone(),
+        ToolRegistry::new(),
+    )
+    .with_plan_questions();
+    let session = spawn_session(Arc::new(agent));
+    let mut events = session.subscribe();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        session
+            .submit(Op::UserInput(UserInput::text("Plan the greeting.")))
+            .await
+            .unwrap();
+        let event = next_event(&mut events, |event| {
+            matches!(event, Event::QuestionRequested { .. })
+        })
+        .await;
+        let Event::QuestionRequested { call_id, .. } = event else {
+            unreachable!()
+        };
+        session
+            .submit(Op::QuestionResponse {
+                call_id,
+                answer: Some("Hi".into()),
+            })
+            .await
+            .unwrap();
+        let event = next_event(&mut events, |event| {
+            matches!(event, Event::TurnFinished { .. })
+        })
+        .await;
+        assert!(matches!(
+            event,
+            Event::TurnFinished {
+                reason: FinishReason::Completed,
+                ..
+            }
+        ));
+    })
+    .await
+    .unwrap();
+    let requests = guard.requests.lock().unwrap();
+    let planning = requests
+        .iter()
+        .filter(|request| !request.tools.is_empty())
+        .collect::<Vec<_>>();
+    assert_eq!(planning.len(), 2);
+    assert!(planning
+        .iter()
+        .all(|request| request.tools.len() == 1 && request.tools[0].name == "ask_question"));
+    assert!(planning[1].messages.iter().flat_map(|message| &message.content).any(|block|
+        matches!(block, ContentBlock::ToolResult { content, .. } if content == "User answered: Hi")));
+}
+
+#[tokio::test]
+async fn gateway_plan_rejects_an_unadvertised_write() {
+    let workspace = TestDir::new();
+    let provider = Arc::new(MockProvider::with_responses([tool_call(
+        "write",
+        "write-1",
+        r#"{"path":"unexpected.txt","content":"test"}"#,
+    )]));
+    let mut tools = ToolRegistry::new();
+    tools.register(WriteTool).unwrap();
+    let agent = runner(
+        provider,
+        shared_store(workspace.path()),
+        workspace.path(),
+        AgentMode::PlanOnly,
+        Arc::new(TestGuard::default()),
+        tools,
+    )
+    .with_plan_questions();
+    let session = spawn_session(Arc::new(agent));
+    let mut events = session.subscribe();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        session
+            .submit(Op::UserInput(UserInput::text("Give a plan.")))
+            .await
+            .unwrap();
+        let finished = next_event(&mut events, |event| {
+            matches!(event, Event::TurnFinished { .. })
+        })
+        .await;
+        assert!(matches!(
+            finished,
+            Event::TurnFinished {
+                reason: FinishReason::Failed,
+                ..
+            }
+        ));
+    })
+    .await
+    .unwrap();
+    assert!(!workspace.path().join("unexpected.txt").exists());
+}
+
+#[tokio::test]
 async fn decision_modes_control_questions_and_workspace_edits() {
     use loom_agent::DecisionMode;
     use loom_protocol::op::EXTERNAL_FILE_APPROVAL;

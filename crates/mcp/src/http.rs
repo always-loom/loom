@@ -65,7 +65,13 @@ impl McpConnector for HttpConnector {
                 _ = cancel.cancelled() => Err(LoomError::Cancelled),
                 result = McpClient::connect_http(name, transport) => result,
             };
-            return redact_connection(name, config, result);
+            return redact_connection(name, config, result)
+                .map(|client| client.with_authentication("OAuth"));
+        }
+        if config.oauth_client_id.is_some() {
+            return Err(LoomError::Config(format!(
+                "MCP OAuth credentials for '{name}' are unavailable. Unlock the OS keyring or run loom mcp login {name}."
+            )));
         }
         let transport =
             StreamableHttpClientTransport::<reqwest::Client>::from_config(transport_config);
@@ -73,7 +79,14 @@ impl McpConnector for HttpConnector {
             _ = cancel.cancelled() => Err(LoomError::Cancelled),
             result = McpClient::connect_http(name, transport) => result,
         };
-        redact_connection(name, config, result)
+        let auth = if !uses_oauth(config) {
+            "configured HTTP credentials"
+        } else if !config.headers.is_empty() {
+            "configured HTTP headers"
+        } else {
+            "anonymous HTTP"
+        };
+        redact_connection(name, config, result).map(|client| client.with_authentication(auth))
     }
 }
 
@@ -114,7 +127,8 @@ async fn authorized_transport(
     if !uses_oauth(config) {
         return None;
     }
-    let store = crate::oauth::OAuthStore::new(root, name, url);
+    let store = crate::oauth::OAuthStore::new(root, name, url)
+        .with_registered_client(config.oauth_client_id.as_deref());
     if !store.has_credentials().await {
         return None;
     }

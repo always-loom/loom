@@ -773,26 +773,40 @@ impl Core {
 
     /// Create a new session and store its metadata before accepting input.
     pub async fn new_session(&self, title: Option<String>) -> Result<CoreSession> {
-        self.new_session_with_mode(title, AgentMode::Build).await
+        self.new_session_with_mode(title, AgentMode::Build, false)
+            .await
     }
 
     pub async fn new_plan_session(&self) -> Result<CoreSession> {
-        self.new_session_with_mode(None, AgentMode::Plan).await
+        self.new_session_with_mode(None, AgentMode::Plan, false)
+            .await
     }
 
     /// Create a planning session that completes without transitioning to Build.
     pub async fn new_plan_only_session(&self) -> Result<CoreSession> {
-        self.new_session_with_mode(None, AgentMode::PlanOnly).await
+        self.new_session_with_mode(None, AgentMode::PlanOnly, false)
+            .await
+    }
+
+    pub async fn new_gateway_session(&self) -> Result<CoreSession> {
+        self.new_session_with_mode(None, AgentMode::PlanOnly, true)
+            .await
     }
 
     async fn new_session_with_mode(
         &self,
         title: Option<String>,
         mode: AgentMode,
+        plan_questions: bool,
     ) -> Result<CoreSession> {
         let session_id = next_session_id()?;
         let route = self.router.default_route().clone();
         let runner = self.session_runner(&session_id, &route, mode)?;
+        let runner = if plan_questions {
+            runner.with_plan_questions()
+        } else {
+            runner
+        };
 
         let cwd = self.workspace_root.to_string_lossy().into_owned();
         let model_id = route.model.id.clone();
@@ -1644,6 +1658,46 @@ impl CoreBuilder {
     }
 
     /// Look up an MCP server configuration by name for commands such as login.
+    pub fn describe_mcp_test(&self, server: &str) -> Result<String> {
+        let config = self
+            .mcp_server(server)
+            .filter(|config| config.enabled)
+            .ok_or_else(|| {
+                LoomError::Config(format!("MCP server '{server}' is missing or disabled"))
+            })?;
+        loom_mcp::describe_server(config, &self.workspace_root, Os::current())
+    }
+
+    pub async fn test_mcp_connection(
+        &self,
+        server: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(&'static str, Vec<String>)> {
+        use loom_mcp::McpConnector;
+        let config = self
+            .mcp_server(server)
+            .filter(|config| config.enabled)
+            .ok_or_else(|| {
+                LoomError::Config(format!("MCP server '{server}' is missing or disabled"))
+            })?;
+        let connector = loom_mcp::DefaultConnector::new(
+            Os::current(),
+            self.data_home.as_ref().map(|home| home.join("mcp-oauth")),
+        );
+        let client = tokio::select! {
+            _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+            result = tokio::time::timeout(std::time::Duration::from_secs(30), connector.connect(
+                server, config, &self.workspace_root, self.sandbox_policy, cancel,
+            )) => result.map_err(|_| LoomError::Network("MCP handshake timed out".into()))??,
+        };
+        let tools = client
+            .definitions()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        Ok((client.authentication(), tools))
+    }
+
     pub fn mcp_server(&self, name: &str) -> Option<&loom_config::McpServerConfig> {
         self.config.mcp.servers.get(name)
     }

@@ -39,6 +39,7 @@ pub struct OAuthStore {
     root: PathBuf,
     server: String,
     url: String,
+    client_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,7 +60,32 @@ impl OAuthStore {
             root: root.into(),
             server: server.into(),
             url: url.into(),
+            client_id: None,
         }
+    }
+
+    pub fn with_registered_client(mut self, client_id: Option<&str>) -> Self {
+        self.client_id = client_id.map(str::to_owned);
+        self
+    }
+
+    fn keyring_account(&self) -> Option<String> {
+        self.client_id.as_ref().map(|_| {
+            format!(
+                "mcp-oauth:{}:{}",
+                self.root.display(),
+                encode_name(&self.server)
+            )
+        })
+    }
+
+    pub async fn remove_registered_credentials(&self) -> Result<()> {
+        if let Some(account) = self.keyring_account() {
+            tokio::task::spawn_blocking(move || loom_auth::keyring::remove(&account))
+                .await
+                .map_err(|_| LoomError::Internal("keyring worker stopped".into()))??;
+        }
+        Ok(())
     }
 
     /// Credential file path with the server name hex-encoded for portability.
@@ -106,10 +132,19 @@ impl OAuthStore {
     }
 
     async fn read_credentials(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
-        let raw = match fs::read(self.file_path()) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(AuthError::CredentialStoreError(error.to_string())),
+        let raw = if let Some(account) = self.keyring_account() {
+            let value = tokio::task::spawn_blocking(move || loom_auth::keyring::load(&account))
+                .await
+                .map_err(store_error)?
+                .map_err(store_error)?;
+            let Some(value) = value else { return Ok(None) };
+            value.into_bytes()
+        } else {
+            match fs::read(self.file_path()) {
+                Ok(raw) => raw,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(AuthError::CredentialStoreError(error.to_string())),
+            }
         };
         let stored: StoredFile = match serde_json::from_slice(&raw) {
             Ok(stored) => stored,
@@ -117,7 +152,13 @@ impl OAuthStore {
             // keep their contents out of error messages.
             Err(_) => return Ok(None),
         };
-        if stored.version != STORE_VERSION || stored.url != self.url {
+        if stored.version != STORE_VERSION
+            || stored.url != self.url
+            || self
+                .client_id
+                .as_ref()
+                .is_some_and(|id| id != &stored.credentials.client_id)
+        {
             return Ok(None);
         }
         Ok(Some(stored.credentials))
@@ -140,6 +181,15 @@ impl OAuthStore {
             url: self.url.clone(),
             credentials,
         };
+        if let Some(account) = self.keyring_account() {
+            let payload = serde_json::to_string(&file).map_err(store_error)?;
+            return tokio::task::spawn_blocking(move || {
+                loom_auth::keyring::store(&account, payload, None)
+            })
+            .await
+            .map_err(store_error)?
+            .map_err(store_error);
+        }
         let payload = serde_json::to_vec(&file)
             .map_err(|error| AuthError::CredentialStoreError(error.to_string()))?;
         let temp = self.root.join(format!(
@@ -172,6 +222,12 @@ impl OAuthStore {
     }
 
     async fn remove_credentials(&self) -> std::result::Result<(), AuthError> {
+        if self.client_id.is_some() {
+            return self
+                .remove_registered_credentials()
+                .await
+                .map_err(store_error);
+        }
         match fs::remove_file(self.file_path()) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -247,6 +303,8 @@ impl OAuthStore {
 pub struct LoginTarget {
     pub server: String,
     pub url: String,
+    pub client_id: Option<String>,
+    pub callback_port: Option<u16>,
 }
 
 /// Validate configuration before opening the browser.
@@ -286,6 +344,8 @@ pub fn prepare_login(server: &str, config: &McpServerConfig) -> Result<LoginTarg
     Ok(LoginTarget {
         server: server.to_string(),
         url: url.to_string(),
+        client_id: config.oauth_client_id.clone(),
+        callback_port: config.oauth_callback_port,
     })
 }
 
@@ -296,6 +356,10 @@ fn is_loopback(url: &Url) -> bool {
         Some(Host::Domain(domain)) => domain == "localhost" || domain.ends_with(".localhost"),
         None => false,
     }
+}
+
+fn store_error(error: impl std::fmt::Display) -> AuthError {
+    AuthError::CredentialStoreError(error.to_string())
 }
 
 fn encode_name(name: &str) -> String {
@@ -311,11 +375,17 @@ pub struct CallbackListener {
 impl CallbackListener {
     /// Bind an ephemeral loopback port and build its redirect URI.
     pub async fn bind() -> Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
-            LoomError::Internal(format!(
-                "failed to bind the OAuth callback listener: {error}"
-            ))
-        })?;
+        Self::bind_on(0).await
+    }
+
+    pub async fn bind_on(port: u16) -> Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|error| {
+                LoomError::Internal(format!(
+                    "failed to bind the OAuth callback listener: {error}"
+                ))
+            })?;
         let port = listener
             .local_addr()
             .map_err(|error| {
@@ -430,7 +500,13 @@ pub async fn begin_login(
     store: OAuthStore,
     redirect_uri: String,
 ) -> Result<PendingLogin> {
-    begin_login_with_client(target, store, redirect_uri, None).await
+    begin_login_with_client(
+        target,
+        store.with_registered_client(target.client_id.as_deref()),
+        redirect_uri,
+        None,
+    )
+    .await
 }
 
 pub(crate) async fn begin_login_with_client(
@@ -449,10 +525,12 @@ pub(crate) async fn begin_login_with_client(
         manager.set_credential_store(store.clone());
     }
 
+    let mut request = AuthorizationRequest::new(redirect_uri.clone()).with_client_name("Loom");
+    if let Some(client_id) = &target.client_id {
+        request = request.with_preregistered_client(client_id);
+    }
     state
-        .start_authorization(
-            AuthorizationRequest::new(redirect_uri.clone()).with_client_name("Loom"),
-        )
+        .start_authorization(request)
         .await
         .map_err(|error| auth_error(&target.server, error))?;
 
@@ -829,11 +907,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registered_client_is_used_with_pkce_without_a_registration_endpoint() {
+        struct NoRegistration;
+        impl OAuthHttpClient for NoRegistration {
+            fn execute(&self, request: OAuthHttpRequest) -> OAuthHttpClientFuture<'_> {
+                Box::pin(async move {
+                    let uri = request.request.uri().to_string();
+                    assert!(!uri.ends_with("/register"));
+                    Ok(FakeOAuthClient::response(&uri))
+                })
+            }
+        }
+        let temp = TempDir::new();
+        let target = LoginTarget {
+            server: "remote".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            client_id: Some("pre-registered".into()),
+            callback_port: Some(41237),
+        };
+        let store = OAuthStore::new(temp.path(), "remote", &target.url);
+        let pending = begin_login_with_client(
+            &target,
+            store,
+            "http://127.0.0.1:41237/callback".into(),
+            Some(std::sync::Arc::new(NoRegistration)),
+        )
+        .await
+        .unwrap();
+        let url = Url::parse(pending.auth_url()).unwrap();
+        let params = url
+            .query_pairs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(params.get("client_id").unwrap(), "pre-registered");
+        assert_eq!(params.get("code_challenge_method").unwrap(), "S256");
+    }
+
+    #[tokio::test]
     async fn begin_and_complete_store_tokens() {
         let temp = TempDir::new();
         let target = LoginTarget {
             server: "github".into(),
             url: "https://mcp.example.com/mcp".into(),
+            client_id: None,
+            callback_port: None,
         };
         let store = OAuthStore::new(temp.path(), "github", &target.url);
         let check = store.clone();
@@ -868,6 +984,8 @@ mod tests {
         let target = LoginTarget {
             server: "github".into(),
             url: "https://mcp.example.com/mcp".into(),
+            client_id: None,
+            callback_port: None,
         };
         let store = OAuthStore::new(temp.path(), "github", &target.url);
         let check = store.clone();
