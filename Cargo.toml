@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "frontends/*"]
 
 [workspace.package]
-version = "0.0.0-beta.1"
+version = "0.0.0-beta.2"
 edition = "2021"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -58,6 +58,8 @@ calamine = "0.39"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 quick-xml = "0.42"
 csv = "1"
+pulldown-cmark = "0.13.6"
+serde-yaml-rust2 = "0.5.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 unicode-width = "0.2"
 unicode-segmentation = "1.13"
