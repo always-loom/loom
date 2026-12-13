@@ -27,7 +27,7 @@ message() {
         unavailable) en='Release could not be downloaded. It may not be published yet. Check Releases, the version, and your HTTPS proxy.'; id='Rilis gagal diunduh atau belum tersedia. Periksa halaman Releases, versi, dan proxy HTTPS.' ;;
         checksum) en='Release checksum is missing, ambiguous, or incorrect. Download again from GitHub Releases.'; id='Checksum rilis hilang, ambigu, atau salah. Unduh ulang dari GitHub Releases.' ;;
         tools) en='Install curl or GNU wget and a SHA-256 tool (sha256sum or shasum), then retry.'; id='Pasang curl atau GNU wget serta sha256sum atau shasum, lalu coba lagi.' ;;
-        archive) en='Cannot extract the release. Check the archive and install tar or unzip.'; id='Arsip gagal diekstrak. Periksa arsip dan pasang tar atau unzip.' ;;
+        archive) en='Cannot extract the release. Check the archive and install unzip or Python 3 for Windows targets, or tar for Unix targets.'; id='Arsip gagal diekstrak. Pasang unzip atau Python 3 untuk target Windows, atau tar untuk target Unix.' ;;
         write) en='Cannot write or remove files. Check the directory permissions and close running Loom processes.'; id='Berkas gagal ditulis atau dihapus. Periksa izin direktori dan tutup proses Loom.' ;;
         invalid_bin) en='The release binary could not report its expected version. Check the target and download again.'; id='Binary gagal melaporkan versi yang diharapkan. Periksa target lalu unduh ulang.' ;;
         manual_path) en='Add this directory to your PATH manually'; id='Tambahkan direktori ini ke PATH secara manual' ;;
@@ -364,8 +364,11 @@ install_binary() {
     if [ "$extension" = zip ]; then
         if command -v unzip >/dev/null 2>&1; then
             unzip -p "$temp/$asset" "$binary" >"$staged" || die 1 archive
+        elif command -v python3 >/dev/null 2>&1; then
+            python3 -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))' \
+                "$temp/$asset" "$binary" >"$staged" || die 1 archive
         else
-            tar -xOf "$temp/$asset" "$binary" >"$staged" || die 1 archive
+            die 1 archive
         fi
         # Win32 requires the executable suffix, including for staged validation.
         mv -f "$staged" "$staged.exe" || die 1 write
