@@ -3,6 +3,28 @@
 Terakhir diperbarui: 13 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
+## Snapshot terverifikasi
+
+- Implementasi fitur 1–15 tersimpan sampai commit lokal `1580ef9`.
+  `origin/main` terakhir yang diverifikasi berada pada `6227ff0` untuk batch 10–12.
+- Binary debug lokal `.bin/loom`, yang dipanggil melalui `~/.local/bin/loom`,
+  melaporkan commit `1580ef92f441db94b9516c2dace6fcae5bea3734`.
+- `just check` pada checkout terpisah untuk commit tersebut lulus di Linux dengan
+  **668 tes lulus dan 4 dilewati**. Format dan Clippy dengan `-D warnings` lulus.
+- Empat tes `live_evals` dilewati secara bawaan karena memerlukan endpoint model
+  dan `LOOM_EVAL_API_KEY`: `eval_openai_discovery_and_tool_calling`, `eval_compaction`,
+  `eval_fallback_to_live_model`, dan `eval_anthropic_proxy`.
+- `just platforms` lulus dari Linux untuk Windows GNU, macOS ARM64, dan macOS x86_64
+  pada crate yang dicakup skrip. Uji runtime native Windows/macOS untuk perubahan
+  terbaru masih menunggu, termasuk filesystem dan jaringan AppContainer.
+- Build debug lokal dan smoke test CLI marketplace preview serta approval lulus.
+  Rust minimum yang dideklarasikan sekarang **1.90**. Tes minimum Rust 1.90 belum dijalankan.
+
+Workspace juga memuat perubahan lokal lain. Angka verifikasi di atas berlaku untuk
+checkout commit `1580ef9`. Bagian perkembangan historis di bawah menyimpan hasil
+pengujian per tahap. Dokumen di `docs/audit/` merekam snapshot audit bertanggal,
+sedangkan `docs/superpowers/` memuat rencana dan desain saat ditulis.
+
 `loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`,
 `loom config --schema`, `loom export`, `loom resume --search`, `loom diff`, `loom usage`,
 serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`, `/cost`,
@@ -10,15 +32,13 @@ serta perintah TUI `/provider`, `/model → Add model…`, `/compact`, `/usage`,
 paginasi, dan mendukung `custom-anthropic`. Judul sesi otomatis diisi dari pesan pertama;
 `evals/` sudah lulus terhadap 9router lokal (`nous/upstage/solar-mini4:free`).
 Model yang baru ditambahkan memakai `supports_tools = true` secara default; discovery provider tidak lagi mematikan tool secara otomatis.
+TUI `/provider` menampilkan provider tersimpan dan model hasil discovery. `/model` serta `/models` mengelompokkan model menurut provider dan menyediakan `Add provider…`. Setup provider custom meminta nama, endpoint, API key, lalu pilihan model. `Space` memilih banyak model; `Enter` tanpa pilihan menambahkan semua model hasil discovery. Satu batch disimpan lewat satu perubahan config. Benturan ID model antarprovider memakai prefiks provider lokal (`provider::model`); request API tetap memakai ID model asli.
 
 TUI meminta verifikasi sebelum `/cd`, `/dir`, atau `/workspace` membuka tujuan baru.
 Lampiran clipboard, mention `@path` absolut, dan tool baca meminta izin untuk file di luar
 workspace. Dialog menawarkan izin sekali, trust persisten per path, dan penolakan.
-Commit `5476f3b` di `origin/main` lulus `just check` di Linux dengan 641 tes lulus dan empat dilewati.
-Binary debug lokal melaporkan hash commit yang sama melalui `--version`.
-Verifikasi native macOS dan Windows masih menunggu.
-Perbaikan lokal mengenali path absolut pada awal pertanyaan dan mengubah path file hasil
-paste menjadi mention. Picker command meneruskan argumen `/cd`, `/dir`, dan `/workspace`
+Path absolut pada awal pertanyaan dikenali dan path file hasil
+paste diubah menjadi mention. Picker command meneruskan argumen `/cd`, `/dir`, dan `/workspace`
 ke dialog tujuan. Uji terminal Linux mencakup dialog baca dan navigasi.
 TUI menyediakan `/permissions` untuk memilih mode keputusan sesi. Mode otomatis
 melewati pertanyaan pilihan, dengan opsi tambahan untuk menyetujui edit workspace
@@ -36,7 +56,7 @@ yang lolos kebijakan izin.
 
 ## Perbaikan major audit deployment
 
-- Resolver Cargo 3 menjaga preferensi MSRV Rust 1.89. Lockfile memakai
+- Resolver Cargo 3 menjaga preferensi MSRV yang dideklarasikan, sekarang Rust 1.90. Lockfile memakai
   `notify-types 2.2.0` bersama `notify 8.2.2`.
 - Batch hasil tool disimpan secara atomik. Riwayat lama dengan hasil yang
   hilang dilengkapi saat membentuk request provider.
@@ -78,6 +98,9 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 
 ## Sudah diimplementasi (dengan tes)
 
+Jumlah tes per area mencatat tahap pengembangan masing-masing. Total verifikasi
+terbaru tercantum pada bagian Snapshot terverifikasi.
+
 | Area | Lokasi | Isi | Tes |
 |---|---|---|---|
 | Tipe bersama | `crates/protocol` | `Op`, `Event`, `Approval`, `TokenUsage`, `LoomError`, `Message` berbasis content blocks, `ChatRequest`, `StreamEvent`, `RunTool`/`StartMcp`/`ToolOutput`/`McpStartFinished` | 4 |
@@ -101,7 +124,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Agent loop | `crates/agent` | `TurnRunner` provider→tool→hasil, event, pembatalan, usage, build/plan, approval plan/tool, compaction persisten, lazy start dan dispatch tool MCP pada Build; pemanggilan tool langsung dan start MCP lewat picker; request provider wajib melewati outbound guard; hook `before_tool` deny, `after_tool` hasil, `on_message`/`session_start` | 21 |
 | Subagent paralel | `crates/agent/src/{parallel,subagent}.rs`, `crates/tools/src/task.rs` | helper concurrency terbatas dan order-preserving, `SubagentManager`/`SubagentSpec`/`SubagentResult`, sesi terpisah, build/plan, worktree git opsional (detached, auto-bersih, path bila `keep_worktrees`), tool `task` dengan alias `tasks`/`parallel`/`subagents` dan `max_concurrency`, `AgentRunner::with_subagent_config` | 7 |
 | MCP | `crates/mcp` | klien rmcp stdio + Streamable HTTP (tools/prompts/resources), konektor subprocess di bawah sandbox dan client HTTP in-process, dispatcher `DefaultConnector`, approval, manager siklus hidup/status, penamaan tool 64 karakter, render hasil terbatas, OAuth interaktif (store, listener loopback, login/logout, refresh) | 51 |
-| Skills | `crates/skills` | frontmatter `SKILL.md` (subset YAML), indeks global/proyek dengan precedence proyek, warning skill rusak, muat isi on-demand, tool `skill`, `loom skills list/load`, batas nonaktif dan ukuran | 14 |
+| Skills | `crates/skills` | frontmatter `SKILL.md` (subset YAML), 90 skill bawaan beserta aset, indeks global/proyek/plugin dengan precedence custom, warning skill rusak, muat isi on-demand, tool `skill`, `loom skills list/load`, batas nonaktif dan ukuran | 15 |
 | Custom tools | `crates/custom_tools` | parser `shlex` + validator subset JSON Schema, substitusi placeholder, runner dengan permission/sandbox/timeout/output/pembatalan, `CoreBuilder::tool_registry`, `loom tools list` | 20 |
 | Hooks | `crates/hooks` | payload event (`session_start`, `before_tool`, `after_tool`, `on_message`), matcher glob/`|`, runner shell dengan process group, batas output, timeout, deny `before_tool`, pelaporan kegagalan; `CoreHookObserver` di core | 10 |
 | Custom commands | `crates/commands` | frontmatter `description`/`argument-hint`, indeks global/proyek dengan precedence, ekspansi `$ARGUMENTS`/`$1`–`$9`/`$0`, `Core::resolve_input`, varian `InputCommand::Tool`/`Skill`, `loom commands list/load` | 8 |
@@ -124,7 +147,7 @@ stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 | Infrastruktur | `.circleci/config.yml`, `.circleci/test-suites.yml`, `.github/workflows/ci.yml`, `justfile`, `scripts/` | CircleCI Linux, macOS, dan Windows, serta cek kompilasi lintas target | — |
 | Dokumentasi lintas OS | `docs/PLATFORMS.md`, `docs/KEYBINDINGS.md` | desain dan panduan uji lintas OS | — |
 
-Total: **480 tes** lulus di Linux setelah penambahan input stdin dan pintasan kirim prompt TUI.
+Pada tahap penambahan input stdin dan pintasan kirim prompt TUI, **480 tes** lulus di Linux.
 `just check` (fmt, clippy `-D warnings`, dan tes workspace) lulus dengan Rust 1.100.1.
 Security menambah sembilan tes untuk konfigurasi, pemindaian kredensial, audit paralel,
 penolakan tool saat audit gagal, dan pembatasan biaya pada resume, subagent, serta fallback.
@@ -163,8 +186,9 @@ subagent memakai tool `task` lagi, dan memperbaiki override worktree per-task ag
 tidak tertimpa `worktree: true` level batch. Test `interrupt_cancels_provider_stream` sebelumnya
 menggantung karena `WaitingProvider` mendeklarasikan capabilitas text-only padahal `AgentRunner`
 selalu menambahkan tool `task`; capabilitas `WaitingProvider` kini mencakup tools, sehingga tes
-lulus dalam ~0,01 detik. Belum ada tes end-to-end multi-turn untuk subagent sungguhan; worktree
-hanya diverifikasi pada level pemanggilan tool, bukan eksekusi provider.
+lulus dalam ~0,01 detik. Batch 13 menambah tes alur tool `task` pada turn induk dengan
+provider mock dan event progres anak. Pengujian subagent dengan provider live dan
+worktree masih menunggu.
 MCP 3.1a menambah 22 tes `loom-mcp`, 5 tes resolver platform, 4 tes config, 1 tes policy tool,
 4 tes integrasi agent, dan 3 tes core; total bertambah 39 dari 248. MCP 3.1b menambah 21 tes:
 9 tes config (URL/header/token/redaksi), 11 tes `loom-mcp` (transport HTTP, dispatcher, timeout start),
@@ -186,6 +210,17 @@ file sungguhan dengan provider mock dan approval runtime.
 
 ## Modul yang dilengkapi
 
+Kompatibilitas Hermes mendukung 17 dari target awal 22 nama: 11 alias registry (`read_file`,
+`write_file`, `patch`, `search_files`, `execute_code`, `terminal`, `clarify`, `skills_list`,
+`skill_view`, `todo_list`, `web_extract`), alias agent `delegate_task`, `session_search` FTS5,
+`vision_analyze`, `cronjob_manage`, serta tool native `memory` dan `web_search` bila terkonfigurasi. Alias registry
+tetap melewati permission, approval, dan sandbox Loom. `vision_analyze` membaca gambar dalam
+workspace lalu memanggil model vision aktif; URL eksternal dan crop belum didukung. `cronjob_manage`
+menyimpan ekspresi lima kolom UTC dalam `.loom/cron/jobs.json`, meminta approval shell saat job dibuat,
+dan menjalankan command lewat sandbox selama proses Loom hidup. Job aktif dilanjutkan saat Loom dibuka
+kembali; scheduler berhenti saat proses Loom ditutup. Lima nama target lain masih memerlukan backend browser, desktop, video,
+terminal persisten, atau layanan eksternal. Sekarang `terminal_session` memberi start/read/write/stop/list untuk proses persisten; tiap start/input memakai approval dan SandboxLaunch serta session ID terikat ke workspace. `loom mcp preset browser` memakai Microsoft Playwright pada commit `a01a6ab31664b05cae989d2037fa3aa373002f46`; `loom mcp preset media` memakai remote ElevenLabs MCP dan OAuth. Preset hanya menulis konfigurasi; start MCP tetap meminta approval. Desktop masih ditahan karena tool kontrol GUI perlu kapabilitas layar/input yang tidak tersedia di sandbox workspace. Lihat ROADMAP 3.7.
+
 Sesi Antigravity yang terputus dilanjutkan: tool `ask_question` kini mengirim
 pertanyaan pilihan ganda melalui runtime ke dialog TUI. Pengguna dapat memilih
 opsi, mengetik jawaban sendiri, atau membatalkan pertanyaan. Jalur TUI ini
@@ -200,6 +235,10 @@ setelah validasi, dan picker Core kini mencantumkan tool `task`.
 Adapter Gemini dan Ollama terhubung ke router. Tool `todo`, `read_media`, `web_fetch`,
 dan `web_search` terdaftar melalui Core. CLI menyediakan `loom setup`, `loom resume`,
 dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
+Tool workspace juga menyediakan `analyze_data_stats` untuk statistik CSV,
+`read_config` untuk YAML/TOML/JSON, dan `parse_markdown` untuk ekstraksi teks Markdown.
+Tool baca meminta izin sebelum membuka path absolut di luar workspace. Tool edit dan patch tetap
+dibatasi ke workspace aktif.
 
 ## Celah yang sudah diketahui
 
@@ -252,8 +291,9 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
   `mcpServers` dengan field command/args/env/cwd atau type/url/headers; field klien lain ditolak.
 - Server MCP dijalankan lazy hanya pada mode Build, dengan approval sekali dan tanpa retry otomatis; `loom doctor`
   memeriksa command/cwd atau URL/header/keberadaan token, bukan handshake protokol.
-- Skill 3.2 hanya membaca direktori lokal global/proyek; tidak ada skill plugin/marketplace, URL jarak jauh,
-  atau install otomatis. Skill dapat dipanggil dari TUI lewat `/nama-skill` atau `@skill:nama`. Skill proyek dianggap
+- Skill dimuat dari direktori global, proyek, serta plugin terpasang. Plugin dapat
+  dipasang lewat katalog lokal atau marketplace Git dengan pin commit. Skill dapat dipanggil
+  dari TUI lewat `/nama-skill` atau `@skill:nama`. Skill proyek dianggap
   instruksi pengguna dan tetap perlu ditinjau bila berasal dari repo pihak ketiga. Skill rusak dilewati sebagai warning
   (tidak menggagalkan sesi); `disable-model-invocation`
   menyembunyikan skill dari model/tool tetapi masih muncul di `loom skills list`.
@@ -264,7 +304,7 @@ dan `loom update`. Operasi clipboard TUI memakai modul `clipboard_bridge`.
 - Scanner security memeriksa pola kredensial, nilai yang diketahui dari konfigurasi, dan teks mentah yang terlihat pada lampiran.
   Hasil tool masih dapat tersimpan di riwayat lokal ketika request disaring. Batas biaya menggunakan perkiraan
   dan cadangan untuk usage yang belum dilaporkan.
-- `loom doctor` melaporkan sandbox platform yang dipilih, tetapi kernel/launcher sandbox baru benar-benar diuji saat tool shell berjalan.
+- `loom doctor` melaporkan backend sandbox dan menjalankan probe AppContainer pada Windows. Penerapan kebijakan pada setiap proses tetap diperiksa saat launcher dijalankan.
 - Compaction sudah memanggil provider melalui outbound guard, mempertahankan pasangan tool call/result, dan
   mengganti riwayat secara atomik; estimasi token tetap heuristik.
 - macOS memakai Seatbelt melalui `sandbox-exec` yang deprecated. Windows memakai AppContainer dan Job Object serta tetap meminta approval shell.

@@ -36,12 +36,15 @@ Aturan:
 - `provider/fallback` memilih rute cadangan yang dikonfigurasi untuk setiap request. `agent` memberikan
   guard outbound, mencatat penggunaan berdasarkan model yang merespons, dan memancarkan
   `Event::ProviderFallback` untuk frontend.
-- `provider/discovery` hanya membaca endpoint daftar model bergaya `GET /models`, tidak menyimpan state,
-  dan membaca satu halaman (1000 entri).
+- `provider/discovery` mengambil daftar serta metadata model sesuai protokol provider.
+  Discovery mengikuti paginasi hingga sepuluh halaman dan menyediakan metadata kemampuan untuk picker model.
 - `config/update` merencanakan perubahan TOML secara in-memory dengan `toml_edit`, memvalidasi lewat
   `ConfigLoader::load_with_overrides`, lalu menulis secara atomik (`write_atomic`).
 - `Core::add_provider` dan `Core::add_model_from_provider` memuat ulang config dan `ModelRouter` di
   memori; komponen lain (tools, MCP, hooks) tidak dirakit ulang.
+- Setup TUI dapat menulis beberapa model sekaligus lewat satu perubahan config. Model yang ID
+  remotenya sudah dimiliki provider lain memakai ID lokal `provider::model`; request ke adapter
+  tetap memakai ID remote tanpa prefiks. Picker model mengurutkan dan menampilkan nama provider.
 - Deteksi model di TUI berjalan di `tokio::spawn` dan mengirim hasilnya lewat channel dengan `request_id`;
   hasil dari permintaan yang sudah usang diabaikan.
 - `security` menjalankan pemindaian request dan menyediakan audit tool berbasis metadata.
@@ -75,3 +78,16 @@ Kontrak core <-> frontend (crate `runtime`):
   ke stream LLM, tool shell, dan subagent.
 - Approval: tool memanggil `ctx.approvals.request(...)`; frontend menjawab dengan
   `Op::ApprovalDecision`.
+- Pertanyaan pilihan memakai `Event::QuestionRequested` dan `Op::QuestionResponse`.
+  TUI, form ACP yang didukung IDE, serta jawaban Telegram/Discord meneruskan respons ke broker runtime.
+- `SubagentManager::for_turn` meneruskan ID, deskripsi singkat, status, dan nama tool anak
+  melalui `Event::SubagentProgress`. TUI memperbarui satu baris aktivitas per tugas dan exec
+  mengirim progres ke stderr atau event JSON.
+- `core::session_transfer` mengelola fork dan impor sesi, sedangkan `core::context_meter`
+  menghitung perkiraan konteks sebelum prompt dikirim. Pencarian simbol leksikal berada di
+  `workspace::symbol_search` dan review hunk memakai kontrak diff pada permission.
+- `installer::marketplace` memverifikasi blob katalog dan commit plugin dari sumber HTTPS
+  berpinned. `marketplace::MarketplaceIndex` menyimpan metadata asal katalog.
+- Launcher Windows di `sandbox::windows` menjalankan AppContainer melalui worker executable Loom.
+  `windows_stage` menyalin workspace ke staging privat dan memvalidasi perubahan sebelum ekspor.
+  Frontend memanggil entry point worker yang diekspor Core sebelum memproses argumen aplikasi.

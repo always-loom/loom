@@ -1,4 +1,7 @@
 # Peta fitur -> lokasi kode
+
+Fitur 1–15 tersedia sampai commit `1580ef9`. Snapshot verifikasi, binary lokal,
+serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-terverifikasi).
 - Checkpoint/undo: crates/checkpoint, tool checkpoint_tool, command /undo /rewind
 - Mode plan: crates/agent/modes.rs + plan_approval.rs
 - Subagent paralel dan progres per tugas pada TUI dan `loom exec`: `crates/agent/src/{subagent,parallel}.rs`, tool `task`, event `subagent_progress`.
@@ -27,7 +30,7 @@
 - Fork dan impor sesi memakai `crates/core/src/session_transfer.rs` dan transaksi SQLite di `crates/session`.
 - Picker `/permissions` dan mode keputusan sesi: `frontends/tui/src/{app,lib}.rs`, `crates/core/src/lib.rs`, dan `crates/agent/src/{definitions,loop}.rs`.
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
-- Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model → Add model…`): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
+- Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model`/`/models` → Add model…/Add provider…): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
 - Compaction manual & ringkasan pemakaian sesi (`/compact`, `/usage`, `/cost`): `crates/protocol/src/{op,event}.rs`, `crates/runtime/src/session.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, `frontends/tui/src/{app,lib}.rs`
 - Exec dengan argumen atau stdin dan keluaran JSON/stream-JSON: `frontends/exec`, dipakai oleh `loom exec` dan `loom-exec`
 - Pintasan kirim prompt TUI: `crates/config/src/keybinds.rs` dan `frontends/tui/src/keymap.rs`
@@ -36,6 +39,7 @@
 - Ambil teks HTTPS publik dengan `web_fetch` dan cari lewat Brave atau Firecrawl dengan `web_search` di `crates/tools/src`
 - Daftar tugas selama sesi aktif: `crates/tools/src/todo.rs`
 - Ekstraksi teks lampiran di workspace atau dari file eksternal yang disetujui: `crates/tools/src/read_media.rs`
+- Statistik CSV (maksimal 100.000 baris), baca YAML/TOML/JSON dengan pilihan section bertitik, dan ekstraksi teks Markdown: `crates/tools/src/{analyze_data_stats,read_config,parse_markdown}.rs`. File eksternal memerlukan approval.
 - ACP/IDE memakai `loom acp` dan `crates/acp`, termasuk form pertanyaan pada klien yang mendukungnya.
 - Mode server Axum/WebSocket: `frontends/server`
 - Gateway Telegram/Discord memakai `frontends/gateway`, sesi Plan, dan tanggapan `/answer`.
@@ -63,3 +67,5 @@
 - Permission/sandbox (policy, approval sesi, execpolicy, Landlock, Seatbelt, AppContainer Windows): crates/permission, crates/sandbox
 - Pratinjau dan instalasi marketplace Git dengan pin commit HTTPS: `frontends/cli/src/plugin_cmd.rs` dan `crates/installer/src/marketplace.rs`. [Langkah penggunaan](EXTENSIONS.md#marketplace-git-terverifikasi)
 - Cek kompilasi lintas target: scripts/check_platforms.sh (`just platforms`)
+
+- TUI provider multi-entry dan pemilihan banyak model: `frontends/tui/src/{provider_dialog,model_picker}.rs`; simpan batch atomik dan ID lokal unik per provider: `crates/core/src/provider_setup.rs`, `crates/models/src/catalog.rs`.

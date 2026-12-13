@@ -9,7 +9,7 @@ use crate::{
     keymap::{self, KeyAction},
     markdown_render::render_markdown,
     mentions,
-    model_picker::{ModelPickerAction, ModelPickerState, ADD_MODEL_ENTRY},
+    model_picker::{ModelPickerAction, ModelPickerState, ADD_MODEL_ENTRY, ADD_PROVIDER_ENTRY},
     paste::PasteBuffer,
     provider_dialog::{ProviderDialog, ProviderDialogAction},
     scroll::ScrollState,
@@ -119,6 +119,7 @@ pub enum AppAction {
     SwitchModel(String),
     SetDecisionMode(DecisionMode),
     AddModel,
+    AddProvider,
     Provider(ProviderDialogAction),
     ResumeSession(String),
     ForkSession(i64),
@@ -160,7 +161,10 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("paste-image", "Paste an image from the clipboard"),
     ("permissions", "Choose when the agent asks or continues"),
     ("plugins", "List installed plugins"),
-    ("provider", "Add a provider endpoint and detect its models"),
+    (
+        "provider",
+        "List providers, discover models, or add a provider",
+    ),
     ("resume", "Resume a saved session"),
     ("save-copy", "Copy the session transcript"),
     ("sessions", "List saved sessions"),
@@ -990,6 +994,8 @@ impl App {
                 self.model_picker = None;
                 if model == ADD_MODEL_ENTRY {
                     AppAction::AddModel
+                } else if model == ADD_PROVIDER_ENTRY {
+                    AppAction::AddProvider
                 } else {
                     AppAction::SwitchModel(model)
                 }
@@ -1036,7 +1042,7 @@ impl App {
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
             BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /fork, /import, /doctor, /model, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
+                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /fork, /import, /doctor, /model, /models, /provider, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
                     self.submit_key,
                     self.newline_shortcut(),
                     if self.submit_key == SubmitKey::Enter {
@@ -1148,6 +1154,11 @@ impl App {
         }
     }
 
+    pub fn open_provider_list(&mut self, providers: Vec<ProviderChoice>) {
+        self.model_picker = None;
+        self.provider_dialog = Some(ProviderDialog::new_manage_providers(providers));
+    }
+
     pub fn open_add_provider(&mut self) {
         self.model_picker = None;
         self.session_picker = None;
@@ -1157,10 +1168,6 @@ impl App {
     pub fn open_add_model(&mut self, providers: Vec<ProviderChoice>) {
         self.model_picker = None;
         self.session_picker = None;
-        if providers.is_empty() {
-            self.input_error("No providers are configured.".into());
-            return;
-        }
         self.provider_dialog = Some(ProviderDialog::new_add_model(providers));
     }
 
@@ -3400,10 +3407,12 @@ mod tests {
     }
 
     #[test]
-    fn add_model_dialog_requires_at_least_one_saved_provider() {
+    fn add_model_dialog_without_saved_provider_offers_add_provider() {
         let mut app = App::new();
         app.open_add_model(Vec::new());
-        assert!(!app.provider_dialog_active());
+        assert!(app.provider_dialog_active());
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), AppAction::None);
+        assert!(app.provider_dialog_active());
     }
 
     #[test]

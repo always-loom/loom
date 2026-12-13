@@ -570,9 +570,8 @@ async fn dispatch_action(
                 .await;
             }
         }
-        AppAction::AddModel => {
-            app.open_add_model(core.configured_providers());
-        }
+        AppAction::AddModel => app.open_add_model(core.configured_providers()),
+        AppAction::AddProvider => app.open_add_provider(),
         AppAction::Provider(action) => match action {
             ProviderDialogAction::DiscoverProvider { request } => {
                 let request_id = app.provider_detection_started();
@@ -607,15 +606,41 @@ async fn dispatch_action(
                     }
                 }
             }
+            ProviderDialogAction::SaveMany {
+                provider,
+                provider_id,
+                models,
+            } => {
+                let outcome = match provider {
+                    Some(request) => core
+                        .add_provider_batch_with_metadata(&request, &models)
+                        .map(|outcome| outcome.provider_id),
+                    None => {
+                        let provider_id = provider_id.unwrap_or_default();
+                        core.add_models_from_provider_with_metadata(&provider_id, &models)
+                            .map(|()| provider_id)
+                    }
+                };
+                match outcome {
+                    Ok(provider_id) => {
+                        app.provider_saved(&format!("{} models from {provider_id}", models.len()));
+                        if let Some((first, _)) = models.first() {
+                            let local = core.local_model_id(&provider_id, first)?;
+                            switch_model(core, app, session, events, &local).await?;
+                        }
+                    }
+                    Err(error) => app.provider_save_failed(error.to_string()),
+                }
+            }
             ProviderDialogAction::SaveProvider { request, model } => {
                 let metadata = app.provider_selected_metadata();
                 match core.add_provider_with_metadata(&request, &model, &metadata) {
                     Ok(outcome) => {
-                        app.provider_saved(&model);
+                        app.provider_saved(&outcome.model);
                         for warning in &outcome.warnings {
                             app.push_notice(warning.clone());
                         }
-                        switch_model(core, app, session, events, &model).await?;
+                        switch_model(core, app, session, events, &outcome.model).await?;
                     }
                     Err(error) => app.provider_save_failed(error.to_string()),
                 }
@@ -624,8 +649,9 @@ async fn dispatch_action(
                 let metadata = app.provider_selected_metadata();
                 match core.add_model_from_provider_with_metadata(&provider_id, &model, &metadata) {
                     Ok(()) => {
-                        app.provider_saved(&model);
-                        switch_model(core, app, session, events, &model).await?;
+                        let local = core.local_model_id(&provider_id, &model)?;
+                        app.provider_saved(&local);
+                        switch_model(core, app, session, events, &local).await?;
                     }
                     Err(error) => app.provider_save_failed(error.to_string()),
                 }
@@ -892,9 +918,10 @@ async fn run_tui_command(
         "model" | "models" => {
             let mut models = core.model_choices();
             models.push(model_picker::ADD_MODEL_ENTRY.into());
+            models.push(model_picker::ADD_PROVIDER_ENTRY.into());
             app.open_model_picker(models, session.model_id());
         }
-        "provider" => app.open_add_provider(),
+        "provider" => app.open_provider_list(core.configured_providers()),
         "resume" | "sessions" => match core.list_sessions().await {
             Ok(sessions) => app.open_session_picker(sessions),
             Err(error) => app.input_error(format!("Could not list sessions: {error}")),

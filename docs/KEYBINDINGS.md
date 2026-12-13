@@ -165,11 +165,12 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Review diff per hunk | `h`, `↑`/`↓`, `Space`, `Enter`, `Esc` | pilih hunk perubahan file. `PageUp`/`PageDown` menggulir. `Esc` kembali ke dialog izin |
 | Izin file eksternal atau navigasi | `y` / `s` / `n` | izinkan sekali / percayai path / tolak |
 | Mode keputusan | `/permissions`, `↑`/`↓`, `Enter`, `Esc` | pilih kapan agent menunggu keputusan pengguna |
-| Picker model | `/model`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | berlaku untuk sesi aktif; entri `Add model…` menambah model dari provider tersimpan |
+| Picker model | `/model` atau `/models`, ketik ID/provider untuk filter, `↑`/`↓`, `Enter`, `Esc` | model dikelompokkan menurut provider; `Add model…` membuka provider tersimpan, `Add provider…` membuka setup provider |
 | Direktori | `/cd <path>` atau `/dir <path>` | pilih subdirektori workspace aktif, lalu verifikasi tujuan |
 | Workspace | `/workspace <path>` | verifikasi tujuan, lalu mulai sesi dengan model aktif |
 | Picker direktori | `/cd`, `/dir`, `/workspace` | `←` naik, `→` buka, ketik untuk filter, `Enter` verifikasi tujuan |
-| Setup provider | `/provider`, ketik untuk filter model, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | deteksi model otomatis, simpan config, dan langsung aktif (`Esc`/`Ctrl+C` membatalkan dialog) |
+| Kelola provider | `/provider`, ketik untuk filter provider, `↑`/`↓`, `Enter`, `Esc`/`Ctrl+C` | pilih provider untuk melihat model hasil discovery atau `Add provider…` untuk menambah provider |
+| Pilih model provider | `Space`, `Enter` | `Space` memilih beberapa model; `Enter` tanpa pilihan menyimpan semua model hasil discovery. Untuk provider custom: pilih preset, isi nama, endpoint, API key, lalu model |
 | Meter konteks | statusbar, `/context` | estimasi riwayat, draf, skill, dan lampiran sebelum kirim |
 | Pencarian simbol | `/symbols <identifier> [root repo ...]` | tampilkan lokasi deklarasi dan kemunculan identifier |
 | Ringkas riwayat | `/compact` | meringkas pesan lama secara manual dan menyimpan ke SQLite |

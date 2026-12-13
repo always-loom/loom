@@ -671,6 +671,7 @@ impl AgentRunner {
             .start_with_admission(
                 self.provider.as_ref(),
                 request,
+                Some(self.config.model.request_id()),
                 &context.cancel,
                 |request| self.guard.sanitize(request),
                 |request| {
@@ -1023,8 +1024,11 @@ impl AgentRunner {
                     description: task.description,
                     input_schema: task.input_schema,
                 });
+                definitions.push(delegate_task_definition());
             }
         }
+        definitions.push(session_search_definition());
+        definitions.push(vision_analyze_definition());
         definitions
     }
 
@@ -1035,7 +1039,13 @@ impl AgentRunner {
         arguments: Value,
         context: &ToolContext,
     ) -> Result<loom_tools::ToolOutput> {
-        if name == "task" && self.tools.get(name).is_none() {
+        if name == "session_search" {
+            return self.search_sessions(arguments, context).await;
+        }
+        if name == "vision_analyze" {
+            return self.vision_analyze(turn_context, arguments, context).await;
+        }
+        if matches!(name, "task" | "delegate_task") && self.tools.get(name).is_none() {
             if let Some(manager) = &self.subagents {
                 let runner = manager.for_turn(turn_context);
                 let tool =
@@ -1055,6 +1065,125 @@ impl AgentRunner {
             name: name.to_string(),
             message: "tool is not registered".into(),
         })
+    }
+
+    async fn vision_analyze(
+        &self,
+        turn_context: &TurnContext,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<loom_tools::ToolOutput> {
+        let invalid = |message: &str| LoomError::Tool {
+            name: "vision_analyze".into(),
+            message: message.into(),
+        };
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| invalid("arguments must be an object"))?;
+        if object
+            .keys()
+            .any(|key| key != "image_url" && key != "question")
+        {
+            return Err(invalid(
+                "only local image paths are accepted; URLs and extra fields are unsupported",
+            ));
+        }
+        let path = object
+            .get("image_url")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("image_url must be a local image path"))?;
+        let question = object
+            .get("question")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("question must be a string"))?;
+        if !self.config.model.supports_images || !self.provider.capabilities().images {
+            return Err(invalid("active model or provider does not support images"));
+        }
+        let path = loom_tools::resolve_existing_path(context, path, "vision_analyze").await?;
+        let worker = tokio::task::spawn_blocking(move || {
+            loom_attachments::prepare_verified_file(
+                path,
+                &loom_attachments::limits::AttachmentLimits::default(),
+            )
+        });
+        let prepared = tokio::select! {
+            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            result = worker => result
+                .map_err(|_| invalid("image preparation stopped"))?
+                .map_err(|error| invalid(&error.to_string()))?,
+        };
+        let (mime, data) = match prepared {
+            loom_attachments::PreparedAttachment::Image { mime, data } => (mime, data),
+            _ => return Err(invalid("path must refer to a supported image")),
+        };
+        let request = ChatRequest::new(
+            self.config.model.id.clone(),
+            vec![Message::with_content(
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: question.to_owned(),
+                    },
+                    ContentBlock::Image { mime, data },
+                ],
+            )],
+        );
+        let response = self.stream_response(turn_context, request, false).await?;
+        Ok(loom_tools::ToolOutput::new(response.text))
+    }
+
+    async fn search_sessions(
+        &self,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<loom_tools::ToolOutput> {
+        let invalid = |message: &str| LoomError::Tool {
+            name: "session_search".into(),
+            message: message.into(),
+        };
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| invalid("arguments must be an object"))?;
+        if object.keys().any(|key| key != "query" && key != "limit") {
+            return Err(invalid("arguments contain an unknown field"));
+        }
+        let query = object
+            .get("query")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("query must be a string"))?
+            .to_owned();
+        let limit = match object.get("limit") {
+            None => 8,
+            Some(value) => usize::try_from(
+                value
+                    .as_u64()
+                    .ok_or_else(|| invalid("limit must be a positive integer"))?,
+            )
+            .unwrap_or(50)
+            .clamp(1, 50),
+        };
+        let store = Arc::clone(&self.store);
+        let search = tokio::task::spawn_blocking(move || {
+            store
+                .lock()
+                .map_err(|_| {
+                    SessionError::InvalidInput("session store lock is unavailable".into())
+                })?
+                .search_messages(&query, limit)
+        });
+        let rows = tokio::select! {
+            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            result = search => result
+                .map_err(|error| LoomError::Internal(format!("session search task failed: {error}")))?
+        }
+        .map_err(|error| LoomError::Tool {
+            name: "session_search".into(),
+            message: error.to_string(),
+        })?;
+        let output = serde_json::to_string(&rows).map_err(|error| {
+            LoomError::Internal(format!("session search result encoding failed: {error}"))
+        })?;
+        Ok(loom_tools::ToolOutput::new(output))
     }
 
     fn tool_context(&self, context: &TurnContext) -> Result<ToolContext> {
@@ -1084,6 +1213,53 @@ impl AgentRunner {
                 }))
                 .with_todos(self.todos.clone()),
         )
+    }
+}
+
+fn session_search_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "session_search".into(),
+        description: "Search saved Loom conversations for matching messages.".into(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Text to find in saved messages."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+fn vision_analyze_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "vision_analyze".into(),
+        description:
+            "Analyze a workspace image or an approved external image with the active vision model."
+                .into(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "image_url": {"type": "string", "description": "Workspace image path or explicitly attached local image path."},
+                "question": {"type": "string", "description": "What to inspect or explain."}
+            },
+            "required": ["image_url", "question"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+fn delegate_task_definition() -> ToolDefinition {
+    let mut definition = TaskTool::tool_definition();
+    definition.name = "delegate_task".into();
+    definition.description =
+        "Delegate one or more tasks to Loom subagents. Uses the same schema and controls as `task`."
+            .into();
+    ToolDefinition {
+        name: definition.name,
+        description: definition.description,
+        input_schema: definition.input_schema,
     }
 }
 

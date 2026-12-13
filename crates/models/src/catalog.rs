@@ -17,6 +17,13 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
+    /// ID yang dikirim ke API provider, tanpa prefiks nama lokal bila ada.
+    pub fn request_id(&self) -> &str {
+        self.id
+            .strip_prefix(&format!("{}::", self.provider))
+            .unwrap_or(&self.id)
+    }
+
     /// A safe value for an unregistered model.
     pub fn fallback(id: &str) -> Self {
         Self {
@@ -138,5 +145,14 @@ mod tests {
         assert_eq!(model.provider, "openai");
         assert_eq!(model.input_usd_per_mtok, Some(2.5));
         assert_eq!(model.output_usd_per_mtok, Some(10.0));
+    }
+
+    #[test]
+    fn qualified_local_id_uses_remote_model_id_for_requests() {
+        let mut model = ModelInfo::fallback("second::shared");
+        model.provider = "second".into();
+        assert_eq!(model.request_id(), "shared");
+        model.id = "shared".into();
+        assert_eq!(model.request_id(), "shared");
     }
 }

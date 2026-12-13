@@ -5,6 +5,7 @@ use crate::{
     keymap::KeyAction,
 };
 
+pub const ADD_PROVIDER_ENTRY: &str = "Add provider…";
 pub const ADD_MODEL_ENTRY: &str = "Add model…";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +85,11 @@ impl ModelPickerState {
             .models
             .iter()
             .enumerate()
-            .filter(|(_, model)| model.id == ADD_MODEL_ENTRY || matches_query(model, &needle))
+            .filter(|(_, model)| {
+                model.id == ADD_MODEL_ENTRY
+                    || model.id == ADD_PROVIDER_ENTRY
+                    || matches_query(model, &needle)
+            })
             .map(|(index, _)| index)
             .collect();
         self.dialog = DialogState::new(self.filtered.len(), 0);
@@ -92,7 +97,12 @@ impl ModelPickerState {
 }
 
 fn matches_query(model: &loom_core::ModelChoice, query: &str) -> bool {
-    let id = model.id.to_ascii_lowercase();
+    let id = format!(
+        "{} {}",
+        model.id,
+        model.provider.as_deref().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
     query.split_whitespace().all(|term| match term {
         ":image" => model.images,
         ":pdf" => model.pdf,
@@ -121,7 +131,8 @@ fn label(model: &loom_core::ModelChoice) -> String {
     .filter_map(|(supported, label)| supported.then_some(label))
     .collect::<Vec<_>>();
     format!(
-        "{} · {} context {}",
+        "{} · {} · {} context {}",
+        model.provider.as_deref().unwrap_or("unknown provider"),
         model.id,
         model.context_window,
         capabilities.join(" ")
@@ -196,5 +207,23 @@ mod tests {
             picker.handle_key(KeyAction::Newline),
             ModelPickerAction::Select("claude-sonnet".into())
         );
+    }
+
+    #[test]
+    fn shows_provider_category_and_filters_by_provider() {
+        let mut first = loom_core::ModelChoice::from("shared");
+        first.provider = Some("alpha".into());
+        first.context_window = 128_000;
+        let mut second = loom_core::ModelChoice::from("beta::shared");
+        second.provider = Some("beta".into());
+        second.context_window = 128_000;
+        let mut picker =
+            ModelPickerState::new(vec![first, second, ADD_PROVIDER_ENTRY.into()], "shared");
+        for c in "beta".chars() {
+            picker.handle_key(KeyAction::Insert(c));
+        }
+        let visible = picker.visible_models();
+        assert!(visible[0].starts_with("beta · beta::shared"));
+        assert_eq!(visible[1], ADD_PROVIDER_ENTRY);
     }
 }

@@ -400,6 +400,13 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
 - **13 Des 2026 — Pencarian simbol menerima root Git eksplisit.** Pencocokan identifier
   dilakukan lokal di file sumber dengan aturan ignore. Hasil menunjuk lokasi dan jenis kecocokan.
 
+# 2026-12-12 — Terminal persisten dan preset MCP
+
+- Terminal persisten berjalan sebagai child process dari tool native Loom. Start dan input perlu approval shell, sesi memakai launcher sandbox yang sama, terikat ke workspace asal, dan dibatasi delapan proses.
+- Browser memakai Microsoft Playwright MCP pada commit `a01a6ab31664b05cae989d2037fa3aa373002f46`; media memakai remote ElevenLabs MCP dengan OAuth.
+- Preset MCP hanya mengubah config. Server tetap meminta approval saat pertama dijalankan. Media dapat mengonsumsi kredit akun.
+- Desktop belum diaktifkan. Kontrol GUI butuh akses layar dan input OS yang tidak cocok dengan sandbox workspace saat ini; perlu desain sandbox terbatas khusus desktop.
+
 - **13 Des 2026 — Tes MCP memakai koneksi terpisah.** Startup satu kali melewati connector dan
   sandbox yang sama. Hasil menampilkan metode autentikasi dan nama tool. OAuth public client
   terdaftar menyimpan kredensial di keyring OS dan mendukung callback loopback pada port terdaftar.
@@ -414,3 +421,9 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
 - Pratinjau marketplace mengambil `marketplace.json` sebagai blob Git pada commit yang dipin.
   Katalog disimpan setelah persetujuan. Instalasi memeriksa pin plugin dan identitas manifest
   sebelum mengganti plugin lokal.
+
+### Provider custom dan ID model lokal
+
+- TUI menyimpan pilihan model hasil discovery dalam satu pembaruan config, sehingga kegagalan validasi tidak meninggalkan sebagian pilihan.
+- ID model yang sama pada dua provider memakai `provider::model` sebagai ID lokal untuk provider kedua. Router dan sesi memakai ID lokal; request API melepas prefiks provider. Pemilihan model pada TUI menampilkan provider agar pengguna dapat membedakan rute.
+- Nama provider custom dibatasi huruf ASCII, angka, `-`, dan `_`, sesuai validasi setup provider dan agar nama tabel TOML mudah dibaca.

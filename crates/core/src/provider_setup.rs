@@ -448,6 +448,29 @@ pub fn validate_model_id(model: &str) -> Result<()> {
     }
 }
 
+/// Nama lokal unik; prefiks provider dipakai saat ID remote sudah dimiliki provider lain.
+pub fn local_model_id(config: &Config, provider_id: &str, model: &str) -> Result<String> {
+    validate_model_id(model)?;
+    if config
+        .models
+        .get(model)
+        .is_none_or(|existing| existing.provider == provider_id)
+    {
+        return Ok(model.to_owned());
+    }
+    let qualified = format!("{provider_id}::{model}");
+    if config
+        .models
+        .get(&qualified)
+        .is_some_and(|existing| existing.provider != provider_id)
+    {
+        return Err(LoomError::Config(format!(
+            "model '{qualified}' is already registered for another provider"
+        )));
+    }
+    Ok(qualified)
+}
+
 /// Simpan provider + model pertama ke config global setelah preflight lolos.
 pub fn install_provider(
     paths: &ConfigPaths,
@@ -475,6 +498,26 @@ pub fn install_provider_with_metadata(
     metadata: &ModelMetadata,
     key_store: &dyn KeyStore,
 ) -> Result<AddProviderOutcome> {
+    install_provider_batch_with_metadata(
+        paths,
+        environment,
+        request,
+        &[(model.to_owned(), metadata.clone())],
+        key_store,
+    )
+}
+
+/// Simpan provider dan seluruh model terpilih dalam satu penulisan config.
+pub fn install_provider_batch_with_metadata(
+    paths: &ConfigPaths,
+    environment: &Environment,
+    request: &AddProviderRequest,
+    models: &[(String, ModelMetadata)],
+    key_store: &dyn KeyStore,
+) -> Result<AddProviderOutcome> {
+    let (model, metadata) = models
+        .first()
+        .ok_or_else(|| LoomError::Config("select at least one model".into()))?;
     let global_path = paths.global_config.as_deref().ok_or_else(|| {
         LoomError::Config("cannot find the Loom config directory; set LOOM_HOME".into())
     })?;
@@ -489,15 +532,7 @@ pub fn install_provider_with_metadata(
     let current = loader.load_with_overrides(global.as_deref(), project.as_deref(), environment)?;
 
     let prepared = prepare_provider(&current, request)?;
-    validate_model_id(model)?;
-    if let Some(existing) = current.models.get(model) {
-        if existing.provider != prepared.id {
-            return Err(LoomError::Config(format!(
-                "model '{model}' is already registered for provider '{}'",
-                existing.provider
-            )));
-        }
-    }
+    let model = local_model_id(&current, &prepared.id, model)?;
 
     let flavor = request.preset.flavor();
     let (fields, key_source) = match &request.credential {
@@ -511,17 +546,22 @@ pub fn install_provider_with_metadata(
         }
         Credential::Existing => (CredentialFields::Keyring, KeySource::Keyring),
     };
-    let proposed = update::apply_provider_with_metadata(
+    let mut proposed = update::apply_provider_with_metadata(
         global.as_deref(),
         &ProviderUpdate {
             id: &prepared.id,
             base_url: prepared.base_url.as_deref(),
             protocol: (request.preset == Preset::CustomAnthropic).then_some("anthropic"),
             credential: fields,
-            model,
+            model: &model,
         },
         metadata,
     )?;
+    for (additional, metadata) in models.iter().skip(1) {
+        let additional = local_model_id(&current, &prepared.id, additional)?;
+        proposed =
+            update::apply_model_with_metadata(&proposed, &prepared.id, &additional, metadata)?;
+    }
     let validated = loader.load_with_overrides(Some(&proposed), project.as_deref(), environment)?;
 
     // Preflight kredensial sebelum key disimpan atau file disentuh.
@@ -568,7 +608,7 @@ pub fn install_provider_with_metadata(
     })?;
 
     let mut warnings = Vec::new();
-    if validated.active_model.as_deref() != Some(model) {
+    if validated.active_model.as_deref() != Some(model.as_str()) {
         warnings.push(format!(
             "the active model is still '{}' because LOOM_MODEL, a profile, or the project config overrides default_model",
             validated.active_model.as_deref().unwrap_or("none")
@@ -577,7 +617,7 @@ pub fn install_provider_with_metadata(
     Ok(AddProviderOutcome {
         provider_id: prepared.id,
         base_url: prepared.base_url,
-        model: model.to_owned(),
+        model,
         key_source,
         warnings,
     })
@@ -637,7 +677,24 @@ pub fn install_model_with_metadata(
     model: &str,
     metadata: &ModelMetadata,
 ) -> Result<()> {
-    validate_model_id(model)?;
+    install_model_batch_with_metadata(
+        paths,
+        environment,
+        provider_id,
+        &[(model.to_owned(), metadata.clone())],
+    )
+}
+
+/// Tambahkan seluruh model ke provider tersimpan dalam satu penulisan config.
+pub fn install_model_batch_with_metadata(
+    paths: &ConfigPaths,
+    environment: &Environment,
+    provider_id: &str,
+    models: &[(String, ModelMetadata)],
+) -> Result<()> {
+    let (model, metadata) = models
+        .first()
+        .ok_or_else(|| LoomError::Config("select at least one model".into()))?;
     let global = paths
         .global_config
         .as_deref()
@@ -652,15 +709,7 @@ pub fn install_model_with_metadata(
         .flatten();
     let loader = ConfigLoader::new(paths.clone());
     let current = loader.load_with_overrides(global.as_deref(), project.as_deref(), environment)?;
-    if let Some(existing) = current.models.get(model) {
-        if existing.provider == provider_id {
-            return Ok(());
-        }
-        return Err(LoomError::Config(format!(
-            "model '{model}' is already registered for provider '{}'",
-            existing.provider
-        )));
-    }
+    let model = local_model_id(&current, provider_id, model)?;
 
     let global_defines = global
         .as_deref()
@@ -669,22 +718,32 @@ pub fn install_model_with_metadata(
         .as_deref()
         .is_some_and(|source| update::defines_provider(source, provider_id));
     let (path, proposed, validated) = if global_defines {
-        let proposed = update::apply_model_with_metadata(
+        let mut proposed = update::apply_model_with_metadata(
             global.as_deref().unwrap_or_default(),
             provider_id,
-            model,
+            &model,
             metadata,
         )?;
+        for (additional, metadata) in models.iter().skip(1) {
+            let additional = local_model_id(&current, provider_id, additional)?;
+            proposed =
+                update::apply_model_with_metadata(&proposed, provider_id, &additional, metadata)?;
+        }
         let validated =
             loader.load_with_overrides(Some(&proposed), project.as_deref(), environment);
         (paths.global_config.as_deref(), proposed, validated)
     } else if project_defines {
-        let proposed = update::apply_model_with_metadata(
+        let mut proposed = update::apply_model_with_metadata(
             project.as_deref().unwrap_or_default(),
             provider_id,
-            model,
+            &model,
             metadata,
         )?;
+        for (additional, metadata) in models.iter().skip(1) {
+            let additional = local_model_id(&current, provider_id, additional)?;
+            proposed =
+                update::apply_model_with_metadata(&proposed, provider_id, &additional, metadata)?;
+        }
         let validated = loader.load_with_overrides(global.as_deref(), Some(&proposed), environment);
         (paths.project_config.as_deref(), proposed, validated)
     } else {
@@ -1124,6 +1183,40 @@ mod tests {
     }
 
     #[test]
+    fn batch_provider_install_writes_all_models_or_none() {
+        let dir = TempDir::new();
+        let store = MemoryKeyStore::default();
+        let models = vec![
+            ("one".into(), ModelMetadata::default()),
+            ("invalid model".into(), ModelMetadata::default()),
+        ];
+        assert!(install_provider_batch_with_metadata(
+            &dir.paths(),
+            &Environment::new(),
+            &openai_key(),
+            &models,
+            &store,
+        )
+        .is_err());
+        assert!(!dir.global().exists());
+        let models = vec![
+            ("one".into(), ModelMetadata::default()),
+            ("two".into(), ModelMetadata::default()),
+        ];
+        install_provider_batch_with_metadata(
+            &dir.paths(),
+            &Environment::new(),
+            &openai_key(),
+            &models,
+            &store,
+        )
+        .unwrap();
+        let written = fs::read_to_string(dir.global()).unwrap();
+        assert!(written.contains("[models.\"one\"]"));
+        assert!(written.contains("[models.\"two\"]"));
+    }
+
+    #[test]
     fn does_not_store_the_key_when_preflight_fails() {
         let dir = TempDir::new();
         let store = MemoryKeyStore::default();
@@ -1239,21 +1332,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_model_registered_to_another_provider() {
+    fn qualifies_a_model_registered_to_another_provider() {
         let dir = TempDir::new();
         let source = "version = 1\n[providers.other]\nbase_url = \"https://other.example/v1\"\n[models.\"m\"]\nprovider = \"other\"\n";
         fs::write(dir.global(), source).unwrap();
         let store = MemoryKeyStore::default();
-        assert!(install_provider(
+        let outcome = install_provider(
             &dir.paths(),
             &Environment::new(),
             &openai_key(),
             "m",
-            &store
+            &store,
         )
-        .is_err());
-        assert!(store.keys.lock().unwrap().is_empty());
-        assert_eq!(fs::read_to_string(dir.global()).unwrap(), source);
+        .unwrap();
+        assert_eq!(outcome.model, "openai::m");
+        let written = fs::read_to_string(dir.global()).unwrap();
+        assert!(written.contains("[models.\"m\"]"));
+        assert!(written.contains("[models.\"openai::m\"]"));
+        assert_eq!(store.load("openai").unwrap().as_deref(), Some("sk-test"));
     }
 
     #[test]
@@ -1317,14 +1413,16 @@ mod tests {
     }
 
     #[test]
-    fn install_model_rejects_a_cross_provider_model() {
+    fn install_model_qualifies_a_cross_provider_model() {
         let dir = TempDir::new();
         fs::write(
             dir.global(),
             "version = 1\n[providers.a]\nbase_url = \"https://a.example/v1\"\n[providers.b]\nbase_url = \"https://b.example/v1\"\n[models.\"m\"]\nprovider = \"a\"\n",
         )
         .unwrap();
-        assert!(install_model(&dir.paths(), &Environment::new(), "b", "m").is_err());
+        install_model(&dir.paths(), &Environment::new(), "b", "m").unwrap();
+        let written = fs::read_to_string(dir.global()).unwrap();
+        assert!(written.contains("[models.\"b::m\"]"), "{written}");
         install_model(&dir.paths(), &Environment::new(), "a", "m").unwrap();
     }
 

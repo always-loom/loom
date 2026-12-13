@@ -23,7 +23,10 @@ use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, Sa
 use loom_hooks::HookRunner;
 use loom_mcp::{McpManager, McpProvider};
 use loom_memory::{store::MemoryStore, writer::MemoryTool};
-use loom_platform::{dirs::loom_home, os::Os};
+use loom_platform::{
+    dirs::{home_dir, loom_home},
+    os::Os,
+};
 use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
 use loom_provider::{
     router::{ModelRoute, ModelRouter},
@@ -130,6 +133,7 @@ pub struct DirectoryListing {
 #[derive(Clone, Debug)]
 pub struct ModelChoice {
     pub id: String,
+    pub provider: Option<String>,
     pub images: bool,
     pub pdf: bool,
     pub tools: bool,
@@ -140,6 +144,7 @@ impl From<&str> for ModelChoice {
     fn from(id: &str) -> Self {
         Self {
             id: id.into(),
+            provider: None,
             images: false,
             pdf: false,
             tools: false,
@@ -571,6 +576,14 @@ impl Core {
                 kind: Tool,
             });
         }
+        if !items.iter().any(|item| item.name == "delegate_task") {
+            items.push(Invocable {
+                name: "delegate_task".into(),
+                description: "Delegate tasks to Loom subagents using the `task` schema.".into(),
+                argument_hint: Some("{tasks: [...] }".into()),
+                kind: Tool,
+            });
+        }
         for tool in self.mcp.definitions() {
             items.push(Invocable {
                 name: tool.name,
@@ -906,13 +919,19 @@ impl Core {
     }
 
     pub fn model_choices(&self) -> Vec<ModelChoice> {
-        self.available_models()
+        let mut choices: Vec<ModelChoice> = self
+            .available_models()
             .into_iter()
             .map(|id| {
                 let route = self.router.route(&id).ok();
                 let mut choice = ModelChoice::from(id.as_str());
                 if let Some(route) = route {
                     let caps = route.capabilities();
+                    choice.provider = self
+                        .config
+                        .models
+                        .get(&id)
+                        .map(|model| model.provider.clone());
                     choice.images = caps.images;
                     choice.pdf = caps.pdf;
                     choice.tools = caps.tools;
@@ -920,7 +939,13 @@ impl Core {
                 }
                 choice
             })
-            .collect()
+            .collect();
+        choices.sort_by(|left, right| {
+            left.provider
+                .cmp(&right.provider)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        choices
     }
 
     /// Provider tersimpan, urut berdasarkan ID, untuk dialog "Add model…".
@@ -977,6 +1002,23 @@ impl Core {
         Ok(outcome)
     }
 
+    /// Simpan provider dan model hasil discovery dalam satu perubahan config.
+    pub fn add_provider_batch_with_metadata(
+        &mut self,
+        request: &AddProviderRequest,
+        models: &[(String, ModelMetadata)],
+    ) -> Result<AddProviderOutcome> {
+        let outcome = provider_setup::install_provider_batch_with_metadata(
+            &self.config_paths,
+            &self.environment,
+            request,
+            models,
+            self.key_store.as_ref(),
+        )?;
+        self.reload_config()?;
+        Ok(outcome)
+    }
+
     /// Tambahkan model ke provider tersimpan tanpa mengubah provider/default.
     pub fn add_model_from_provider(&mut self, provider_id: &str, model: &str) -> Result<()> {
         self.add_model_from_provider_with_metadata(provider_id, model, &ModelMetadata::default())
@@ -1011,6 +1053,40 @@ impl Core {
             metadata,
         )?;
         self.reload_config()
+    }
+
+    /// Simpan beberapa model provider tersimpan dalam satu perubahan config.
+    pub fn add_models_from_provider_with_metadata(
+        &mut self,
+        provider_id: &str,
+        models: &[(String, ModelMetadata)],
+    ) -> Result<()> {
+        if self.provider_override.is_none()
+            && provider_setup::flavor_for_config(&self.config, provider_id)
+                != loom_provider::discovery::Flavor::Ollama
+        {
+            if let Some(provider) = self.config.providers.get(provider_id) {
+                let available = provider.api_key().is_some()
+                    || (provider.api_key_keyring && self.key_store.load(provider_id)?.is_some());
+                if !available {
+                    return Err(LoomError::Config(format!(
+                        "No API key available for provider '{provider_id}'; run `loom auth store {provider_id}` or set api_key_env"
+                    )));
+                }
+            }
+        }
+        provider_setup::install_model_batch_with_metadata(
+            &self.config_paths,
+            &self.environment,
+            provider_id,
+            models,
+        )?;
+        self.reload_config()
+    }
+
+    /// ID lokal model milik provider, termasuk prefiks bila ada benturan.
+    pub fn local_model_id(&self, provider_id: &str, model: &str) -> Result<String> {
+        provider_setup::local_model_id(&self.config, provider_id, model)
     }
 
     /// Tetapkan `default_model` dan muat ulang router.
@@ -1597,16 +1673,25 @@ impl CoreBuilder {
         self
     }
 
-    /// Load global and project skills. Project skills override global ones with the same name.
+    /// Load bundled, global, plugin, and project skills in precedence order.
     pub fn skills_index(&self) -> Result<Arc<SkillIndex>> {
         let mut roots = Vec::new();
+        let user_home = Os::current().and_then(|os| home_dir(os, &self.environment));
+        let builtin_home = self
+            .data_home
+            .clone()
+            .or_else(|| user_home.as_ref().map(|home| home.join(".loom")));
+        if let Some(home) = user_home.as_deref() {
+            roots.push(SkillRoot::global(home.join(".agents").join("skills")));
+            roots.push(SkillRoot::global(home.join(".loom").join("skills")));
+        }
         if let Some(home) = self.data_home.as_deref() {
-            if home.file_name().is_some_and(|name| name == ".loom") {
-                if let Some(user_home) = home.parent() {
-                    roots.push(SkillRoot::global(user_home.join(".agents").join("skills")));
-                }
+            let standard_home = user_home
+                .as_deref()
+                .map(|user_home| user_home.join(".loom"));
+            if standard_home.as_deref() != Some(home) {
+                roots.push(SkillRoot::global(home.join("skills")));
             }
-            roots.push(SkillRoot::global(home.join("skills")));
         }
         for plugin in &self.plugins {
             if let Some(root) = plugin.skill_root() {
@@ -1619,8 +1704,11 @@ impl CoreBuilder {
         roots.push(SkillRoot::project(
             self.workspace_root.join(".loom").join("skills"),
         ));
-        let index = SkillIndex::load(&roots)
-            .map_err(|error| LoomError::Config(format!("could not load skills: {error}")))?;
+        let index = match builtin_home {
+            Some(home) => SkillIndex::load_with_builtins(&roots, home.join("builtin-skills")),
+            None => SkillIndex::load(&roots),
+        }
+        .map_err(|error| LoomError::Config(format!("could not load skills: {error}")))?;
         Ok(Arc::new(index))
     }
 
@@ -1774,7 +1862,9 @@ impl CoreBuilder {
         if let Some(memory) = memory {
             registry.register(MemoryTool::new(memory.clone())?)?;
         }
-        Self::register_custom_tools(registry, &self.config.custom_tools.tools)
+        let mut registry = Self::register_custom_tools(registry, &self.config.custom_tools.tools)?;
+        loom_tools::hermes_compat::register_available(&mut registry)?;
+        Ok(registry)
     }
 
     fn configured_memory(&self) -> Result<Option<MemoryStore>> {
@@ -2122,6 +2212,7 @@ impl CoreBuilder {
                 checkpoint,
             ))))?;
         }
+        loom_tools::cron::CronJobTool::start_existing(&workspace_root, self.sandbox_policy)?;
         let tools = Arc::new(registry);
         let scanner = self.secret_scanner()?;
         loom_logging::setup::init(Arc::clone(&scanner));
@@ -2744,10 +2835,17 @@ provider = "ollama"
         write_skill(&project, "local", "Local description.");
 
         let builder = CoreBuilder::from_config(Config::default(), temp.path().join("project"))
-            .with_data_home(Some(temp.path().join("home")));
+            .with_data_home(Some(temp.path().join("home")))
+            .with_environment(
+                [(
+                    "HOME".into(),
+                    temp.path().join("user").display().to_string(),
+                )]
+                .into(),
+            );
         let index = builder.skills_index().unwrap();
 
-        assert_eq!(index.available_count(), 2);
+        assert_eq!(index.available_count(), 91);
         assert_eq!(
             index.get("dup").unwrap().description,
             "Project description."
@@ -2758,6 +2856,45 @@ provider = "ollama"
             "Local description."
         );
         assert_eq!(index.load_content("local").unwrap(), "Body.");
+    }
+
+    #[test]
+    fn skills_index_loads_shared_agents_loom_and_custom_loom_home_roots() {
+        let temp = TestDir::new();
+        let home = temp.path().join("user");
+        let workspace = temp.path().join("project");
+        let custom_home = temp.path().join("custom-loom-home");
+        write_skill(
+            &home.join(".agents/skills"),
+            "shared",
+            "Shared agent skill.",
+        );
+        write_skill(&home.join(".loom/skills"), "shared", "Loom override.");
+        write_skill(&home.join(".loom/skills"), "loom-only", "User Loom skill.");
+        write_skill(
+            &custom_home.join("skills"),
+            "custom",
+            "Custom Loom home skill.",
+        );
+        write_skill(
+            &workspace.join(".agents/skills"),
+            "project-agent",
+            "Project agent skill.",
+        );
+
+        let builder = CoreBuilder::from_config(Config::default(), &workspace)
+            .with_data_home(Some(custom_home.join(".")))
+            .with_environment([("HOME".into(), home.display().to_string())].into());
+        let index = builder.skills_index().unwrap();
+
+        assert_eq!(index.available_count(), 93);
+        assert_eq!(
+            index.get("shared").unwrap().path,
+            home.join(".loom/skills/shared/SKILL.md")
+        );
+        assert!(index.get("loom-only").is_some());
+        assert!(index.get("custom").is_some());
+        assert!(index.get("project-agent").is_some());
     }
 
     #[test]

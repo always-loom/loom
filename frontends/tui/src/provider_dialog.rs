@@ -12,6 +12,7 @@ use loom_core::{
 };
 use ratatui::{layout::Rect, Frame};
 
+const ADD_PROVIDER_ENTRY: &str = "Add provider…";
 const MANUAL_MODEL_ENTRY: &str = "Enter a model ID manually…";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,12 +32,18 @@ pub enum ProviderDialogAction {
         provider_id: String,
         model: String,
     },
+    SaveMany {
+        provider: Option<AddProviderRequest>,
+        provider_id: Option<String>,
+        models: Vec<(String, ModelMetadata)>,
+    },
     Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Preset,
+    Name,
     Endpoint,
     Key,
     Detecting,
@@ -63,6 +70,7 @@ pub struct ProviderDialog {
     text: String,
     list: DialogState,
     choices: Vec<ProviderChoice>,
+    selected_models: std::collections::HashSet<usize>,
     error: Option<String>,
 }
 
@@ -85,6 +93,7 @@ impl ProviderDialog {
             text: String::new(),
             list: DialogState::new(PRESETS.len(), 0),
             choices: Vec::new(),
+            selected_models: std::collections::HashSet::new(),
             error: None,
         }
     }
@@ -107,14 +116,22 @@ impl ProviderDialog {
             filtered_choices: (0..len).collect(),
             query: String::new(),
             text: String::new(),
-            list: DialogState::new(len, 0),
+            list: DialogState::new(len + 1, 0),
             choices: providers,
+            selected_models: std::collections::HashSet::new(),
             error: None,
         }
     }
 
+    pub fn new_manage_providers(providers: Vec<ProviderChoice>) -> Self {
+        Self::new_add_model(providers)
+    }
+
     pub fn insert_text(&mut self, text: &str) {
-        if matches!(self.step, Step::Endpoint | Step::Key | Step::ManualModel) {
+        if matches!(
+            self.step,
+            Step::Name | Step::Endpoint | Step::Key | Step::ManualModel
+        ) {
             self.text.push_str(text);
             self.error = None;
         }
@@ -127,6 +144,7 @@ impl ProviderDialog {
         match self.step {
             Step::Detecting => ProviderDialogAction::None,
             Step::Preset => self.handle_preset_key(action),
+            Step::Name => self.handle_name_key(action),
             Step::Provider => self.handle_saved_provider_key(action),
             Step::Endpoint => self.handle_endpoint_key(action),
             Step::Key => self.handle_key_input(action),
@@ -158,6 +176,7 @@ impl ProviderDialog {
             return;
         }
         self.models = models;
+        self.selected_models.clear();
         self.query.clear();
         self.refilter_models();
         self.step = Step::Model;
@@ -168,9 +187,13 @@ impl ProviderDialog {
         if self.step != Step::Model {
             return ModelMetadata::default();
         }
-        self.filtered_models
-            .get(self.list.selected())
-            .and_then(|&index| self.models.get(index))
+        let index = if self.selected_models.len() == 1 {
+            self.selected_models.iter().next().copied()
+        } else {
+            self.filtered_models.get(self.list.selected()).copied()
+        };
+        index
+            .and_then(|index| self.models.get(index))
             .map(metadata_from_discovered)
             .unwrap_or_default()
     }
@@ -205,7 +228,7 @@ impl ProviderDialog {
                 );
             }
             Step::Provider => {
-                let items: Vec<String> = self
+                let mut items: Vec<String> = self
                     .filtered_choices
                     .iter()
                     .filter_map(|&index| self.choices.get(index))
@@ -214,6 +237,7 @@ impl ProviderDialog {
                         None => choice.id.clone(),
                     })
                     .collect();
+                items.push(ADD_PROVIDER_ENTRY.into());
                 let hint = if self.query.is_empty() {
                     "Type to filter · ↑↓ move · Enter select · Esc cancel".to_owned()
                 } else {
@@ -229,6 +253,18 @@ impl ProviderDialog {
                     &hint,
                     &items,
                     self.list.selected(),
+                    self.error.as_deref(),
+                    theme,
+                );
+            }
+            Step::Name => {
+                render_prompt(
+                    frame,
+                    area,
+                    "Provider name",
+                    "Unique provider ID · Enter continue · Esc cancel",
+                    &self.text,
+                    false,
                     self.error.as_deref(),
                     theme,
                 );
@@ -273,21 +309,33 @@ impl ProviderDialog {
                 let mut items: Vec<String> = self
                     .filtered_models
                     .iter()
-                    .filter_map(|&index| self.models.get(index).map(|model| model.id.clone()))
+                    .filter_map(|&index| {
+                        self.models.get(index).map(|model| {
+                            format!(
+                                "{} {}",
+                                if self.selected_models.contains(&index) {
+                                    "[x]"
+                                } else {
+                                    "[ ]"
+                                },
+                                model.id
+                            )
+                        })
+                    })
                     .collect();
                 items.push(MANUAL_MODEL_ENTRY.to_owned());
                 let hint = if self.query.is_empty() {
-                    "Type to filter · ↑↓ move · Enter select · Esc cancel".to_owned()
+                    "Type to filter · ↑↓ move · Space toggle · Enter save · Esc cancel".to_owned()
                 } else {
                     format!(
-                        "Filter: {} · ↑↓ move · Enter select · Esc cancel",
+                        "Filter: {} · ↑↓ move · Space toggle · Enter save · Esc cancel",
                         self.query
                     )
                 };
                 render_list_with_error(
                     frame,
                     area,
-                    "Models",
+                    "Models · Space toggle · Enter save selected (or all)",
                     &hint,
                     &items,
                     self.list.selected(),
@@ -321,7 +369,7 @@ impl ProviderDialog {
                 self.text.clear();
                 self.error = None;
                 if preset.is_custom() {
-                    self.step = Step::Endpoint;
+                    self.step = Step::Name;
                     return ProviderDialogAction::None;
                 }
                 if preset == Preset::Ollama {
@@ -343,6 +391,36 @@ impl ProviderDialog {
         }
     }
 
+    fn handle_name_key(&mut self, action: KeyAction) -> ProviderDialogAction {
+        match action {
+            KeyAction::Insert(character) => self.text.push(character),
+            KeyAction::Backspace => {
+                self.text.pop();
+            }
+            KeyAction::Newline | KeyAction::Submit => {
+                let id = self.text.trim();
+                if id.is_empty()
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                {
+                    self.error = Some("Use letters, digits, '-' or '_' for provider name.".into());
+                    return ProviderDialogAction::None;
+                }
+                self.pending = Pending::Provider(AddProviderRequest {
+                    preset: self.preset,
+                    endpoint: None,
+                    id: Some(id.to_owned()),
+                    credential: Credential::Existing,
+                });
+                self.text.clear();
+                self.step = Step::Endpoint;
+            }
+            _ => {}
+        }
+        ProviderDialogAction::None
+    }
+
     fn handle_saved_provider_key(&mut self, action: KeyAction) -> ProviderDialogAction {
         match action {
             KeyAction::Insert(character) => {
@@ -360,6 +438,10 @@ impl ProviderDialog {
         }
         match self.list.handle_key(action) {
             DialogAction::Select => {
+                if self.list.selected() == self.filtered_choices.len() {
+                    *self = Self::new_add_provider();
+                    return ProviderDialogAction::None;
+                }
                 let Some(choice) = self
                     .filtered_choices
                     .get(self.list.selected())
@@ -431,7 +513,10 @@ impl ProviderDialog {
                 let request = AddProviderRequest {
                     preset: self.preset,
                     endpoint: self.endpoint.clone(),
-                    id: None,
+                    id: match &self.pending {
+                        Pending::Provider(request) => request.id.clone(),
+                        Pending::Saved { .. } => None,
+                    },
                     credential: Credential::Key(key),
                 };
                 self.text.clear();
@@ -446,6 +531,14 @@ impl ProviderDialog {
 
     fn handle_model_list_key(&mut self, action: KeyAction) -> ProviderDialogAction {
         match action {
+            KeyAction::Insert(' ') => {
+                if let Some(&index) = self.filtered_models.get(self.list.selected()) {
+                    if !self.selected_models.insert(index) {
+                        self.selected_models.remove(&index);
+                    }
+                }
+                return ProviderDialogAction::None;
+            }
             KeyAction::Insert(character) => {
                 self.query.push(character);
                 self.refilter_models();
@@ -468,8 +561,35 @@ impl ProviderDialog {
                     self.step = Step::ManualModel;
                     return ProviderDialogAction::None;
                 }
-                let model = self.models[self.filtered_models[selected]].id.clone();
-                self.save_action(model)
+                let indices: Vec<usize> = if self.selected_models.is_empty() {
+                    (0..self.models.len()).collect()
+                } else {
+                    let mut indices: Vec<_> = self.selected_models.iter().copied().collect();
+                    indices.sort_unstable();
+                    indices
+                };
+                if indices.len() == 1 {
+                    return self.save_action(self.models[indices[0]].id.clone());
+                }
+                let models = indices
+                    .into_iter()
+                    .map(|index| {
+                        let model = &self.models[index];
+                        (model.id.clone(), metadata_from_discovered(model))
+                    })
+                    .collect();
+                match &self.pending {
+                    Pending::Provider(request) => ProviderDialogAction::SaveMany {
+                        provider: Some(request.clone()),
+                        provider_id: None,
+                        models,
+                    },
+                    Pending::Saved { provider_id } => ProviderDialogAction::SaveMany {
+                        provider: None,
+                        provider_id: Some(provider_id.clone()),
+                        models,
+                    },
+                }
             }
             DialogAction::Cancel => ProviderDialogAction::Cancel,
             DialogAction::None => ProviderDialogAction::None,
@@ -501,7 +621,7 @@ impl ProviderDialog {
             })
             .map(|(index, _)| index)
             .collect();
-        self.list = DialogState::new(self.filtered_choices.len(), 0);
+        self.list = DialogState::new(self.filtered_choices.len() + 1, 0);
     }
 
     fn handle_manual_model_key(&mut self, action: KeyAction) -> ProviderDialogAction {
@@ -603,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_selection_asks_for_an_endpoint_first() {
+    fn custom_selection_asks_for_name_then_endpoint() {
         let mut dialog = ProviderDialog::new_add_provider();
         for _ in 0..4 {
             assert_eq!(
@@ -611,6 +731,12 @@ mod tests {
                 ProviderDialogAction::None
             );
         }
+        assert_eq!(
+            dialog.handle_key(KeyAction::Newline),
+            ProviderDialogAction::None
+        );
+        assert_eq!(dialog.step, Step::Name);
+        type_text(&mut dialog, "custom-gw");
         assert_eq!(
             dialog.handle_key(KeyAction::Newline),
             ProviderDialogAction::None
@@ -632,6 +758,18 @@ mod tests {
             ProviderDialogAction::None
         );
         assert_eq!(dialog.step, Step::Key);
+        type_text(&mut dialog, "sk-custom");
+        assert_eq!(
+            dialog.handle_key(KeyAction::Newline),
+            ProviderDialogAction::DiscoverProvider {
+                request: AddProviderRequest {
+                    preset: Preset::Custom,
+                    endpoint: Some("https://api.example.com/v1".into()),
+                    id: Some("custom-gw".into()),
+                    credential: Credential::Key("sk-custom".into()),
+                }
+            }
+        );
     }
 
     #[test]
@@ -665,6 +803,10 @@ mod tests {
         assert_eq!(dialog.step, Step::Model);
         assert_eq!(
             dialog.handle_key(KeyAction::Down),
+            ProviderDialogAction::None
+        );
+        assert_eq!(
+            dialog.handle_key(KeyAction::Insert(' ')),
             ProviderDialogAction::None
         );
         assert_eq!(
@@ -755,6 +897,7 @@ mod tests {
         let mut dialog = ProviderDialog::new_add_provider();
         for step in [
             Step::Preset,
+            Step::Name,
             Step::Endpoint,
             Step::Key,
             Step::Detecting,
@@ -811,6 +954,10 @@ mod tests {
         dialog.show_models(vec!["gpt-4o".into(), "claude-sonnet-4".into()]);
         type_text(&mut dialog, "son");
         assert_eq!(
+            dialog.handle_key(KeyAction::Insert(' ')),
+            ProviderDialogAction::None
+        );
+        assert_eq!(
             dialog.handle_key(KeyAction::Newline),
             ProviderDialogAction::SaveProvider {
                 request: AddProviderRequest {
@@ -820,6 +967,58 @@ mod tests {
                     credential: Credential::Key("sk-test".into()),
                 },
                 model: "claude-sonnet-4".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn enter_without_selection_saves_all_discovered_models() {
+        let mut dialog = ProviderDialog::new_add_model(vec![ProviderChoice {
+            id: "gateway".into(),
+            base_url: Some("https://example.com/v1".into()),
+        }]);
+        assert_eq!(
+            dialog.handle_key(KeyAction::Newline),
+            ProviderDialogAction::DiscoverSaved {
+                provider_id: "gateway".into()
+            }
+        );
+        dialog.show_models(vec!["model-a".into(), "model-b".into()]);
+        assert_eq!(
+            dialog.handle_key(KeyAction::Newline),
+            ProviderDialogAction::SaveMany {
+                provider: None,
+                provider_id: Some("gateway".into()),
+                models: vec![
+                    ("model-a".into(), ModelMetadata::default()),
+                    ("model-b".into(), ModelMetadata::default()),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn space_selects_multiple_models_even_after_filtering() {
+        let mut dialog = ProviderDialog::new_add_model(vec![ProviderChoice {
+            id: "gateway".into(),
+            base_url: None,
+        }]);
+        dialog.handle_key(KeyAction::Newline);
+        dialog.show_models(vec!["one".into(), "two".into(), "three".into()]);
+        dialog.handle_key(KeyAction::Insert(' '));
+        for character in "thr".chars() {
+            dialog.handle_key(KeyAction::Insert(character));
+        }
+        dialog.handle_key(KeyAction::Insert(' '));
+        assert_eq!(
+            dialog.handle_key(KeyAction::Newline),
+            ProviderDialogAction::SaveMany {
+                provider: None,
+                provider_id: Some("gateway".into()),
+                models: vec![
+                    ("one".into(), ModelMetadata::default()),
+                    ("three".into(), ModelMetadata::default()),
+                ],
             }
         );
     }

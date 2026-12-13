@@ -51,7 +51,7 @@ impl FallbackChain {
         F: Fn(ChatRequest) -> Fut,
         Fut: Future<Output = Result<ChatRequest>>,
     {
-        self.start_with_admission(primary, request, cancel, sanitize, |_| {
+        self.start_with_admission(primary, request, None, cancel, sanitize, |_| {
             std::future::ready(Ok(()))
         })
         .await
@@ -62,6 +62,7 @@ impl FallbackChain {
         &self,
         primary: &dyn LlmProvider,
         request: ChatRequest,
+        primary_remote_id: Option<&str>,
         cancel: &CancellationToken,
         sanitize: F,
         admit: A,
@@ -76,7 +77,11 @@ impl FallbackChain {
             let request = checked_request(sanitize, request, cancel).await?;
             admit(&request).await?;
             let model_id = request.model.clone();
-            let stream = open(primary, request, cancel).await?;
+            let mut outbound = request;
+            if let Some(remote_id) = primary_remote_id {
+                outbound.model = remote_id.to_owned();
+            }
+            let stream = open(primary, outbound, cancel).await?;
             return Ok(StartedStream {
                 model_id,
                 stream,
@@ -87,7 +92,11 @@ impl FallbackChain {
         let primary_request = checked_request(&sanitize, request.clone(), cancel).await?;
         admit(&primary_request).await?;
         let primary_id = primary_request.model.clone();
-        let mut error = match open_and_confirm(primary, primary_request, cancel).await {
+        let mut outbound = primary_request;
+        if let Some(remote_id) = primary_remote_id {
+            outbound.model = remote_id.to_owned();
+        }
+        let mut error = match open_and_confirm(primary, outbound, cancel).await {
             Ok(stream) => {
                 return Ok(StartedStream {
                     model_id: primary_id,
@@ -133,6 +142,7 @@ impl FallbackChain {
             }
             candidate.max_tokens = Some(limit);
             admit(&candidate).await?;
+            candidate.model = route.model.request_id().to_owned();
             match open_and_confirm(route.provider.as_ref(), candidate, cancel).await {
                 Ok(stream) => {
                     return Ok(StartedStream {
@@ -279,6 +289,33 @@ mod tests {
             message: "unavailable".into(),
             retry_after_secs: None,
         }
+    }
+
+    #[tokio::test]
+    async fn primary_uses_local_id_for_checks_and_remote_id_for_adapter() {
+        let primary = RecordingProvider::new();
+        primary
+            .script
+            .push_response(vec![StreamEvent::TextDelta { text: "ok".into() }])
+            .unwrap();
+        let seen = Mutex::new(Vec::new());
+        let started = FallbackChain::default()
+            .start_with_admission(
+                primary.as_ref(),
+                ChatRequest::new("second::shared", vec![]),
+                Some("shared"),
+                &CancellationToken::new(),
+                |request| future::ready(Ok(request)),
+                |request| {
+                    seen.lock().unwrap().push(request.model.clone());
+                    future::ready(Ok(()))
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(started.model_id, "second::shared");
+        assert_eq!(*seen.lock().unwrap(), vec!["second::shared"]);
+        assert_eq!(primary.attempts.lock().unwrap()[0].model, "shared");
     }
 
     #[tokio::test]
