@@ -185,6 +185,26 @@ mod tests {
         ToolContext::new(workspace, CancellationToken::new()).unwrap()
     }
 
+    #[cfg(target_os = "linux")]
+    fn has_required_landlock(workspace: &Path) -> bool {
+        match loom_sandbox::linux::run_in_restricted_thread(
+            loom_sandbox::SandboxPolicy::WorkspaceWrite,
+            workspace,
+            || Ok::<_, LoomError>(()),
+        ) {
+            Ok(()) => true,
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("kernel does not support all required Landlock rules") =>
+            {
+                eprintln!("skipping sandbox test on unsupported Landlock kernel: {error}");
+                false
+            }
+            Err(error) => panic!("Landlock preflight failed unexpectedly: {error}"),
+        }
+    }
+
     fn approve(context: &ToolContext, tool: &str, command: &str) {
         let outcome = context
             .permissions()
@@ -214,7 +234,8 @@ mod tests {
             &schema(r#"{"value":{"type":"string"}}"#, &["value"]),
         )
         .unwrap();
-        let context = context(workspace.path());
+        let context =
+            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
         let arguments = json!({"value": "hello world"});
         approve(&context, "echo_arg", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -236,7 +257,8 @@ mod tests {
             &schema(r#"{"value":{"type":"string"}}"#, &["value"]),
         )
         .unwrap();
-        let context = context(workspace.path());
+        let context =
+            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
         let arguments = json!({"value": "relative works"});
         approve(&context, "print_arg", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -271,7 +293,8 @@ mod tests {
             &schema("{}", &[]),
         )
         .unwrap();
-        let context = context(workspace.path());
+        let context =
+            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
         let arguments = json!({});
         approve(&context, "fail", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -303,8 +326,9 @@ mod tests {
             &schema("{}", &[]),
         )
         .unwrap();
-        let context =
-            context(workspace.path()).with_limits(1024, std::time::Duration::from_millis(100));
+        let context = context(workspace.path())
+            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full)
+            .with_limits(1024, std::time::Duration::from_millis(100));
         let arguments = json!({});
         approve(&context, "slow", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -352,6 +376,9 @@ mod tests {
     #[tokio::test]
     async fn sandbox_blocks_writes_outside_workspace() {
         let workspace = TempDir::new();
+        if !has_required_landlock(workspace.path()) {
+            return;
+        }
         let outside = TempDir::new();
         let target = outside.path().join("blocked.txt");
         let script = workspace.path().join("write.sh");
