@@ -2,7 +2,7 @@
 set -eu
 
 # Nama repositori untuk skrip mandiri. LOOM_RELEASE_BASE juga dipakai oleh fixture HTTPS.
-release_base_default=https://github.com/pandhu-rendra/loom/releases
+release_base_default=https://github.com/always-loom/loom/releases
 
 message() {
     case "$1" in

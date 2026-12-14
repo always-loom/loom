@@ -57,6 +57,7 @@ install() {
 }
 
 @test "dry run has no side effects and uses a plain output snapshot" {
+    [[ "$release_base_default" == https://github.com/always-loom/loom/releases ]]
     run install --dry-run --plain --version 9.1.2 --no-modify-path
     [[ "$status" == 0 ]]
     expected=$(printf 'Loom Installer\nAI coding agent for your terminal\n[1/5] [ok] Detected %s\nDry run %s\n%s/download/v9.1.2/SHA256SUMS' \

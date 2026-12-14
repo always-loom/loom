@@ -24,7 +24,7 @@ param(
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
     $originalTls = [Net.ServicePointManager]::SecurityProtocol
-    $releaseDefault = 'https://github.com/pandhu-rendra/loom/releases'
+    $releaseDefault = 'https://github.com/always-loom/loom/releases'
     $releaseBase = if ($env:LOOM_RELEASE_BASE) { $env:LOOM_RELEASE_BASE.TrimEnd('/') } else { $releaseDefault }
     $locale = if ($env:LC_ALL) { $env:LC_ALL } else { $env:LANG }
     $indonesian = $locale -match '^id(?:$|[_\.-])'

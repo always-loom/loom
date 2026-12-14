@@ -159,5 +159,5 @@ menjalankan pemasangan dari aset GitHub setelah publikasi. Lihat
 - [ ] Upgrade, pengulangan instalasi, uninstall, dan purge dengan konfirmasi.
 - [ ] Proxy, Gatekeeper atau SmartScreen, dan `Zone.Identifier` pada NTFS.
 
-[releases]: https://github.com/pandhu-rendra/loom/releases
+[releases]: https://github.com/always-loom/loom/releases
 [download]: https://useloom.my.id/download
