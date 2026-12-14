@@ -131,7 +131,9 @@ mod tests {
     fn skip_if_landlock_unavailable(policy: SandboxPolicy, workspace: &Path) -> bool {
         let result = run_in_restricted_thread(policy, workspace, || Ok::<_, LoomError>(()));
         if result.is_err() {
-            eprintln!("skipping: runner does not provide the Landlock rights required by {policy:?}");
+            eprintln!(
+                "skipping: runner does not provide the Landlock rights required by {policy:?}"
+            );
             return true;
         }
         false
