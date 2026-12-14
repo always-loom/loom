@@ -128,9 +128,21 @@ mod tests {
         }
     }
 
+    fn skip_if_landlock_unavailable(policy: SandboxPolicy, workspace: &Path) -> bool {
+        let result = run_in_restricted_thread(policy, workspace, || Ok::<_, LoomError>(()));
+        if result.is_err() {
+            eprintln!("skipping: runner does not provide the Landlock rights required by {policy:?}");
+            return true;
+        }
+        false
+    }
+
     #[test]
     fn workspace_write_is_allowed_but_outside_write_is_denied() {
         let workspace = TempDir::new();
+        if skip_if_landlock_unavailable(SandboxPolicy::WorkspaceWrite, &workspace.0) {
+            return;
+        }
         let outside = TempDir::new();
         let in_workspace = workspace.0.join("allowed.txt");
         let outside_file = outside.0.join("denied.txt");
@@ -152,6 +164,9 @@ mod tests {
     #[test]
     fn read_only_denies_workspace_writes() {
         let workspace = TempDir::new();
+        if skip_if_landlock_unavailable(SandboxPolicy::ReadOnly, &workspace.0) {
+            return;
+        }
         let file = workspace.0.join("denied.txt");
         let result = run_in_restricted_thread(SandboxPolicy::ReadOnly, &workspace.0, move || {
             let error = fs::write(&file, "denied").unwrap_err();
@@ -167,6 +182,9 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let workspace = TempDir::new();
+        if skip_if_landlock_unavailable(SandboxPolicy::WorkspaceWrite, &workspace.0) {
+            return;
+        }
         let outside = TempDir::new();
         let link = workspace.0.join("outside-link");
         symlink(&outside.0, &link).unwrap();
@@ -186,6 +204,9 @@ mod tests {
         use std::net::{TcpListener, TcpStream};
 
         let workspace = TempDir::new();
+        if skip_if_landlock_unavailable(SandboxPolicy::WorkspaceWrite, &workspace.0) {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let result =

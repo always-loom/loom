@@ -189,10 +189,12 @@ param(
             [IO.File]::Move($Source, $Destination)
             return
         }
+        $backup = Join-Path $Bin ('.loom-old-' + [guid]::NewGuid() + '.exe')
         try {
-            [IO.File]::Replace($Source, $Destination, $null)
+            [IO.File]::Replace($Source, $Destination, $backup)
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
         } catch [IO.IOException] {
-            $backup = Join-Path $Bin ('.loom-old-' + [guid]::NewGuid())
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
             [IO.File]::Move($Destination, $backup)
             try { [IO.File]::Move($Source, $Destination) } catch {
                 if (-not (Test-Path -LiteralPath $Destination)) { [IO.File]::Move($backup, $Destination) }
