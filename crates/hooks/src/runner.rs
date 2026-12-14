@@ -422,12 +422,27 @@ mod tests {
     }
 
     fn test_runner(hooks: Vec<HookConfig>) -> HookRunner {
-        HookRunner::new(
-            hooks,
-            std::env::current_dir().unwrap(),
+        HookRunner::new(hooks, std::env::current_dir().unwrap(), SandboxPolicy::Full).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn has_required_landlock(workspace: &Path) -> bool {
+        match loom_sandbox::linux::run_in_restricted_thread(
             SandboxPolicy::WorkspaceWrite,
-        )
-        .unwrap()
+            workspace,
+            || Ok::<_, LoomError>(()),
+        ) {
+            Ok(()) => true,
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("kernel does not support all required Landlock rules") =>
+            {
+                eprintln!("skipping hook sandbox test on unsupported Landlock kernel: {error}");
+                false
+            }
+            Err(error) => panic!("Landlock preflight failed unexpectedly: {error}"),
+        }
     }
 
     fn denial_runner(denials: &[(&str, u8)]) -> HookRunner {
@@ -534,6 +549,9 @@ mod tests {
     #[tokio::test]
     async fn workspace_policy_blocks_hook_writes_outside_workspace() {
         let workspace = tempfile::tempdir().unwrap();
+        if !has_required_landlock(workspace.path()) {
+            return;
+        }
         let outside = tempfile::tempdir().unwrap();
         let target = outside.path().join("hook-output.txt");
         let runner = HookRunner::new(
