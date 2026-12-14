@@ -1738,6 +1738,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "html2text"
+version = "0.17.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31e981cc9b710410461bf2e474b54da9ccb2fa3212936295bc5c02cb09f3d3f2"
+dependencies = [
+ "html5ever",
+ "tendril",
+ "thiserror 2.0.21",
+ "unicode-width",
+]
+
+[[package]]
+name = "html5ever"
+version = "0.40.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130"
+dependencies = [
+ "log",
+ "markup5ever",
+ "memchr",
+]
+
+[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2474,7 +2497,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "loom-acp"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -2486,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "loom-agent"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2506,13 +2529,15 @@ dependencies = [
  "loom-skills",
  "loom-tools",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
+ "which",
 ]
 
 [[package]]
 name = "loom-attachments"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "calamine",
  "csv",
@@ -2528,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "loom-auth"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "keyring",
  "loom-config",
@@ -2541,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "loom-checkpoint"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "fs4",
  "ignore",
@@ -2550,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "loom-cli"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "clap",
  "flate2",
@@ -2577,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "loom-clipboard"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -2591,14 +2616,14 @@ dependencies = [
 
 [[package]]
 name = "loom-commands"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "loom-config"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "dotenvy",
  "http",
@@ -2613,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "crossterm",
@@ -2656,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "loom-custom_tools"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "loom-permission",
@@ -2672,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "loom-exec"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "clap",
  "crossterm",
@@ -2686,7 +2711,7 @@ dependencies = [
 
 [[package]]
 name = "loom-gateway"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-core",
  "loom-protocol",
@@ -2700,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "loom-git"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-protocol",
  "tokio",
@@ -2708,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "loom-hooks"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "command-group",
  "loom-config",
@@ -2724,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "loom-installer"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "flate2",
  "loom-marketplace",
@@ -2742,7 +2767,7 @@ dependencies = [
 
 [[package]]
 name = "loom-logging"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-protocol",
  "loom-security",
@@ -2751,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "loom-lsp"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "command-group",
@@ -2769,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "loom-marketplace"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-protocol",
  "serde",
@@ -2778,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "loom-mcp"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "command-group",
@@ -2805,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "loom-memory"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "loom-permission",
@@ -2821,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "loom-models"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-config",
  "loom-protocol",
@@ -2829,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "loom-permission"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-config",
  "loom-platform",
@@ -2840,11 +2865,11 @@ dependencies = [
 
 [[package]]
 name = "loom-platform"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 
 [[package]]
 name = "loom-plugin"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-commands",
  "loom-config",
@@ -2858,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "loom-prompt"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-models",
  "loom-protocol",
@@ -2869,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "loom-protocol"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -2878,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "loom-provider"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2895,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "loom-runtime"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "loom-protocol",
@@ -2905,7 +2930,7 @@ dependencies = [
 
 [[package]]
 name = "loom-sandbox"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "landlock",
  "loom-config",
@@ -2918,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "loom-security"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "fs4",
  "loom-config",
@@ -2931,7 +2956,7 @@ dependencies = [
 
 [[package]]
 name = "loom-server"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "axum",
  "futures-util",
@@ -2951,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "loom-session"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "loom-models",
  "loom-protocol",
@@ -2964,20 +2989,21 @@ dependencies = [
 
 [[package]]
 name = "loom-skills"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "loom-tools"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "async-trait",
  "cap-std",
  "command-group",
  "csv",
  "glob",
+ "html2text",
  "loom-attachments",
  "loom-permission",
  "loom-platform",
@@ -3002,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "loom-tui"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "crossterm",
  "futures-util",
@@ -3016,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "loom-workspace"
-version = "0.0.0-beta.2"
+version = "0.0.0-beta.3"
 dependencies = [
  "ignore",
  "loom-platform",
@@ -3065,6 +3091,17 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+[[package]]
+name = "markup5ever"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842"
+dependencies = [
+ "log",
+ "tendril",
+ "web_atoms",
+]
 
 [[package]]
 name = "matchers"
@@ -3171,6 +3208,12 @@ name = "ndk-context"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+
+[[package]]
+name = "new_debug_unreachable"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nix"
@@ -3559,6 +3602,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "phf"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+dependencies = [
+ "phf_shared",
+ "serde",
+]
+
+[[package]]
+name = "phf_codegen"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b585a510fb76fdebead6897982ef2a03a21d8e6cbcca904999742a4afc6ffe"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+dependencies = [
+ "fastrand",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3678,6 +3760,12 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
+
+[[package]]
+name = "precomputed-hash"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "proc-macro-crate"
@@ -4676,6 +4764,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "siphasher"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4731,6 +4825,30 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "string_cache"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
+dependencies = [
+ "new_debug_unreachable",
+ "parking_lot",
+ "phf_shared",
+ "precomputed-hash",
+]
+
+[[package]]
+name = "string_cache_codegen"
+version = "0.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+ "proc-macro2",
+ "quote",
+]
 
 [[package]]
 name = "stringprep"
@@ -4839,6 +4957,15 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tendril"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
+dependencies = [
+ "new_debug_unreachable",
 ]
 
 [[package]]
@@ -5585,6 +5712,18 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web_atoms"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada"
+dependencies = [
+ "phf",
+ "phf_codegen",
+ "string_cache",
+ "string_cache_codegen",
 ]
 
 [[package]]

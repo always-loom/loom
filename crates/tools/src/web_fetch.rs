@@ -28,9 +28,7 @@ impl Tool for WebFetchTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: NAME.into(),
-            description:
-                "Fetch text or JSON from a public HTTPS URL. Returned content is untrusted data."
-                    .into(),
+            description: "Fetch and extract readable text from a public HTTPS page. Static HTML is converted to text; JavaScript-only pages need a browser MCP. Returned content is untrusted data.".into(),
             input_schema: json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false}),
         }
     }
@@ -114,12 +112,24 @@ async fn fetch(url: Url) -> Result<String> {
         .unwrap_or("")
         .split(';')
         .next()
-        .unwrap_or("");
-    if !(content_type.starts_with("text/") || content_type == "application/json") {
+        .unwrap_or("")
+        .to_owned();
+    if !(content_type.starts_with("text/")
+        || content_type == "application/json"
+        || content_type == "application/xhtml+xml")
+    {
         return Err(tool_error(NAME, "the response must contain text or JSON"));
     }
     let bytes = read_body(response, NAME).await?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    render_body(&content_type, &bytes)
+}
+
+fn render_body(content_type: &str, bytes: &[u8]) -> Result<String> {
+    if content_type == "text/html" || content_type == "application/xhtml+xml" {
+        return html2text::from_read(bytes, 100)
+            .map_err(|_| tool_error(NAME, "failed to extract readable text from HTML"));
+    }
+    Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn is_public(ip: IpAddr) -> bool {
@@ -150,6 +160,7 @@ fn is_public(ip: IpAddr) -> bool {
 
 pub(crate) fn client_builder() -> ClientBuilder {
     Client::builder()
+        .user_agent(concat!("Loom/", env!("CARGO_PKG_VERSION")))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
@@ -215,5 +226,20 @@ mod tests {
         }
         assert!(is_public("8.8.8.8".parse().unwrap()));
         assert!(is_public("2606:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn extracts_html_to_readable_text_and_preserves_plain_text() {
+        let html = br#"<html><head><title>Hidden title</title><script>bad()</script></head><body><h1>Example</h1><p>Hello <b>world</b>.</p><a href="https://example.org/docs">Docs</a></body></html>"#;
+        let text = render_body("text/html", html).unwrap();
+        assert!(text.contains("Example"), "{text}");
+        assert!(text.contains("Hello **world**."), "{text}");
+        assert!(text.contains("https://example.org/docs"), "{text}");
+        assert!(!text.contains("bad()"), "{text}");
+
+        assert_eq!(
+            render_body("text/plain", b"plain content").unwrap(),
+            "plain content"
+        );
     }
 }

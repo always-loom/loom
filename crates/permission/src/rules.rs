@@ -274,9 +274,6 @@ impl PermissionManager {
                     PermissionOutcome::Allowed
                 }
             }
-            PermissionAction::Network if self.policy != SandboxPolicy::Full => {
-                PermissionOutcome::Denied("network access is disabled by the sandbox policy".into())
-            }
             PermissionAction::Network => PermissionOutcome::RequiresApproval(format!(
                 "network access requires one-call approval: {}",
                 request.resource
@@ -460,29 +457,35 @@ mod tests {
 
     #[test]
     fn network_access_needs_a_fresh_one_call_approval() {
-        let manager = manager(SandboxPolicy::Full, Os::Linux);
         let request = PermissionRequest {
             tool: "mcp__remote__search".into(),
             action: PermissionAction::Network,
             resource: "remote search payload sha256 abc".into(),
         };
-        assert!(matches!(
-            manager.precheck(&request),
-            PermissionOutcome::RequiresApproval(_)
-        ));
-        assert!(matches!(
-            manager.resolve(&request, Approval::AllowForSession),
-            PermissionOutcome::Denied(_)
-        ));
-        assert_eq!(
-            manager.resolve(&request, Approval::Allow),
-            PermissionOutcome::Allowed
-        );
-        assert_eq!(manager.precheck(&request), PermissionOutcome::Allowed);
-        manager.authorize(&request).unwrap();
-        assert!(matches!(
-            manager.precheck(&request),
-            PermissionOutcome::RequiresApproval(_)
-        ));
+        for policy in [
+            SandboxPolicy::ReadOnly,
+            SandboxPolicy::WorkspaceWrite,
+            SandboxPolicy::Full,
+        ] {
+            let manager = manager(policy, Os::Linux);
+            assert!(matches!(
+                manager.precheck(&request),
+                PermissionOutcome::RequiresApproval(_)
+            ));
+            assert!(matches!(
+                manager.resolve(&request, Approval::AllowForSession),
+                PermissionOutcome::Denied(_)
+            ));
+            assert_eq!(
+                manager.resolve(&request, Approval::Allow),
+                PermissionOutcome::Allowed
+            );
+            assert_eq!(manager.precheck(&request), PermissionOutcome::Allowed);
+            manager.authorize(&request).unwrap();
+            assert!(matches!(
+                manager.precheck(&request),
+                PermissionOutcome::RequiresApproval(_)
+            ));
+        }
     }
 }

@@ -34,8 +34,10 @@ use loom_tools::{
     QuestionHandler, Tool, ToolApprovalHandler, ToolContext,
 };
 use serde_json::Value;
+use std::io::Read;
+use std::time::Duration;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -376,6 +378,7 @@ impl AgentRunner {
             .build_prompt(context, AgentMode::Build, &definitions)
             .await?;
         let mut tool_rounds = 0;
+        let mut tool_call_counts = HashMap::<String, usize>::new();
 
         loop {
             if context.cancel.is_cancelled() {
@@ -431,8 +434,14 @@ impl AgentRunner {
 
             for call in &response.tool_calls {
                 if failure.is_none() {
+                    let key = format!("{}:{}", call.name, call.input);
+                    let repeat_count = tool_call_counts.entry(key).or_default();
+                    *repeat_count += 1;
                     let result = if context.cancel.is_cancelled() {
                         Err(LoomError::Cancelled)
+                    } else if *repeat_count > 1 {
+                        self.reject_repeated_tool_call(context, call, *repeat_count)
+                            .await
                     } else {
                         self.run_tool_call(context, call, &definitions, true).await
                     };
@@ -444,7 +453,7 @@ impl AgentRunner {
                         Err(error) => {
                             batch.push(tool_result(
                                 call.id.clone(),
-                                "Tool did not return a result before the turn stopped".into(),
+                                "Tool call was stopped to prevent a repeated-call loop".into(),
                                 true,
                             ));
                             failure = Some(error);
@@ -469,6 +478,37 @@ impl AgentRunner {
             }
             tool_rounds += 1;
         }
+    }
+
+    async fn reject_repeated_tool_call(
+        &self,
+        context: &TurnContext,
+        call: &ToolCall,
+        repeat_count: usize,
+    ) -> Result<(String, bool)> {
+        let message = "This identical tool call already ran. Use its earlier result and answer the user; do not call it again.";
+        context.events.emit(Event::ToolCallBegin {
+            turn_id: context.turn_id,
+            call_id: call.id.clone(),
+            name: call.name.clone(),
+        });
+        context.events.emit(Event::ToolOutput {
+            turn_id: context.turn_id,
+            call_id: call.id.clone(),
+            text: message.into(),
+            truncated: false,
+        });
+        context.events.emit(Event::ToolCallEnd {
+            turn_id: context.turn_id,
+            call_id: call.id.clone(),
+            ok: false,
+        });
+        if repeat_count > 2 {
+            return Err(LoomError::Provider(
+                "provider repeated an identical tool call; stopped the tool loop".into(),
+            ));
+        }
+        Ok((message.into(), true))
     }
 
     async fn run_tool_call(
@@ -1006,6 +1046,18 @@ impl AgentRunner {
                 .map(|definition| definition.name.clone())
                 .collect();
             for definition in mcp.definitions() {
+                if let Some(alias) = hermes_media_alias(&definition.name) {
+                    if names.insert(alias.to_owned()) {
+                        definitions.push(ToolDefinition {
+                            name: alias.to_owned(),
+                            description: format!(
+                                "Hermes-compatible alias for MCP tool `{}`. {}",
+                                definition.name, definition.description
+                            ),
+                            input_schema: definition.input_schema.clone(),
+                        });
+                    }
+                }
                 if names.insert(definition.name.clone()) {
                     definitions.push(ToolDefinition {
                         name: definition.name,
@@ -1029,6 +1081,9 @@ impl AgentRunner {
         }
         definitions.push(session_search_definition());
         definitions.push(vision_analyze_definition());
+        if which::which("ffmpeg").is_ok() {
+            definitions.push(video_analyze_definition());
+        }
         definitions
     }
 
@@ -1045,6 +1100,9 @@ impl AgentRunner {
         if name == "vision_analyze" {
             return self.vision_analyze(turn_context, arguments, context).await;
         }
+        if name == "video_analyze" {
+            return self.video_analyze(turn_context, arguments, context).await;
+        }
         if matches!(name, "task" | "delegate_task") && self.tools.get(name).is_none() {
             if let Some(manager) = &self.subagents {
                 let runner = manager.for_turn(turn_context);
@@ -1057,6 +1115,15 @@ impl AgentRunner {
             return self.tools.execute(name, arguments, context).await;
         }
         if let Some(mcp) = &self.mcp {
+            if matches!(name, "image_generate" | "text_to_speech") {
+                if let Some(route) = mcp
+                    .definitions()
+                    .into_iter()
+                    .find(|definition| hermes_media_alias(&definition.name) == Some(name))
+                {
+                    return mcp.execute(&route.name, arguments, context).await;
+                }
+            }
             if mcp.contains(name) {
                 return mcp.execute(name, arguments, context).await;
             }
@@ -1129,6 +1196,154 @@ impl AgentRunner {
                     ContentBlock::Image { mime, data },
                 ],
             )],
+        );
+        let response = self.stream_response(turn_context, request, false).await?;
+        Ok(loom_tools::ToolOutput::new(response.text))
+    }
+
+    async fn video_analyze(
+        &self,
+        turn_context: &TurnContext,
+        arguments: Value,
+        context: &ToolContext,
+    ) -> Result<loom_tools::ToolOutput> {
+        const MAX_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
+        let invalid = |message: &str| LoomError::Tool {
+            name: "video_analyze".into(),
+            message: message.into(),
+        };
+        let object = arguments
+            .as_object()
+            .ok_or_else(|| invalid("arguments must be an object"))?;
+        if object
+            .keys()
+            .any(|key| key != "video_url" && key != "question")
+        {
+            return Err(invalid("only local video paths are supported"));
+        }
+        let video = object
+            .get("video_url")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("video_url must be a local video path"))?;
+        let question = object
+            .get("question")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("question must be a string"))?;
+        if !self.config.model.supports_images || !self.provider.capabilities().images {
+            return Err(invalid("active model or provider does not support images"));
+        }
+        let ffmpeg = which::which("ffmpeg")
+            .map_err(|_| invalid("ffmpeg is required; install it and retry"))?;
+        let source = loom_tools::resolve_existing_path(context, video, "video_analyze").await?;
+        let source_file = context.open_resolved_file(&source, "video_analyze").await?;
+        if source_file
+            .metadata()
+            .map_err(|error| invalid(&error.to_string()))?
+            .len()
+            > MAX_VIDEO_BYTES
+        {
+            return Err(invalid("video exceeds 100 MiB limit"));
+        }
+        context
+            .authorize_permission(PermissionRequest::command(
+                "video_analyze",
+                "ffmpeg extracts up to six frames from the approved local video",
+            ))
+            .await?;
+        let directory = tempfile::Builder::new()
+            .prefix(".loom-video-")
+            .tempdir_in(context.workspace_root())
+            .map_err(|error| invalid(&format!("cannot create frame workspace: {error}")))?;
+        let video_path = directory.path().join("input-video");
+        let mut bytes = Vec::new();
+        source_file
+            .take(MAX_VIDEO_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| invalid(&format!("cannot read video: {error}")))?;
+        if bytes.len() as u64 > MAX_VIDEO_BYTES {
+            return Err(invalid("video exceeds 100 MiB limit"));
+        }
+        std::fs::write(&video_path, bytes)
+            .map_err(|error| invalid(&format!("cannot stage video: {error}")))?;
+        let pattern = directory.path().join("frame-%02d.jpg");
+        let args = ["-nostdin", "-v", "error", "-i"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain([video_path.to_string_lossy().into_owned()])
+            .chain(
+                ["-vf", "fps=1/10,scale=512:-2", "-frames:v", "6"]
+                    .into_iter()
+                    .map(str::to_owned),
+            )
+            .chain([pattern.to_string_lossy().into_owned()])
+            .collect::<Vec<_>>();
+        let launch = loom_sandbox::SandboxLaunch::prepare(
+            context.os(),
+            context.sandbox_policy(),
+            context.workspace_root(),
+            ffmpeg.as_os_str(),
+            &args,
+        )?;
+        let executable = launch.program().to_owned();
+        let args = launch.args().to_vec();
+        let frame_dir = directory.path().to_path_buf();
+        let workspace = frame_dir.clone();
+        let cancellation = context.cancellation().clone();
+        let timeout = context.command_timeout().min(Duration::from_secs(120));
+        let process = tokio::task::spawn_blocking(move || {
+            launch.run(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| {
+                        LoomError::Internal(format!("ffmpeg runtime failed: {error}"))
+                    })?;
+                runtime.block_on(loom_tools::run_process(
+                    "video_analyze",
+                    &executable,
+                    &args,
+                    &workspace,
+                    &cancellation,
+                    timeout,
+                    8192,
+                ))
+            })
+        });
+        let output = tokio::select! {
+            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            result = process => result.map_err(|error| invalid(&format!("ffmpeg task failed: {error}")))??,
+        };
+        if !output.text.starts_with("[exit code: 0]") {
+            return Err(invalid(&format!(
+                "frame extraction failed: {}",
+                output.text
+            )));
+        }
+        let mut content = vec![ContentBlock::Text {
+            text: question.to_owned(),
+        }];
+        for entry in std::fs::read_dir(&frame_dir).map_err(|error| invalid(&error.to_string()))? {
+            let path = entry.map_err(|error| invalid(&error.to_string()))?.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("jpg") {
+                continue;
+            }
+            let file = std::fs::File::open(&path).map_err(|error| invalid(&error.to_string()))?;
+            let prepared = loom_attachments::prepare_verified_file_from_handle(
+                path,
+                file,
+                &loom_attachments::limits::AttachmentLimits::default(),
+            )
+            .map_err(|error| invalid(&error.to_string()))?;
+            if let loom_attachments::PreparedAttachment::Image { mime, data } = prepared {
+                content.push(ContentBlock::Image { mime, data });
+            }
+        }
+        if content.len() == 1 {
+            return Err(invalid("ffmpeg found no video frames to analyze"));
+        }
+        let request = ChatRequest::new(
+            self.config.model.id.clone(),
+            vec![Message::with_content(Role::User, content)],
         );
         let response = self.stream_response(turn_context, request, false).await?;
         Ok(loom_tools::ToolOutput::new(response.text))
@@ -1249,6 +1464,36 @@ fn vision_analyze_definition() -> ToolDefinition {
             "required": ["image_url", "question"],
             "additionalProperties": false
         }),
+    }
+}
+
+fn video_analyze_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "video_analyze".into(),
+        description: "Analyze a local video by extracting up to six frames with ffmpeg and querying the active vision model.".into(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "video_url": {"type": "string", "description": "Local video path; remote URLs are not fetched."},
+                "question": {"type": "string", "description": "What to inspect in the video."}
+            },
+            "required": ["video_url", "question"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+fn hermes_media_alias(name: &str) -> Option<&'static str> {
+    if !name.starts_with("mcp__") {
+        return None;
+    }
+    let tool = name.rsplit("__").next()?.to_ascii_lowercase();
+    if ["image_generate", "generate_image", "image_generation"].contains(&tool.as_str()) {
+        Some("image_generate")
+    } else if ["text_to_speech", "generate_speech", "speech_generation"].contains(&tool.as_str()) {
+        Some("text_to_speech")
+    } else {
+        None
     }
 }
 
@@ -1794,6 +2039,25 @@ impl AgentRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hermes_media_aliases_match_only_supported_mcp_names() {
+        assert_eq!(
+            hermes_media_alias("mcp__media__text_to_speech"),
+            Some("text_to_speech")
+        );
+        assert_eq!(
+            hermes_media_alias("mcp__media__generate_image"),
+            Some("image_generate")
+        );
+        assert_eq!(hermes_media_alias("mcp__media__list_voices"), None);
+        assert_eq!(hermes_media_alias("text_to_speech"), None);
+        assert_eq!(video_analyze_definition().name, "video_analyze");
+        assert_eq!(
+            video_analyze_definition().input_schema["required"],
+            serde_json::json!(["video_url", "question"])
+        );
+    }
     use loom_sandbox::SandboxPolicy;
     use std::path::Path;
 

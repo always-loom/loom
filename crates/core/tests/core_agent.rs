@@ -356,10 +356,10 @@ provider = "openai"
     .unwrap();
     let key = "random-local-example";
     let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(root.path())))
-        .load_with_env(&Environment::from([
-            ("LOOM_TEST_PROVIDER_KEY".into(), key.into()),
-            ("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into()),
-        ]))
+        .load_with_env(&Environment::from([(
+            "LOOM_TEST_PROVIDER_KEY".into(),
+            key.into(),
+        )]))
         .unwrap();
     let provider = Arc::new(RecordingProvider {
         script: MockProvider::new(),

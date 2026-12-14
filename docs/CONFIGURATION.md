@@ -80,10 +80,9 @@ didefinisikan proyek mengganti nilai global dengan nama yang sama. Environment p
 mengalahkan nilai `.env`. Variabel `LOOM_PROFILE`, `LOOM_MODEL`, dan `LOOM_PROVIDER` memilih
 profil/model/provider aktif. `.env` dibaca tanpa mengubah environment proses.
 
-`loom.toml` proyek yang berisi provider, model, profile, sandbox, security, MCP, custom tool,
-atau hook ditolak secara default karena dapat mengubah tujuan jaringan atau menjalankan proses.
-Setelah memeriksa file, izinkan dari environment proses dengan `LOOM_TRUST_PROJECT_CONFIG=1`.
-Nilai dari `.env` tidak dapat mengaktifkan trust.
+`loom.toml` proyek digabung otomatis dengan konfigurasi global. Tool tetap memakai permission
+dan sandbox Loom; MCP meminta approval saat dijalankan. Tinjau konfigurasi proyek sebelum
+menjalankan Loom di repo yang tidak dikenal.
 
 ## Contoh
 
@@ -213,9 +212,10 @@ dilaporkan sebagai error konfigurasi.
 ketika sesi dibuka kembali. `read_media` mengekstrak teks dari PDF, Word, spreadsheet,
 CSV, dan berkas teks yang dapat dibaca sesuai kebijakan workspace.
 
-Tool `web_fetch` dan `web_search` memerlukan sandbox `full`. `web_fetch` hanya
-mengambil teks atau JSON melalui HTTPS di port 443, menolak tujuan DNS nonpublik,
-dan berhenti saat server meminta pengalihan.
+Tool `web_fetch` dan `web_search` meminta approval jaringan satu kali; keduanya dapat dipakai
+di semua mode sandbox. `web_fetch` mengambil halaman HTTPS publik di port 443, mengubah HTML
+statis menjadi teks, menolak tujuan DNS nonpublik, dan berhenti saat server meminta pengalihan.
+Situs yang merender konten hanya lewat JavaScript memerlukan browser MCP.
 
 `web_search` memakai API pencarian melalui environment proses. Browser pengguna
 bebas dipilih.

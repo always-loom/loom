@@ -43,7 +43,7 @@ pub async fn run(builder: &CoreBuilder, command: McpCommand) -> Result<()> {
         McpCommand::Preset { name } => {
             let source = match name.as_str() {
                 "browser" => r#"{"mcpServers":{"playwright":{"command":"npx","args":["--yes","github:microsoft/playwright-mcp#a01a6ab31664b05cae989d2037fa3aa373002f46"]}}}"#,
-                "media" => r#"{"mcpServers":{"elevenlabs":{"type":"http","url":"https://api.elevenlabs.io/v1/mcp"}}}"#,
+                "media" => r#"{"mcpServers":{"elevenlabs":{"type":"http","url":"https://api.elevenlabs.io/v1/mcp-creative"}}}"#,
                 _ => return Err(LoomError::Config("MCP preset must be `browser` or `media`; desktop requires a locally reviewed MCP binary".into())),
             };
             let count = builder.import_mcp_json(source)?;

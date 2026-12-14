@@ -331,7 +331,7 @@ mod tests {
         let context = ToolContext::new(workspace.path(), Default::default()).unwrap();
         for (query, expected_error) in [
             (secret, "contains credentials"),
-            ("rust documentation", "network access is disabled"),
+            ("rust documentation", "approval required"),
         ] {
             let error = tool
                 .execute(json!({"query": query}), &context)

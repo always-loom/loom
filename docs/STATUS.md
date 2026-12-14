@@ -1,7 +1,39 @@
 # Status proyek
 
-Terakhir diperbarui: 13 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 14 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
+
+## Perbaikan terbaru
+
+- Prompt agent kini mewajibkan aksi workspace memakai tool yang sesuai, verifikasi file sebelum menyebut lokasinya,
+  dan pelaporan hasil perintah. Loop tool yang mengulang input identik ditekan; pengulangan berulang menghentikan
+  giliran dengan error eksplisit. Tes regresi `df -h` ter-sandbox selesai dan menghasilkan keluaran.
+  `just check` lulus; binary lokal `.bin/loom` dibangun ulang dan `loom doctor` lulus.
+- Empat live eval berhasil pada 9router lokal (`http://localhost:20128/v1`, model
+  `nous/upstage/solar-mini4:free`): discovery + tool call, compaction, fallback, dan Anthropic proxy.
+  API key hanya dipakai di environment proses dan tidak disimpan ke workspace.
+- Konfigurasi proyek tidak lagi memerlukan `LOOM_TRUST_PROJECT_CONFIG`; tool jaringan meminta
+  approval satu kali pada semua kebijakan sandbox. `web_fetch` mengubah HTML statis jadi teks.
+  `just check` lulus pada 14 Des 2026; empat live eval tetap dilewati karena perlu API key.
+- Hasil tool TUI kini terbuka otomatis saat tool berjalan dan tetap dapat diciutkan dengan klik.
+  Semua tool dari model melewati `AgentRunner::run_tool_call` dan event `ToolOutput` yang sama;
+  tidak ditemukan jalur tool lain yang menyembunyikan output secara terpisah.
+- Audit kapabilitas: read/write/edit/patch, shell, terminal session, web fetch/search, MCP Playwright,
+  todo, vision, media MCP, memory, session search, subagent, gateway Telegram/Discord, dan cron tersedia
+  lewat tool bawaan atau konfigurasi. Batas: web search perlu API key; browser/media perlu MCP terpasang;
+  todo hanya untuk sesi aktif; cron berhenti saat Loom keluar. Computer use desktop, persistent Kanban,
+  artifact dengan anotasi komentar, cron daemon di luar proses, dan nodes/perangkat belum ada.
+  Ollama lokal sedang tidak berjalan, jadi uji live provider belum dapat dilakukan. `just check` lulus;
+  binary `.bin/loom` dibangun ulang, `loom doctor` lulus, dan `loom tools list` memverifikasi registry aktif.
+- `just check` lulus di Linux pada perubahan ini: fmt, Clippy workspace dengan `-D warnings`,
+  dan semua tes workspace. Empat tes live eval dilewati karena perlu endpoint model dan kunci API.
+- [x] **3.7 Port tool Hermes**: 22 nama target kini memiliki jalur implementasi. Ditambah alias media MCP
+  (`image_generate`, `text_to_speech`) dan `video_analyze` lokal dengan ekstraksi frame FFmpeg
+  tersandbox, approval, batas ukuran 100 MiB, dan pembatalan. FFmpeg dan MCP media hanya
+  tersedia bila terpasang/terkonfigurasi; URL video dan lampiran media MCP belum didukung.
+  `just platforms` lulus pada enam target, tetapi skrip mengecualikan `loom-agent`; pemeriksaan
+  compile lintas target untuk perubahan agent ini belum terbukti. Runtime native macOS/Windows
+  masih perlu CI/native verification.
 
 ## Snapshot terverifikasi
 
@@ -211,16 +243,15 @@ file sungguhan dengan provider mock dan approval runtime.
 
 ## Modul yang dilengkapi
 
-Kompatibilitas Hermes mendukung 17 dari target awal 22 nama: 11 alias registry (`read_file`,
+Kompatibilitas Hermes mendukung 22 nama target tahap awal: 12 alias registry (`read_file`,
 `write_file`, `patch`, `search_files`, `execute_code`, `terminal`, `clarify`, `skills_list`,
-`skill_view`, `todo_list`, `web_extract`), alias agent `delegate_task`, `session_search` FTS5,
-`vision_analyze`, `cronjob_manage`, serta tool native `memory` dan `web_search` bila terkonfigurasi. Alias registry
+`skill_view`, `todo_list`, `web_extract`, `process_manage`), alias agent `delegate_task`, `session_search` FTS5,
+`vision_analyze`, `cronjob_manage`, `terminal_session`, tool native `memory` dan `web_search` bila terkonfigurasi, serta `image_generate`/`text_to_speech` sebagai alias MCP dinamis dan `video_analyze` lokal. Alias registry
 tetap melewati permission, approval, dan sandbox Loom. `vision_analyze` membaca gambar dalam
 workspace lalu memanggil model vision aktif; URL eksternal dan crop belum didukung. `cronjob_manage`
 menyimpan ekspresi lima kolom UTC dalam `.loom/cron/jobs.json`, meminta approval shell saat job dibuat,
 dan menjalankan command lewat sandbox selama proses Loom hidup. Job aktif dilanjutkan saat Loom dibuka
-kembali; scheduler berhenti saat proses Loom ditutup. Lima nama target lain masih memerlukan backend browser, desktop, video,
-terminal persisten, atau layanan eksternal. Sekarang `terminal_session` memberi start/read/write/stop/list untuk proses persisten; tiap start/input memakai approval dan SandboxLaunch serta session ID terikat ke workspace. `loom mcp preset browser` memakai Microsoft Playwright pada commit `a01a6ab31664b05cae989d2037fa3aa373002f46`; `loom mcp preset media` memakai remote ElevenLabs MCP dan OAuth. Preset hanya menulis konfigurasi; start MCP tetap meminta approval. Desktop masih ditahan karena tool kontrol GUI perlu kapabilitas layar/input yang tidak tersedia di sandbox workspace. Lihat ROADMAP 3.7.
+kembali; scheduler berhenti saat proses Loom ditutup. `terminal_session` menyediakan start/read/write/wait/stop/list, dengan approval untuk start/input dan session ID terikat ke workspace. `process_manage` memetakan list/poll/log/wait/kill/write ke sesi tersebut; `wait` menerima batas 1–300000 ms. `video_analyze` butuh FFmpeg, menerima video lokal maks. 100 MiB, dan menganalisis hingga enam frame dengan model vision. `loom mcp preset media` memakai ElevenCreative OAuth; alias media hanya tersedia bila server menyediakan tool yang cocok. Batas tersisa: desktop GUI, URL video, dan pemetaan konten image/audio MCP menjadi lampiran Loom; verifikasi runtime native macOS/Windows juga belum dilakukan. Lihat ROADMAP 3.7.
 
 Sesi Antigravity yang terputus dilanjutkan: tool `ask_question` kini mengirim
 pertanyaan pilihan ganda melalui runtime ke dialog TUI. Pengguna dapat memilih
@@ -317,7 +348,7 @@ dibatasi ke workspace aktif.
 ## Remediasi audit — 13 Des 2026
 
 - Tool model `checkpoint` hanya menyediakan `save` dan `list`; `undo`/`rewind` dari model ditolak. Command pengguna tetap dapat memulihkan workspace dan masih dapat menghapus file untracked.
-- Konfigurasi proyek yang mengatur provider/model, sandbox/security, MCP, custom tool, atau hook kini perlu trust eksplisit dari environment proses (`LOOM_TRUST_PROJECT_CONFIG=1`). Environment child process untuk tool dan MCP stdio memakai allowlist, tanpa mewarisi API key.
+- Konfigurasi proyek digabung otomatis tanpa environment trust flag. Tool/MCP tetap memakai permission dan sandbox Loom; environment child process memakai allowlist tanpa mewarisi API key.
 - Default live eval memakai `nous/upstage/solar-mini4:free`. Keempat eval live lulus terhadap 9router lokal: discovery/tool-calling, compaction, fallback, dan Anthropic proxy.
 - `cargo audit` memindai 596 dependency: tidak ada kerentanan dengan perbaikan tersedia; 5 advisory menandai dependency tidak terpelihara tanpa versi perbaikan (`chrono`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`).
 - `just check` lulus di Linux. Empat live eval dilewati oleh suite biasa dan dijalankan terpisah. `just platforms` sebelumnya lulus compile-check Windows GNU, macOS ARM64, dan macOS x86_64; crate backend C dan dependennya dikecualikan.

@@ -1627,7 +1627,7 @@ impl App {
                     role: MessageRole::Activity,
                     content: format!("Running tool: {name}…"),
                     detail: None,
-                    expanded: false,
+                    expanded: true,
                 });
                 self.tool_calls.insert(call_id, message);
             }
@@ -2496,7 +2496,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_progress_collapses_and_expands_on_click() {
+    fn tool_output_is_visible_and_can_be_collapsed_on_click() {
         let mut app = App::new();
         app.apply_event(Event::ToolCallBegin {
             turn_id: 1,
@@ -2517,7 +2517,7 @@ mod tests {
 
         assert_eq!(app.messages.len(), 1);
         assert_eq!(app.messages[0].content, "shell · completed");
-        assert!(!app.messages[0].expanded);
+        assert!(app.messages[0].expanded);
 
         let theme = Theme::default();
         let (transcript, activity_lines) = app.transcript(&theme);
@@ -2531,6 +2531,7 @@ mod tests {
                     .collect()
             })
             .collect::<Vec<String>>();
+        assert!(lines.iter().any(|line| line.contains("Filesystem")));
         app.activity_lines = activity_lines;
         app.transcript_map = Some(ScreenMap::new(&lines, 80));
         app.transcript_lines = lines;
@@ -2542,9 +2543,9 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
 
-        assert!(app.messages[0].expanded);
-        let (expanded, _) = app.transcript(&theme);
-        assert!(expanded
+        assert!(!app.messages[0].expanded);
+        let (collapsed, _) = app.transcript(&theme);
+        assert!(!collapsed
             .lines
             .iter()
             .flat_map(|line| &line.spans)

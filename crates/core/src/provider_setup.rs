@@ -1399,14 +1399,13 @@ mod tests {
             "[providers.local]\nbase_url = \"http://127.0.0.1:8080/v1\"\n[models.\"one\"]\nprovider = \"local\"\n",
         )
         .unwrap();
-        let trusted = Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]);
-        install_model(&dir.paths(), &trusted, "local", "two").unwrap();
+        install_model(&dir.paths(), &Environment::new(), "local", "two").unwrap();
         assert!(fs::read_to_string(dir.project())
             .unwrap()
             .contains("[models.\"two\"]"));
         assert_eq!(fs::read_to_string(dir.global()).unwrap(), global);
 
-        install_model(&dir.paths(), &trusted, "openai", "gpt-4o").unwrap();
+        install_model(&dir.paths(), &Environment::new(), "openai", "gpt-4o").unwrap();
         assert!(fs::read_to_string(dir.global())
             .unwrap()
             .contains("[models.\"gpt-4o\"]"));

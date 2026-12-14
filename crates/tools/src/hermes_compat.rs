@@ -38,6 +38,11 @@ const ALIASES: &[(&str, &str, &str)] = &[
         "Run a command through Loom's permission and sandbox checks.",
     ),
     (
+        "process_manage",
+        "terminal_session",
+        "Manage sessions created by terminal_session through Loom's approval and sandbox checks.",
+    ),
+    (
         "clarify",
         "ask_question",
         "Ask the user through Loom's interactive question picker.",
@@ -70,14 +75,33 @@ struct AliasTool {
 #[async_trait]
 impl Tool for AliasTool {
     fn definition(&self) -> ToolDefinition {
+        let input_schema = if self.name == "process_manage" {
+            serde_json::json!({
+                "type":"object",
+                "properties": {
+                    "action":{"type":"string","enum":["list","poll","log","wait","kill","write"]},
+                    "session_id":{"type":"string"},
+                    "data":{"type":"string"},
+                    "timeout_ms":{"type":"integer","minimum":1,"maximum":300000}
+                },
+                "required":["action"],"additionalProperties":false
+            })
+        } else {
+            self.schema.clone()
+        };
         ToolDefinition {
             name: self.name.into(),
             description: self.description.into(),
-            input_schema: self.schema.clone(),
+            input_schema,
         }
     }
 
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
+        let arguments = if self.name == "process_manage" {
+            normalize_process_manage_arguments(arguments)?
+        } else {
+            arguments
+        };
         self.inner
             .execute(arguments, context)
             .await
@@ -89,6 +113,50 @@ impl Tool for AliasTool {
                 error => error,
             })
     }
+}
+
+fn normalize_process_manage_arguments(mut arguments: Value) -> Result<Value> {
+    let object = arguments.as_object_mut().ok_or_else(|| LoomError::Tool {
+        name: "process_manage".into(),
+        message: "arguments must be an object".into(),
+    })?;
+    let action = object
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| LoomError::Tool {
+            name: "process_manage".into(),
+            message: "action must be a string".into(),
+        })?;
+    match action.as_str() {
+        "poll" | "log" => {
+            *object.get_mut("action").ok_or_else(|| LoomError::Tool {
+                name: "process_manage".into(),
+                message: "action is required".into(),
+            })? = Value::String("read".into())
+        }
+        "kill" => {
+            *object.get_mut("action").ok_or_else(|| LoomError::Tool {
+                name: "process_manage".into(),
+                message: "action is required".into(),
+            })? = Value::String("stop".into())
+        }
+        "write" => {
+            let data = object.remove("data").ok_or_else(|| LoomError::Tool {
+                name: "process_manage".into(),
+                message: "write requires data".into(),
+            })?;
+            object.insert("input".into(), data);
+        }
+        "list" | "wait" => {}
+        _ => {
+            return Err(LoomError::Tool {
+                name: "process_manage".into(),
+                message: "action must be list, poll, log, wait, kill, or write".into(),
+            });
+        }
+    }
+    Ok(arguments)
 }
 
 /// Register supported Hermes names where Loom already has a native equivalent.
@@ -124,8 +192,16 @@ mod tests {
     async fn aliases_are_discoverable_and_call_guarded_native_tools() {
         let mut registry = ToolRegistry::with_defaults().unwrap();
         let aliases = register_available(&mut registry).unwrap();
-        assert_eq!(aliases.len(), 7);
+        assert_eq!(aliases.len(), 8);
         assert!(registry.get("execute_code").is_some());
+        assert_eq!(
+            registry
+                .get("process_manage")
+                .unwrap()
+                .definition()
+                .input_schema["properties"]["action"]["enum"],
+            serde_json::json!(["list", "poll", "log", "wait", "kill", "write"])
+        );
 
         let temp = TempDir::new();
         fs::write(temp.path().join("note.txt"), "native tool").unwrap();
@@ -138,5 +214,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(output.text, "native tool");
+        let output = registry
+            .execute(
+                "process_manage",
+                json!({"action":"list"}),
+                &context(temp.path()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(output.text, "No terminal sessions.");
+    }
+
+    #[test]
+    fn process_manage_actions_map_to_terminal_session_actions() {
+        for (input, expected) in [
+            (
+                json!({"action":"poll","session_id":"ts-1"}),
+                json!({"action":"read","session_id":"ts-1"}),
+            ),
+            (
+                json!({"action":"log","session_id":"ts-1"}),
+                json!({"action":"read","session_id":"ts-1"}),
+            ),
+            (
+                json!({"action":"kill","session_id":"ts-1"}),
+                json!({"action":"stop","session_id":"ts-1"}),
+            ),
+            (
+                json!({"action":"write","session_id":"ts-1","data":"yes\n"}),
+                json!({"action":"write","session_id":"ts-1","input":"yes\n"}),
+            ),
+            (
+                json!({"action":"wait","session_id":"ts-1","timeout_ms":1000}),
+                json!({"action":"wait","session_id":"ts-1","timeout_ms":1000}),
+            ),
+        ] {
+            assert_eq!(normalize_process_manage_arguments(input).unwrap(), expected);
+        }
     }
 }

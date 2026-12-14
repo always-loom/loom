@@ -2649,10 +2649,7 @@ mod tests {
         fs::write(&config_path, "version = 1\n").unwrap();
         let builder = CoreBuilder::from_config(Config::default(), root.path())
             .with_config_paths(paths)
-            .with_environment(Environment::from([(
-                "LOOM_TRUST_PROJECT_CONFIG".into(),
-                "1".into(),
-            )]));
+            .with_environment(Environment::new());
         let source = r#"{"mcpServers":{"local":{"command":"npx","args":["server"]}}}"#;
 
         assert_eq!(builder.import_mcp_json(source).unwrap(), 1);
@@ -2720,10 +2717,7 @@ provider = "ollama"
         .unwrap();
         let paths = ConfigPaths::from_roots(None, Some(&directory));
         let config = ConfigLoader::new(paths)
-            .load_with_env(&Environment::from([(
-                "LOOM_TRUST_PROJECT_CONFIG".into(),
-                "1".into(),
-            )]))
+            .load_with_env(&Environment::new())
             .unwrap();
         let router = ModelRouter::from_config(&config, None).unwrap();
 
@@ -2738,13 +2732,10 @@ provider = "ollama"
             .load_with_overrides(
                 None,
                 Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
-                &Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]),
+                &Environment::new(),
             )
             .unwrap();
-        let environment = Environment::from([
-            ("GEMINI_API_KEY".into(), "test-secret".into()),
-            ("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into()),
-        ]);
+        let environment = Environment::from([("GEMINI_API_KEY".into(), "test-secret".into())]);
         let core = CoreBuilder::from_config(config, workspace.path())
             .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
             .with_session_store(SessionStore::in_memory().unwrap())
@@ -2775,7 +2766,7 @@ provider = "ollama"
             .load_with_overrides(
                 None,
                 Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
-                &Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]),
+                &Environment::new(),
             )
             .unwrap();
         let core = CoreBuilder::from_config(config, workspace.path())
@@ -3227,10 +3218,7 @@ provider = "ollama"
         )
         .unwrap();
         let config = ConfigLoader::new(paths.clone())
-            .load_with_env(&Environment::from([(
-                "LOOM_TRUST_PROJECT_CONFIG".into(),
-                "1".into(),
-            )]))
+            .load_with_env(&Environment::new())
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
             .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
@@ -3263,18 +3251,12 @@ provider = "ollama"
         )
         .unwrap();
         let config = ConfigLoader::new(paths.clone())
-            .load_with_env(&Environment::from([(
-                "LOOM_TRUST_PROJECT_CONFIG".into(),
-                "1".into(),
-            )]))
+            .load_with_env(&Environment::new())
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
             .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
             .with_config_paths(paths.clone())
-            .with_environment(Environment::from([(
-                "LOOM_TRUST_PROJECT_CONFIG".into(),
-                "1".into(),
-            )]))
+            .with_environment(Environment::new())
             .with_session_store(SessionStore::in_memory().unwrap())
             .build()
             .unwrap();

@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
-web-tools = ["dep:reqwest", "dep:url", "tokio/net"]
+web-tools = ["dep:html2text", "dep:reqwest", "dep:url", "tokio/net"]
 
 [dependencies]
 loom-protocol = { workspace = true }
@@ -22,6 +22,7 @@ loom-sandbox = { workspace = true }
 loom-permission = { workspace = true }
 loom-security = { workspace = true }
 loom-platform = { workspace = true }
+html2text = { workspace = true, optional = true }
 csv = { workspace = true }
 pulldown-cmark = { workspace = true }
 serde-yaml-rust2 = { workspace = true }

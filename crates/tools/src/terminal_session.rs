@@ -19,6 +19,7 @@ use std::{
         Arc, Mutex, OnceLock,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 const NAME: &str = "terminal_session";
@@ -37,6 +38,8 @@ struct Arguments {
     session_id: Option<String>,
     #[serde(default)]
     input: Option<String>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
 }
 
 struct Session {
@@ -67,10 +70,11 @@ impl Tool for TerminalSessionTool {
             input_schema: json!({
                 "type":"object",
                 "properties": {
-                    "action":{"type":"string","enum":["start","read","write","stop","list"]},
+            "action":{"type":"string","enum":["start","read","write","wait","stop","list"]},
                     "command":{"type":"string"},
                     "session_id":{"type":"string"},
-                    "input":{"type":"string"}
+            "input":{"type":"string"},
+            "timeout_ms":{"type":"integer","minimum":1,"maximum":300000}
                 },
                 "required":["action"],"additionalProperties":false
             }),
@@ -83,11 +87,12 @@ impl Tool for TerminalSessionTool {
             "start" => self.start(args.command, context).await,
             "read" => self.read(args.session_id, context),
             "write" => self.write(args.session_id, args.input, context).await,
+            "wait" => self.wait(args.session_id, args.timeout_ms, context).await,
             "stop" => self.stop(args.session_id, context),
             "list" => self.list(context),
             _ => Err(tool_error(
                 NAME,
-                "action must be start, read, write, stop, or list",
+                "action must be start, read, write, wait, stop, or list",
             )),
         }
     }
@@ -235,6 +240,47 @@ impl TerminalSessionTool {
         ))
     }
 
+    async fn wait(
+        &self,
+        id: Option<String>,
+        timeout_ms: Option<u64>,
+        context: &ToolContext,
+    ) -> Result<ToolOutput> {
+        let id = required_id(id)?;
+        let timeout_ms = timeout_ms.unwrap_or(30_000);
+        if !(1..=300_000).contains(&timeout_ms) {
+            return Err(tool_error(NAME, "timeout_ms must be between 1 and 300000"));
+        }
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            let exited = {
+                let mut sessions = session_lock()?;
+                let session = scoped_session(&mut sessions, &id, context.workspace_root())?;
+                session
+                    .child
+                    .try_wait()
+                    .map_err(|error| {
+                        tool_error(NAME, format!("could not inspect process: {error}"))
+                    })?
+                    .is_some()
+            };
+            if exited {
+                return self.read(Some(id), context);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(ToolOutput::new(format!(
+                    "Process is still running after {timeout_ms} ms.\n{}",
+                    self.read(Some(id), context)?.text
+                )));
+            }
+            tokio::select! {
+                _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+                _ = tokio::time::sleep(remaining.min(Duration::from_millis(50))) => {}
+            }
+        }
+    }
+
     async fn write(
         &self,
         id: Option<String>,
@@ -327,4 +373,43 @@ fn scoped_session<'a>(
 fn required_id(id: Option<String>) -> Result<String> {
     id.filter(|value| !value.trim().is_empty())
         .ok_or_else(|| tool_error(NAME, "this action requires session_id"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{context, TempDir};
+    use serde_json::json;
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn wait_rejects_timeout_outside_the_supported_range() {
+        let workspace = TempDir::new();
+        let context = context(workspace.path());
+        let tool = TerminalSessionTool::detect().unwrap();
+        let error = tool
+            .execute(
+                json!({"action":"wait","session_id":"missing","timeout_ms":0}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("timeout_ms must be between 1 and 300000"));
+
+        let cancelled = ToolContext::new(workspace.path(), CancellationToken::new())
+            .unwrap()
+            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+        let error = tool
+            .execute(
+                json!({"action":"wait","session_id":"missing","timeout_ms":300001}),
+                &cancelled,
+            )
+            .await
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("timeout_ms must be between 1 and 300000"));
+    }
 }

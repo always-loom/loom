@@ -1475,6 +1475,56 @@ async fn direct_tool_call_emits_output_between_begin_and_end() {
 }
 
 #[tokio::test]
+async fn repeated_tool_call_is_suppressed_and_agent_answers() {
+    let temp = TestDir::new();
+    let provider = Arc::new(MockProvider::with_responses([
+        tool_call("echo", "call-1", "{}"),
+        tool_call("echo", "call-2", "{}"),
+        vec![
+            StreamEvent::TextDelta {
+                text: "The command completed.".into(),
+            },
+            StreamEvent::Finished { reason: None },
+        ],
+    ]));
+    let mut tools = ToolRegistry::new();
+    tools.register(NamedTool("echo")).unwrap();
+    let session = spawn_session(Arc::new(runner(
+        provider,
+        shared_store(temp.path()),
+        temp.path(),
+        AgentMode::Build,
+        Arc::new(TestGuard::default()),
+        tools,
+    )));
+    let mut events = session.subscribe();
+    session
+        .submit(Op::UserInput(UserInput::text("Run the command")))
+        .await
+        .unwrap();
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        collect_direct_events(&mut events),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(direct_reason(&events), FinishReason::Completed);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::ToolOutput { call_id, text, .. }
+            if call_id == "call-2" && text.contains("already ran")
+    )));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::ToolOutput { text, .. } if text == "registry"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn direct_tool_call_unknown_tool_is_a_failed_output() {
     let temp = TestDir::new();
     let runner = runner(

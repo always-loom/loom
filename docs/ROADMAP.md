@@ -8,9 +8,10 @@ Baseline otomatis lulus di Linux, macOS Apple Silicon, dan Windows x86_64 melalu
 pada `a7d415e`. Hasil tersebut berlaku untuk tes yang dijalankan pada workflow itu.
 [Workflow CircleCI](https://app.circleci.com/workflow/c5288faf-d708-42e3-a786-2bd2865eacc2)
 
-Verifikasi terbaru pada `1580ef9` mencatat 668 tes lulus, empat evaluasi live dilewati,
-serta `just platforms` lulus dari Linux. Binary lokal memakai commit tersebut.
-Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#snapshot-terverifikasi).
+Snapshot `1580ef9` mencatat 668 tes lulus, empat evaluasi live dilewati, serta
+`just platforms` lulus dari Linux. Pada 14 Des 2026, empat live eval 9router juga lulus:
+discovery/tool call, compaction, fallback, dan Anthropic proxy. Binary lokal memakai
+build workspace terbaru. Rincian ada di [status proyek](STATUS.md#snapshot-terverifikasi).
 
 ## Fase 0 — Fondasi (SELESAI)
 - [x] Struktur workspace, lapisan, CI, lint
@@ -141,7 +142,12 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
 - [x] **3.6 picker invocable terpadu**: `/` menampilkan command bawaan, command kustom, command TUI, tool (termasuk `task`), tool MCP, dan skill lengkap dengan deskripsi dan hint argumen; `@` menampilkan file workspace dan skill dalam satu picker. Tool dipanggil langsung tanpa model lewat `Op::RunTool`, MCP dinyalakan sekali saat picker `/` pertama dibuka (`Op::StartMcp`), dan skill dapat dipanggil lewat `/nama-skill` maupun `@skill:nama`. Resolusi mengikuti urutan custom command → built-in → tool → skill. Batas: server WebSocket/ACP/gateway tidak memiliki picker visual TUI; hasil tool langsung tidak disimpan ke riwayat percakapan (tetap masuk audit log).
   - Pencarian file `@` berjalan di latar; picker menampilkan status sampai hasil file siap.
   - TUI menyediakan command inventaris `/mcp`, `/plugins`, `/tools`, `/skills`, `/commands`, dan `/memory`.
-- [ ] **3.7 Port tool Hermes**: audit 43 tool; target tahap awal 22 nama tool. Native terminal persisten tersedia lewat `terminal_session` (start/read/write/stop/list) dengan approval dan launcher sandbox Loom. `loom mcp preset browser` menambah Microsoft Playwright MCP pada commit tetap; `loom mcp preset media` menambah remote ElevenLabs MCP (OAuth, kredit provider). Desktop belum diaktifkan: kontrol GUI memerlukan akses layar/input yang tidak cocok dengan sandbox tool saat ini. Analisis video lokal dan pemetaan hasil media menjadi lampiran juga belum tersedia. Ada 17 nama Hermes yang sebelumnya berfungsi: 11 alias registry, `delegate_task`, `session_search`, `vision_analyze`, `cronjob_manage`, serta `memory` dan `web_search` native (dua terakhir muncul hanya jika terkonfigurasi). `vision_analyze` menerima path gambar workspace dan memakai model vision aktif; URL dan crop belum didukung. `cronjob_manage` menyimpan job cron lima kolom UTC di `.loom/cron/jobs.json`, meminta approval shell saat dibuat, menjalankannya lewat sandbox Loom, dan melanjutkan job tersimpan saat Loom dibuka lagi. Scheduler berjalan hanya selama proses Loom aktif. Jangan hitung nama tanpa implementasi sebagai port selesai.
+  - Hasil tool kini dibuka otomatis pada baris aktivitas TUI agar output tiap tool langsung terlihat; baris tetap dapat diciutkan.
+- [x] **3.7 Port tool Hermes**: audit awal mencatat 43 tool; target kompatibilitas tahap ini 22 nama. Ke-22 nama memiliki jalur implementasi: 12 alias registry, `delegate_task`, `session_search`, `vision_analyze`, `cronjob_manage`, `terminal_session`, `memory`/`web_search` bila terkonfigurasi, `image_generate`/`text_to_speech` sebagai alias tool MCP media yang cocok, dan `video_analyze` lokal. `process_manage` memetakan list/poll/log/wait/kill/write ke sesi `terminal_session`; `wait` dibatasi 1–300000 ms dan pembatalan menghentikan penantian, bukan sesi proses. Alias media muncul hanya saat server MCP menyediakan tool sejenis. `video_analyze` perlu FFmpeg, menerima file lokal maks. 100 MiB, dan mengirim hingga enam frame ke model vision setelah approval.
+  - `loom mcp preset browser` memasang Microsoft Playwright MCP pada commit tetap; `loom mcp preset media` memasang ElevenCreative MCP melalui OAuth untuk tool media. Alias Hermes menggunakan nama tool yang tersedia saat server terhubung.
+  - `vision_analyze` menerima path gambar workspace dan memakai model vision aktif; URL dan crop belum didukung. `cronjob_manage` menyimpan jadwal UTC lima kolom di `.loom/cron/jobs.json`, meminta approval shell saat job dibuat, dan menjalankan job melalui sandbox selama proses Loom aktif.
+  - `video_analyze` mengekstrak frame JPEG dengan FFmpeg tersandbox dan dibatasi 120 detik. URL video, desktop GUI, serta pengubahan konten image/audio MCP menjadi lampiran protokol Loom belum didukung; hasil media remote ditampilkan sebagai teks/resource link oleh MCP.
+  - Tes unit untuk pemetaan alias media dan batas `process_manage`/`terminal_session` lulus. Runtime terminal persisten, MCP media ber-OAuth, dan FFmpeg masih perlu verifikasi native pada Windows/macOS; centang ini menandai cakupan 22 nama, bukan seluruh 43 tool Hermes atau parity desktop.
 - [x] **3.8 Tool data/config/Markdown**: `analyze_data_stats` menghitung statistik kolom CSV (maksimal 100.000 baris), `read_config` membaca YAML/TOML/JSON dan memilih section bertitik, `parse_markdown` mengekstrak teks Markdown. Tool baca menerima path lampiran eksplisit dari luar workspace; tool tulis tetap workspace-only. Output mengikuti batas tool.
 
 ## Fase 4 — Fitur lanjutan
@@ -195,6 +201,10 @@ Rincian keterbatasan dan perubahan lokal tersedia di [status proyek](STATUS.md#s
   - `just platforms` lulus lokal untuk keenam target Linux/macOS/Windows; backend C dan dependennya dikecualikan. Tetap menunggu hasil CI native dan smoke test installer x86_64/ARM64 sebelum centang.
   - Arsip rilis menyertakan [lisensi Apache 2.0 Loom](../LICENSE) dan `THIRD_PARTY_NOTICES.txt` (`scripts/third_party_notices.py`, dikemas oleh `scripts/package_release.py`).
   - Penandatanganan platform dan kanal paket seperti Homebrew/AUR dicatat terpisah dari pemasangan binary.
+- [ ] Kapabilitas agent lanjutan yang belum tersedia: computer use desktop, node/perangkat, Kanban persisten,
+      komentar inline pada artifacts, dan cron daemon yang berjalan di luar proses Loom. Butuh desain izin,
+      isolasi per OS, lifecycle service, dan model data sebelum implementasi; tool MCP generik bukan verifikasi
+      bahwa integrasi tersebut tersedia.
 - [x] Harness evaluasi dengan model sungguhan (`evals/`, `crates/core/tests/live_evals.rs`)
 - [x] JSON Schema Draft-07 untuk config (`loom config --schema`, `crates/config/src/schema.rs`)
 - [x] Tes snapshot prompt (`crates/prompt/src/builder.rs`); peningkatan estimasi token (`crates/models/src/tokens.rs`)

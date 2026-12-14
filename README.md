@@ -1,78 +1,111 @@
-# loom
+# Loom
 
-Agent AI berbasis CLI/TUI yang ditulis dengan Rust (terinspirasi Codex CLI, Gemini CLI, OpenCode, Hermes Agent, OpenClaw).
+Loom adalah agen AI open source berbasis Rust untuk terminal. Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
 
-**Status**: agent loop, core, dan CLI dasar tersedia. CI installer native macOS/Windows belum diverifikasi;
-lihat [status](docs/STATUS.md) dan [roadmap](docs/ROADMAP.md).
+**Status:** beta, aktif dikembangkan. API dan perilaku dapat berubah. Baca [status proyek](docs/STATUS.md), [roadmap](docs/ROADMAP.md), dan [batasan yang diketahui](docs/PLATFORMS.md) sebelum mengandalkan fitur tertentu.
+
+[![Lisensi Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+## Fitur
+
+- Provider OpenAI-compatible, Anthropic, Gemini, Ollama, dan endpoint kustom; pilihan model, fallback, serta pencatatan token.
+- TUI dan `loom exec`, sesi tersimpan, pencarian sesi, memory, skills, subagent, dan prompt yang membaca konteks proyek.
+- Tool workspace untuk membaca, menulis, mengedit, dan menerapkan patch; tool shell berjalan melalui approval dan sandbox platform.
+- Tool web `web_fetch`; `web_search` tersedia dengan API key. Browser dan media dapat ditambahkan melalui MCP.
+- MCP, gateway Telegram/Discord, dan pengelolaan job cron selama proses Loom aktif.
+- Installer POSIX dan PowerShell dengan verifikasi SHA-256 serta paket rilis untuk enam target CPU/OS.
+
+Tool khusus memerlukan konfigurasi tambahan. Browser membutuhkan server Playwright MCP; media membutuhkan server/provider MCP. Computer use desktop, Kanban persisten, komentar inline pada artifact, nodes/perangkat, dan cron daemon di luar proses Loom belum tersedia. Rincian ada di [status](docs/STATUS.md).
 
 ## Instalasi
 
-Linux, macOS, WSL, Git Bash, MSYS2, atau Cygwin:
+### Linux, macOS, WSL, Git Bash, MSYS2, dan Cygwin
 
 ```sh
 curl -fsSL https://useloom.my.id/install.sh | sh
 ```
 
-Windows native melalui PowerShell:
+WSL memasang binary Linux. Git Bash, MSYS2, dan Cygwin memasang `loom.exe`.
+
+### Windows native
+
+Jalankan di PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://useloom.my.id/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -Command "irm https://useloom.my.id/install.ps1 | iex"
 ```
 
-Installer memakai binary rilis GitHub, memverifikasi SHA-256, dan menawarkan
-`loom setup` di terminal interaktif. WSL memasang binary Linux. Git Bash, MSYS2,
-dan Cygwin memasang `loom.exe`. Lihat [status rilis](docs/STATUS.md) untuk
-kesiapan endpoint dan [panduan instalasi](docs/INSTALL.md) untuk opsi, checksum,
-update, dan uninstall.
+Installer mengambil arsip dari GitHub Releases dan memeriksa SHA-256 sebelum pemasangan. Lihat [panduan instalasi](docs/INSTALL.md) untuk opsi, verifikasi manual, pembaruan, dan penghapusan.
 
-## Mulai dari checkout lokal
+Rilis menyediakan target berikut:
 
-Untuk membangun dan memasang binary dari source dengan Cargo:
+| OS | x86_64 | aarch64 |
+|---|---|---|
+| Linux | `x86_64-unknown-linux-musl` | `aarch64-unknown-linux-musl` |
+| macOS | `x86_64-apple-darwin` | `aarch64-apple-darwin` |
+| Windows | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` |
+
+CI membangun dan menjalankan smoke test installer pada runner native. Uji manual pada mesin macOS dan Windows masih tercatat di [daftar verifikasi rilis](docs/INSTALL.md#daftar-uji-manual-sebelum-rilis). Rilis beta belum ditandatangani dengan Developer ID, Authenticode, atau notarization.
+
+### Build dari source
+
+Pasang Rust stable (MSRV 1.90), lalu:
 
 ```sh
-cargo install --path frontends/cli --locked
+cargo install --locked --path frontends/cli
 ```
 
-Pastikan direktori bin Cargo tersedia di `PATH` (`~/.cargo/bin` secara default), lalu
-jalankan `loom setup`. Lihat [panduan konfigurasi](docs/CONFIGURATION.md) untuk opsi lainnya.
+## Konfigurasi dan penggunaan
 
-```
-loom                          # buka TUI
-loom --help
-loom config
-loom auth
+Jalankan wizard untuk memilih provider dan model:
+
+```sh
+loom setup
 loom doctor
-loom exec "Perbaiki bug pada file ini" --output-format stream-json
 ```
 
-`--output-format json` menghasilkan satu objek hasil; `stream-json` menghasilkan satu event JSON per baris.
-Persetujuan tool meminta input interaktif; jika stdin bukan terminal, operasi yang memerlukan approval ditolak.
-`loom auth` hanya memeriksa environment provider; penyimpanan keyring/OAuth masih ada di roadmap.
+Atau mulai Loom, kirim satu tugas, atau lihat perintah:
+
+```sh
+loom
+loom exec "Ringkas file README.md" --output-format stream-json
+loom --help
+```
+
+`loom exec --stdin --output-format stream-json` menerima tugas dari stdin. Hasil terstruktur memakai satu event JSON per baris. Detail provider, kredensial, sandbox, MCP, serta environment variable ada di [panduan konfigurasi](docs/CONFIGURATION.md).
+
+Web search membutuhkan API key pencarian. Web fetch hanya mengambil halaman publik yang diizinkan, meminta approval jaringan, dan tidak merender JavaScript. Untuk halaman dinamis, pasang browser MCP. Periksa server MCP dan sumbernya sebelum menyetujui pemakaiannya.
+
+## Keamanan
+
+Loom meminta approval untuk tool yang mengubah workspace, menjalankan shell, atau mengakses jaringan. Sandbox bergantung pada OS: Landlock di Linux, Seatbelt di macOS, dan AppContainer di Windows. `loom doctor` melaporkan kemampuan platform. Mode sandbox `full` menjalankan tool tanpa pembatasan sandbox OS; gunakan hanya untuk lingkungan yang Anda percayai.
+
+Konten dari model, web, dan MCP adalah data tidak tepercaya. Jangan berikan kredensial yang tidak diperlukan. Baca [konfigurasi keamanan](docs/CONFIGURATION.md) dan [dukungan platform](docs/PLATFORMS.md).
 
 ## Pengembangan
 
+Clone repository, pasang Rust stable dan `just`, lalu jalankan:
+
+```sh
+just check       # format, Clippy -D warnings, dan tes workspace
+just platforms   # cek kompilasi enam target dari Linux
+just status      # ringkasan crate
+just deps        # audit dependensi workspace
 ```
-cargo test --workspace
-just check
-just status
-just deps
-```
 
-## Melanjutkan pengembangan dengan AI
+Tes jaringan langsung memerlukan endpoint dan kredensial, sehingga tidak berjalan dalam suite bawaan. Cross-check dari Linux memverifikasi kompilasi, bukan perilaku runtime native. CI native Linux, macOS, dan Windows menjalankan build/test; lihat [arsitektur](docs/ARCHITECTURE.md), [konvensi](docs/CONVENTIONS.md), dan [panduan platform](docs/PLATFORMS.md).
 
-1. Pasang Rust stable terbaru (`rustup update stable`), lalu jalankan `cargo test --workspace`.
-2. Buka folder ini di agent AI pilihanmu (opencode, Codex CLI, Gemini CLI, Claude Code, dll).
-   `AGENTS.md` dan `CLAUDE.md` sudah mengarahkan agent ke `prompt.md`.
-3. Pesan pembuka yang disarankan:
+## Kontribusi
 
-   > Baca `prompt.md` sampai habis, lalu ikuti alur kerjanya. Kerjakan tugas pertama yang belum
-   > dicentang di `docs/ROADMAP.md`. Gunakan versi dependensi terbaru dan akhiri dengan laporan singkat.
-
-4. Satu tugas ROADMAP per sesi; di akhir sesi pastikan `docs/STATUS.md` dan `docs/ROADMAP.md` diperbarui.
-
-Perintah berguna: `just check` (fmt + clippy + tes), `just status`, `just deps`, `just update`.
+Issue dan pull request dipersilakan. Untuk perubahan besar, buka issue lebih dulu agar arah desain selaras. Sertakan tes untuk perilaku baru, jalankan `just check`, dan perbarui `docs/STATUS.md` serta `docs/ROADMAP.md` bila perubahan memengaruhi status atau rencana. Ikuti batas lapisan di [arsitektur](docs/ARCHITECTURE.md) dan konvensi di [docs/CONVENTIONS.md](docs/CONVENTIONS.md).
 
 ## Lisensi
 
-Kode Loom dan skrip instalasinya berlisensi [Apache License 2.0](LICENSE).
-Dependensi pihak ketiga mengikuti lisensinya masing-masing.
+Loom dan skrip instalasinya berlisensi [Apache License 2.0](LICENSE). Dependensi pihak ketiga mengikuti lisensinya masing-masing; lihat [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+## Tautan
+
+- [Releases dan unduhan](https://github.com/always-loom/loom/releases)
+- [Panduan instalasi](docs/INSTALL.md)
+- [Konfigurasi](docs/CONFIGURATION.md)
+- [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md)

@@ -199,6 +199,24 @@ mod tests {
         assert!(output.text.len() <= 36);
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn df_h_returns_output_instead_of_hanging() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let context = context(temp.path()).with_limits(4096, Duration::from_secs(10));
+        approve_shell(&context, "df -h");
+
+        let output = tokio::time::timeout(
+            Duration::from_secs(12),
+            shell.execute(json!({"command": "df -h"}), &context),
+        )
+        .await
+        .expect("df -h must complete promptly")
+        .unwrap();
+        assert!(output.text.contains("Filesystem"), "{}", output.text);
+    }
+
     #[tokio::test]
     async fn execpolicy_denial_cannot_be_overridden_by_approval() {
         let temp = TempDir::new();
