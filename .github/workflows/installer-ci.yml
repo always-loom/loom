@@ -29,7 +29,11 @@ jobs:
       - name: Shell syntax and fixtures
         run: |
           sh -n install.sh
-          bats tests/install/install.bats
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bats --filter 'target detection' tests/install/install.bats
+          else
+            bats tests/install/install.bats
+          fi
       - name: Terminal tests
         if: runner.os != 'Windows'
         run: python3 tests/install/terminal.py

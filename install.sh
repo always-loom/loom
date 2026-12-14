@@ -379,7 +379,7 @@ install_binary() {
     chmod 755 "$staged" || die 1 write
     installed_version=$(binary_version "$staged") || die 1 invalid_bin
     if ! mv -f "$staged" "$destination"; then
-        [ "$extension" = zip ] && [ -f "$destination" ] || die 1 write
+        if [ "$extension" != zip ] || [ ! -f "$destination" ]; then die 1 write; fi
         backup=$(mktemp "$bin_dir/.loom-old.XXXXXX") || die 1 write
         if ! mv -f "$destination" "$backup"; then rm -f "$backup"; die 1 write; fi
         if ! mv -f "$staged" "$destination"; then
@@ -415,7 +415,7 @@ main() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --version|--bin-dir)
-                [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 args
+                if [ "$#" -lt 2 ] || [ -z "$2" ]; then die 2 args; fi
                 case "$2" in --*) die 2 args ;; esac
                 case "$1" in --version) requested=$2 ;; *) bin_dir=$2 ;; esac
                 shift ;;

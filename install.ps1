@@ -68,7 +68,7 @@ param(
         }
     }
 
-    function Read-Yes([string]$Question, [bool]$DefaultYes) {
+    function Read-YesNo([string]$Question, [bool]$DefaultYes) {
         $answer = Read-Host $Question
         ($answer -match '^(y|yes|ya)$') -or ($DefaultYes -and [string]::IsNullOrWhiteSpace($answer))
     }
@@ -278,7 +278,7 @@ param(
                 }
                 if (-not $Options.Yes) {
                     if (-not $interactive) { throw (Get-Message Confirm) }
-                    if (-not (Read-Yes "$(Get-Message Purge) $loomHome`? [y/N]" $false)) {
+                    if (-not (Read-YesNo "$(Get-Message Purge) $loomHome`? [y/N]" $false)) {
                         $stage = $null
                         $outcome = 'cancelled'
                         return
@@ -334,7 +334,7 @@ param(
                 if ($Bin -match '[;\x00-\x1f]') { throw (Get-Message Unsafe) }
                 $destination = Join-Path $Bin 'loom.exe'
             }
-            if ($changePath) { $changePath = Read-Yes (Get-Message Path) $true }
+            if ($changePath) { $changePath = Read-YesNo (Get-Message Path) $true }
         }
         Write-Step "[3/5] $ok $(Get-Message Location) $Bin"
 
@@ -380,7 +380,7 @@ param(
         & $destination setup --help *> $null
         if ($LASTEXITCODE -eq 0) {
             Write-Step '  loom setup'
-            if ($runSetup -and $interactive -and -not $Options.Yes -and (Read-Yes (Get-Message Setup) $true)) {
+            if ($runSetup -and $interactive -and -not $Options.Yes -and (Read-YesNo (Get-Message Setup) $true)) {
                 & $destination setup
                 if ($LASTEXITCODE -ne 0) { Write-Step "$warn $(Get-Message SetupFailed)" }
             }
