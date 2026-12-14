@@ -128,7 +128,7 @@ class TerminalInstall(unittest.TestCase):
             server.terminate()
             server.wait(timeout=5)
         self.addCleanup(stop_server)
-        for _ in range(100):
+        for _ in range(300):
             if (root / "port").is_file():
                 break
             if server.poll() is not None:

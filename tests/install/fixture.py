@@ -52,10 +52,13 @@ subjectAltName = @subject_alt_names
 DNS.1 = localhost
 IP.1 = 127.0.0.1
 """, encoding="ascii")
+    key = root / "key.pem"
     subprocess.run([
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-config", str(config),
-        "-keyout", str(root / "key.pem"), "-out", str(root / "cert.pem"),
+        "openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(key),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([
+        "openssl", "req", "-x509", "-key", str(key), "-nodes", "-days", "1",
+        "-config", str(config), "-out", str(root / "cert.pem"),
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     class Handler(http.server.BaseHTTPRequestHandler):
