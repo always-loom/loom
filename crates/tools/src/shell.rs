@@ -232,6 +232,18 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn landlock_blocks_shell_writes_outside_the_workspace() {
+        let probe = TempDir::new();
+        let probe_path = probe.path().to_path_buf();
+        let supported = std::thread::spawn(move || {
+            loom_sandbox::linux::apply(loom_sandbox::SandboxPolicy::WorkspaceWrite, &probe_path)
+        })
+        .join()
+        .expect("Landlock probe thread must exit");
+        if supported.is_err() {
+            eprintln!("skipping: runner does not provide the required Landlock rights");
+            return;
+        }
+
         let workspace = TempDir::new();
         let outside = TempDir::new();
         let target = outside.path().join("blocked.txt");
