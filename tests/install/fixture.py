@@ -39,9 +39,22 @@ def fixture(root, target, version, scenario):
 
 
 def serve(root, name, version, scenario):
+    config = root / "openssl.cnf"
+    config.write_text("""[req]
+distinguished_name = distinguished_name
+x509_extensions = extensions
+prompt = no
+[distinguished_name]
+CN = localhost
+[extensions]
+subjectAltName = @subject_alt_names
+[subject_alt_names]
+DNS.1 = localhost
+IP.1 = 127.0.0.1
+""", encoding="ascii")
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        "-config", str(config),
         "-keyout", str(root / "key.pem"), "-out", str(root / "cert.pem"),
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

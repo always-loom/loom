@@ -131,7 +131,11 @@ class TerminalInstall(unittest.TestCase):
         for _ in range(100):
             if (root / "port").is_file():
                 break
+            if server.poll() is not None:
+                self.fail(f"HTTPS fixture exited with status {server.returncode} before binding")
             time.sleep(0.1)
+        else:
+            self.fail("HTTPS fixture did not start listening")
         port = (root / "port").read_text()
         self.start(80, ("--yes", "--no-modify-path", "--skip-setup"),
                    LOOM_RELEASE_BASE=f"https://127.0.0.1:{port}/releases",
