@@ -69,10 +69,10 @@ pub fn app_container_status() -> (bool, String) {
         {
             return (false, entry.detail);
         }
-        return (
+        (
             false,
             "required AppContainer backend was not selected".into(),
-        );
+        )
     }
     #[cfg(not(windows))]
     (false, "Windows AppContainer is unavailable".into())
