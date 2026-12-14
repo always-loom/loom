@@ -2917,10 +2917,16 @@ provider = "ollama"
         let builder = CoreBuilder::from_config(Config::default(), temp.path().join("project"))
             .with_data_home(Some(temp.path().join("home")))
             .with_environment(
-                [(
-                    "HOME".into(),
-                    temp.path().join("user").display().to_string(),
-                )]
+                [
+                    (
+                        "HOME".into(),
+                        temp.path().join("user").display().to_string(),
+                    ),
+                    (
+                        "USERPROFILE".into(),
+                        temp.path().join("user").display().to_string(),
+                    ),
+                ]
                 .into(),
             );
         let index = builder.skills_index().unwrap();
@@ -2964,7 +2970,13 @@ provider = "ollama"
 
         let builder = CoreBuilder::from_config(Config::default(), &workspace)
             .with_data_home(Some(custom_home.join(".")))
-            .with_environment([("HOME".into(), home.display().to_string())].into());
+            .with_environment(
+                [
+                    ("HOME".into(), home.display().to_string()),
+                    ("USERPROFILE".into(), home.display().to_string()),
+                ]
+                .into(),
+            );
         let index = builder.skills_index().unwrap();
 
         assert_eq!(index.available_count(), 93);
