@@ -798,6 +798,21 @@ async fn assembled_core_runs_custom_tool_after_approval() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = TempDir::new();
+    #[cfg(target_os = "linux")]
+    if let Err(error) = loom_sandbox::linux::run_in_restricted_thread(
+        loom_sandbox::SandboxPolicy::WorkspaceWrite,
+        root.path(),
+        || Ok::<_, LoomError>(()),
+    ) {
+        if error
+            .to_string()
+            .contains("kernel does not support all required Landlock rules")
+        {
+            eprintln!("skipping custom-tool integration on unsupported Landlock kernel: {error}");
+            return;
+        }
+        panic!("Landlock preflight failed unexpectedly: {error}");
+    }
     let script = root.path().join("greet.sh");
     fs::write(
         &script,
