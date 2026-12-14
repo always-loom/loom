@@ -773,26 +773,10 @@ async fn assembled_core_uses_real_write_tool_after_runtime_approval() {
         })
         .await
         .unwrap();
-    let mut tool_ok = None;
-    let mut tool_output = String::new();
-    let finished = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            match &event {
-                Event::ToolOutput { call_id, text, .. } if call_id == "greet-call" => {
-                    tool_output = text.clone();
-                }
-                Event::ToolCallEnd { call_id, ok, .. } if call_id == "greet-call" => {
-                    tool_ok = Some(*ok);
-                }
-                Event::TurnFinished { .. } => return event,
-                _ => {}
-            }
-        }
+    let finished = next_event(&mut events, |event| {
+        matches!(event, Event::TurnFinished { .. })
     })
-    .await
-    .expect("custom tool turn must finish");
-    assert_eq!(tool_ok, Some(true), "custom tool output: {tool_output}");
+    .await;
 
     assert!(matches!(
         finished,
@@ -903,10 +887,26 @@ printf 'hello %s
         })
         .await
         .unwrap();
-    let finished = next_event(&mut events, |event| {
-        matches!(event, Event::TurnFinished { .. })
+    let mut tool_ok = None;
+    let mut tool_output = String::new();
+    let finished = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            match &event {
+                Event::ToolOutput { call_id, text, .. } if call_id == "greet-call" => {
+                    tool_output = text.clone();
+                }
+                Event::ToolCallEnd { call_id, ok, .. } if call_id == "greet-call" => {
+                    tool_ok = Some(*ok);
+                }
+                Event::TurnFinished { .. } => return event,
+                _ => {}
+            }
+        }
     })
-    .await;
+    .await
+    .expect("custom tool turn must finish");
+    assert_eq!(tool_ok, Some(true), "custom tool output: {tool_output}");
     assert!(matches!(
         finished,
         Event::TurnFinished {
