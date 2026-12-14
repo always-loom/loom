@@ -184,6 +184,16 @@ param(
         } catch { Write-Verbose $_.Exception.Message }
     }
 
+    function Get-Sha256([string]$File) {
+        $stream = [IO.File]::OpenRead($File)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally {
+            $sha.Dispose()
+            $stream.Dispose()
+        }
+    }
+
     function Move-InstalledBinary([string]$Source, [string]$Destination) {
         if (-not (Test-Path -LiteralPath $Destination)) {
             [IO.File]::Move($Source, $Destination)
@@ -354,7 +364,7 @@ param(
                 Write-Host "Zone.Identifier: $([bool]$motw)"
             }
             $stage = 'verify'
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.Hash) { throw (Get-Message Hash) }
+            if ((Get-Sha256 $archive) -ne $asset.Hash.ToLowerInvariant()) { throw (Get-Message Hash) }
             Write-Step "[4/5] $ok $(Get-Message Verified)"
             $stage = 'install'
             [void][IO.Directory]::CreateDirectory($Bin)
