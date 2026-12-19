@@ -70,13 +70,11 @@ impl OAuthStore {
     }
 
     fn keyring_account(&self) -> Option<String> {
-        self.client_id.as_ref().map(|_| {
-            format!(
-                "mcp-oauth:{}:{}",
-                self.root.display(),
-                encode_name(&self.server)
-            )
-        })
+        Some(format!(
+            "mcp-oauth:{}:{}",
+            self.root.display(),
+            encode_name(&self.server)
+        ))
     }
 
     pub async fn remove_registered_credentials(&self) -> Result<()> {
@@ -132,19 +130,22 @@ impl OAuthStore {
     }
 
     async fn read_credentials(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
-        let raw = if let Some(account) = self.keyring_account() {
-            let value = tokio::task::spawn_blocking(move || loom_auth::keyring::load(&account))
+        let mut from_keyring = None;
+        if let Some(account) = self.keyring_account() {
+            let loaded = tokio::task::spawn_blocking(move || loom_auth::keyring::load(&account))
                 .await
-                .map_err(store_error)?
                 .map_err(store_error)?;
-            let Some(value) = value else { return Ok(None) };
-            value.into_bytes()
-        } else {
-            match fs::read(self.file_path()) {
+            if let Ok(Some(value)) = loaded {
+                from_keyring = Some(value.into_bytes());
+            }
+        }
+        let raw = match from_keyring {
+            Some(raw) => raw,
+            None => match fs::read(self.file_path()) {
                 Ok(raw) => raw,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(AuthError::CredentialStoreError(error.to_string())),
-            }
+            },
         };
         let stored: StoredFile = match serde_json::from_slice(&raw) {
             Ok(stored) => stored,
@@ -183,12 +184,15 @@ impl OAuthStore {
         };
         if let Some(account) = self.keyring_account() {
             let payload = serde_json::to_string(&file).map_err(store_error)?;
-            return tokio::task::spawn_blocking(move || {
+            let stored = tokio::task::spawn_blocking(move || {
                 loom_auth::keyring::store(&account, payload, None)
             })
             .await
-            .map_err(store_error)?
-            .map_err(store_error);
+            .map_err(store_error)?;
+            if stored.is_ok() {
+                return Ok(());
+            }
+            // Fall back to a 0600 file when the OS keyring is unavailable or locked.
         }
         let payload = serde_json::to_vec(&file)
             .map_err(|error| AuthError::CredentialStoreError(error.to_string()))?;
@@ -222,12 +226,7 @@ impl OAuthStore {
     }
 
     async fn remove_credentials(&self) -> std::result::Result<(), AuthError> {
-        if self.client_id.is_some() {
-            return self
-                .remove_registered_credentials()
-                .await
-                .map_err(store_error);
-        }
+        let _ = self.remove_registered_credentials().await;
         match fs::remove_file(self.file_path()) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -434,6 +433,9 @@ impl CallbackListener {
 }
 
 async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<String> {
+    let expected_port = Url::parse(&redirect_uri)
+        .ok()
+        .and_then(|url| url.port());
     loop {
         let (mut stream, _) = listener.accept().await.map_err(|error| {
             LoomError::Internal(format!("failed to accept the OAuth callback: {error}"))
@@ -446,6 +448,14 @@ async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<
             continue;
         }
         let request = String::from_utf8_lossy(&buffer[..read]);
+        if !has_valid_loopback_host(&request, expected_port) {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await;
+            continue;
+        }
         let target = request.split_whitespace().nth(1).unwrap_or("");
         let path = target.split('?').next().unwrap_or("");
         if path != "/callback" {
@@ -459,12 +469,29 @@ async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<
 
         let body = "Sign-in complete. You can close this tab.";
         let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         );
         let _ = stream.write_all(response.as_bytes()).await;
         return Ok(format!("{redirect_uri}{target}"));
     }
+}
+
+fn has_valid_loopback_host(request: &str, expected_port: Option<u16>) -> bool {
+    let Some(port) = expected_port else {
+        return false;
+    };
+    let headers = request.split("\r\n\r\n").next().unwrap_or(request);
+    let Some(host) = headers.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("host").then_some(value.trim())
+    }) else {
+        return false;
+    };
+    let host_lower = host.to_ascii_lowercase();
+    host_lower == format!("127.0.0.1:{port}")
+        || host_lower == format!("localhost:{port}")
+        || host_lower == format!("[::1]:{port}")
 }
 
 /// Sign-in in progress before credentials are saved.
@@ -585,11 +612,21 @@ pub fn open_browser(url: &str) {
     let _ = webbrowser::open(url);
 }
 
-/// Remove credentials for `server`. Return `true` if the file existed.
+/// Remove credentials for `server`. Return `true` if credentials existed.
 pub fn logout(root: &Path, server: &str) -> Result<bool> {
     let store = OAuthStore::new(root, server, "");
+    let in_keyring = if let Some(account) = store.keyring_account() {
+        let found = loom_auth::keyring::load(&account)
+            .ok()
+            .flatten()
+            .is_some();
+        let _ = loom_auth::keyring::remove(&account);
+        found
+    } else {
+        false
+    };
     let path = store.file_path();
-    let existed = path.exists();
+    let existed = path.exists() || in_keyring;
     match fs::remove_file(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -794,15 +831,14 @@ mod tests {
     async fn callback_listener_accepts_one_callback() {
         let listener = CallbackListener::bind().await.unwrap();
         let redirect = listener.redirect_uri().to_string();
+        let host = address(&redirect);
         let wait = tokio::spawn(async move { listener.wait(&CancellationToken::new()).await });
 
-        let mut client = tokio::net::TcpStream::connect(address(&redirect))
+        let mut client = tokio::net::TcpStream::connect(&host)
             .await
             .unwrap();
-        client
-            .write_all(b"GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: localhost\r\n\r\n")
-            .await
-            .unwrap();
+        let request = format!("GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        client.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();
         client.read_to_string(&mut response).await.unwrap();
         assert!(response.contains("200 OK"), "{response}");
@@ -822,10 +858,8 @@ mod tests {
         let mut stray = tokio::net::TcpStream::connect(connect_to.as_str())
             .await
             .unwrap();
-        stray
-            .write_all(b"GET /favicon.ico HTTP/1.1\r\nhost: localhost\r\n\r\n")
-            .await
-            .unwrap();
+        let stray_request = format!("GET /favicon.ico HTTP/1.1\r\nhost: {connect_to}\r\n\r\n");
+        stray.write_all(stray_request.as_bytes()).await.unwrap();
         let mut response = String::new();
         stray.read_to_string(&mut response).await.unwrap();
         assert!(response.contains("404"), "{response}");
@@ -834,8 +868,10 @@ mod tests {
         let mut callback = tokio::net::TcpStream::connect(connect_to.as_str())
             .await
             .unwrap();
+        let callback_request =
+            format!("GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: {connect_to}\r\n\r\n");
         callback
-            .write_all(b"GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .write_all(callback_request.as_bytes())
             .await
             .unwrap();
         let mut response = String::new();
@@ -844,6 +880,58 @@ mod tests {
 
         let callback = wait.await.unwrap().unwrap();
         assert!(callback.contains("code=abc"), "{callback}");
+    }
+
+    #[tokio::test]
+    async fn callback_listener_includes_security_headers_and_rejects_bad_host() {
+        let listener = CallbackListener::bind().await.unwrap();
+        let redirect = listener.redirect_uri().to_string();
+        let connect_to = address(&redirect);
+        let wait = tokio::spawn(async move { listener.wait(&CancellationToken::new()).await });
+
+        let mut bad = tokio::net::TcpStream::connect(connect_to.as_str())
+            .await
+            .unwrap();
+        bad.write_all(
+            b"GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: evil.example:1234\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut bad_response = String::new();
+        bad.read_to_string(&mut bad_response).await.unwrap();
+        assert!(bad_response.contains("400 Bad Request"), "{bad_response}");
+        drop(bad);
+
+        let mut ok = tokio::net::TcpStream::connect(connect_to.as_str())
+            .await
+            .unwrap();
+        let ok_request =
+            format!("GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: {connect_to}\r\n\r\n");
+        ok.write_all(ok_request.as_bytes()).await.unwrap();
+        let mut ok_response = String::new();
+        ok.read_to_string(&mut ok_response).await.unwrap();
+        assert!(ok_response.contains("200 OK"), "{ok_response}");
+        assert!(
+            ok_response.contains("Cache-Control: no-store"),
+            "{ok_response}"
+        );
+        assert!(
+            ok_response.contains("Referrer-Policy: no-referrer"),
+            "{ok_response}"
+        );
+
+        let callback = wait.await.unwrap().unwrap();
+        assert!(callback.contains("code=abc"), "{callback}");
+    }
+
+    #[test]
+    fn keyring_account_is_some_for_dcr() {
+        let temp = TempDir::new();
+        let store = OAuthStore::new(temp.path(), "github", "https://mcp.example.com/mcp");
+        let first = store.keyring_account();
+        let second = store.keyring_account();
+        assert!(first.is_some());
+        assert_eq!(first, second);
     }
 
     #[tokio::test]

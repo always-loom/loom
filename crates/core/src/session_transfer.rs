@@ -1,4 +1,4 @@
-//! Fork dan impor riwayat percakapan ke sesi lokal baru.
+//! Fork and import conversation history into a new local session.
 
 use super::{next_session_id, session_error, Core, ResumedCoreSession};
 use loom_protocol::{ContentBlock, LoomError, Result, Role};

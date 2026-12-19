@@ -6,7 +6,100 @@ use landlock::{
     Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, ABI,
 };
 use loom_protocol::{LoomError, Result};
-use std::{path::Path, thread};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+};
+
+const MINIMAL_READ_PATHS: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/lib32",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/localtime",
+    "/dev/null",
+    "/dev/urandom",
+    "/dev/zero",
+    "/proc/self",
+];
+
+const TOOL_CACHE_VARS: &[&str] = &["CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "PYENV_ROOT"];
+
+const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".loom", ".gnupg", ".config/gcloud"];
+
+fn is_sensitive_path(path: &Path, home: Option<&Path>) -> bool {
+    if path == Path::new("/") {
+        return true;
+    }
+    let Some(home) = home else {
+        return false;
+    };
+    if path == home {
+        return true;
+    }
+    SENSITIVE_HOME_DIRS
+        .iter()
+        .any(|dir| path.starts_with(home.join(dir)))
+}
+
+fn read_allowlist(home: Option<&Path>, env_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = MINIMAL_READ_PATHS.iter().map(PathBuf::from).collect();
+    for dir in env_dirs {
+        if dir.as_os_str().is_empty() || is_sensitive_path(dir, home) {
+            continue;
+        }
+        let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        let resolved_home = home.map(|h| std::fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf()));
+        if is_sensitive_path(&resolved, resolved_home.as_deref()) {
+            continue;
+        }
+        paths.push(dir.clone());
+    }
+    paths
+}
+
+fn add_read_if_exists(
+    ruleset: landlock::RulesetCreated,
+    path: &Path,
+    abi: ABI,
+) -> Result<landlock::RulesetCreated> {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return Ok(ruleset);
+    };
+    let read_access = AccessFs::from_read(abi);
+    let access = if metadata.is_dir() {
+        read_access
+    } else {
+        read_access & AccessFs::from_file(abi)
+    };
+    ruleset
+        .add_rule(PathBeneath::new(
+            PathFd::new(path).map_err(|error| LoomError::Tool {
+                name: "sandbox".into(),
+                message: format!("failed to open {} for Landlock: {error}", path.display()),
+            })?,
+            access,
+        ))
+        .map_err(|error| LoomError::Tool {
+            name: "sandbox".into(),
+            message: format!(
+                "failed to add Landlock read rule for {}: {error}",
+                path.display()
+            ),
+        })
+}
 
 pub fn run_in_restricted_thread<T, F>(
     policy: SandboxPolicy,
@@ -35,6 +128,54 @@ where
         .map_err(|_| LoomError::Internal("Landlock launcher stopped unexpectedly".into()))?
 }
 
+const SUPPORTED_ABIS: [ABI; 10] = [
+    ABI::V10,
+    ABI::V9,
+    ABI::V8,
+    ABI::V7,
+    ABI::V6,
+    ABI::V5,
+    ABI::V4,
+    ABI::V3,
+    ABI::V2,
+    ABI::V1,
+];
+
+fn abi_supports_network(abi: ABI) -> bool {
+    !AccessNet::from_all(abi).is_empty()
+}
+
+fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
+    let mut last_error = None;
+    for abi in SUPPORTED_ABIS {
+        let fs_access = AccessFs::from_all(abi);
+        let ruleset = Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .handle_access(fs_access)
+            .and_then(|ruleset| {
+                if abi_supports_network(abi) {
+                    ruleset.handle_access(AccessNet::from_all(abi))
+                } else {
+                    Ok(ruleset)
+                }
+            })
+            .and_then(|ruleset| ruleset.create());
+        match ruleset {
+            Ok(created) => return Ok((abi, created)),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(LoomError::Tool {
+        name: "sandbox".into(),
+        message: format!(
+            "kernel does not support any usable Landlock ABI: {}",
+            last_error
+                .map(|error| error.to_string())
+                .unwrap_or_else(|| "none".into())
+        ),
+    })
+}
+
 pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatus> {
     if policy == SandboxPolicy::Full {
         return Err(LoomError::Tool {
@@ -43,45 +184,40 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
         });
     }
 
-    let fs_access = AccessFs::from_all(ABI::V10);
-    let net_access = AccessNet::from_all(ABI::V10);
-    let mut ruleset = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(fs_access)
-        .and_then(|ruleset| ruleset.handle_access(net_access))
-        .and_then(|ruleset| ruleset.create())
-        .map_err(|error| LoomError::Tool {
-            name: "sandbox".into(),
-            message: format!("kernel does not support all required Landlock rules: {error}"),
-        })?;
+    let (abi, mut ruleset) = negotiate_ruleset()?;
+    if !abi_supports_network(abi) {
+        eprintln!(
+            "warning: Landlock ABI {abi:?} lacks network isolation; network access is unrestricted"
+        );
+    }
 
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let env_dirs: Vec<PathBuf> = TOOL_CACHE_VARS
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    for path in read_allowlist(home.as_deref(), &env_dirs) {
+        ruleset = add_read_if_exists(ruleset, &path, abi)?;
+    }
+
+    let workspace_access = if policy == SandboxPolicy::WorkspaceWrite {
+        AccessFs::from_all(abi)
+    } else {
+        AccessFs::from_read(abi)
+    };
     ruleset = ruleset
         .add_rule(PathBeneath::new(
-            PathFd::new(Path::new("/")).map_err(|error| LoomError::Tool {
+            PathFd::new(workspace).map_err(|error| LoomError::Tool {
                 name: "sandbox".into(),
-                message: format!("failed to open filesystem root for Landlock: {error}"),
+                message: format!("failed to open workspace for Landlock: {error}"),
             })?,
-            AccessFs::from_read(ABI::V10),
+            workspace_access,
         ))
         .map_err(|error| LoomError::Tool {
             name: "sandbox".into(),
-            message: format!("failed to add Landlock read rule: {error}"),
+            message: format!("failed to add Landlock workspace rule: {error}"),
         })?;
-
-    if policy == SandboxPolicy::WorkspaceWrite {
-        ruleset = ruleset
-            .add_rule(PathBeneath::new(
-                PathFd::new(workspace).map_err(|error| LoomError::Tool {
-                    name: "sandbox".into(),
-                    message: format!("failed to open workspace for Landlock: {error}"),
-                })?,
-                fs_access,
-            ))
-            .map_err(|error| LoomError::Tool {
-                name: "sandbox".into(),
-                message: format!("failed to add Landlock workspace rule: {error}"),
-            })?;
-    }
 
     let status = ruleset.restrict_self().map_err(|error| LoomError::Tool {
         name: "sandbox".into(),
@@ -218,5 +354,42 @@ mod tests {
                 Ok(())
             });
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn minimal_read_allowlist_excludes_home_and_root() {
+        let home = PathBuf::from("/home/alice");
+        let env_dirs = vec![
+            PathBuf::from("/"),
+            home.clone(),
+            home.join(".ssh"),
+            home.join(".aws"),
+            home.join(".loom"),
+            home.join(".gnupg"),
+            home.join(".config/gcloud"),
+            home.join(".cargo"),
+        ];
+        let allowed = read_allowlist(Some(&home), &env_dirs);
+        assert!(!allowed.contains(&PathBuf::from("/")));
+        assert!(!allowed.contains(&home));
+        for dir in SENSITIVE_HOME_DIRS {
+            assert!(!allowed.contains(&home.join(dir)), "must exclude {dir}");
+        }
+        assert!(allowed.contains(&home.join(".cargo")));
+        assert!(allowed.contains(&PathBuf::from("/usr")));
+        assert!(allowed.contains(&PathBuf::from("/dev/null")));
+    }
+
+    #[test]
+    fn negotiated_abis_ordered_descending() {
+        for pair in SUPPORTED_ABIS.windows(2) {
+            assert!(pair[0] > pair[1]);
+        }
+        assert_eq!(SUPPORTED_ABIS[0], ABI::V10);
+        assert_eq!(SUPPORTED_ABIS[SUPPORTED_ABIS.len() - 1], ABI::V1);
+        assert!(!abi_supports_network(ABI::V1));
+        assert!(!abi_supports_network(ABI::V3));
+        assert!(abi_supports_network(ABI::V4));
+        assert!(abi_supports_network(ABI::V10));
     }
 }

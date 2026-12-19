@@ -84,7 +84,7 @@ pub fn prepare_file(
     prepare_resolved_file(path, limits)
 }
 
-/// Siapkan file yang path pastinya dipilih pengguna.
+/// Prepare a file at the exact path selected by the user.
 pub fn prepare_explicit_file(
     path: impl AsRef<std::path::Path>,
     limits: &limits::AttachmentLimits,
@@ -100,7 +100,7 @@ pub fn prepare_explicit_file(
     prepare_resolved_file(path, limits)
 }
 
-/// Siapkan file kanonis setelah approval dan tolak bila target telah berubah.
+/// Prepare the canonical file after approval and reject it if the target changed.
 pub fn prepare_verified_file(
     path: PathBuf,
     limits: &limits::AttachmentLimits,
@@ -133,7 +133,42 @@ pub fn prepare_verified_file_from_handle(
         ));
     }
     let bytes = read_bounded_file(file, &path, limits.max_file_bytes)?;
-    prepare_resolved_bytes(path, bytes, limits)
+    let prepared = prepare_resolved_bytes(path, bytes, limits)?;
+    redact_prepared_secrets(prepared)
+}
+
+fn redact_prepared_secrets(prepared: PreparedAttachment) -> Result<PreparedAttachment> {
+    let scanner = loom_security::secrets::SecretScanner::new()
+        .map_err(|error| AttachmentError::Invalid(format!("secret scanner failed: {error}")))?;
+    Ok(match prepared {
+        PreparedAttachment::Pdf {
+            mime,
+            filename,
+            data,
+            extracted_text,
+        } => {
+            let extracted_text = if scanner.contains_secret(&extracted_text) {
+                scanner.redact(&extracted_text)
+            } else {
+                extracted_text
+            };
+            PreparedAttachment::Pdf {
+                mime,
+                filename,
+                data,
+                extracted_text,
+            }
+        }
+        PreparedAttachment::Text { filename, content } => {
+            let content = if scanner.contains_secret(&content) {
+                scanner.redact(&content)
+            } else {
+                content
+            };
+            PreparedAttachment::Text { filename, content }
+        }
+        other => other,
+    })
 }
 
 fn prepare_resolved_file(

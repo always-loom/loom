@@ -22,7 +22,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let address: SocketAddr = std::env::var("LOOM_SERVER_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:9375".into())
         .parse()?;
-    if !address.ip().is_loopback() {
+    let allow_non_loopback =
+        std::env::var("LOOM_SERVER_ALLOW_NON_LOOPBACK").as_deref() == Ok("1");
+    if !address.ip().is_loopback() && !allow_non_loopback {
         return Err("LOOM_SERVER_ADDR must use a loopback address".into());
     }
     let core = Arc::new(RwLock::new(CoreBuilder::discover()?.build()?));
@@ -30,7 +32,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let stop = CancellationToken::new();
     let router = routes::router(core, token, stop.clone());
     eprintln!("loom-server is listening on {}", listener.local_addr()?);
-    axum::serve(listener, router)
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
             stop.cancel();

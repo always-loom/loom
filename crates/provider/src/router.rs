@@ -175,7 +175,7 @@ fn build_provider(
             ))
         })?),
     };
-    let mut provider = OpenAiProvider::new(api_key)?.with_stream_usage(config.prompt_cache);
+    let mut provider = OpenAiProvider::new(api_key)?.with_stream_usage(true);
     if let Some(endpoint) = endpoint {
         provider = provider.with_endpoint(endpoint);
     }

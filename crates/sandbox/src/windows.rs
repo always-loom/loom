@@ -1,4 +1,4 @@
-//! Isolasi proses AppContainer dan pemeriksaan path Windows.
+//! AppContainer process isolation and Windows path checks.
 use std::path::Path;
 
 #[cfg(windows)]
@@ -148,8 +148,16 @@ fn launch_worker(
         return Err("Windows launcher could not select the required AppContainer backend".into());
     }
 
-    let mut child = sandbox
-        .command(&executable)
+    let mut command = sandbox.command(&executable);
+    command.env_clear();
+    for (key, value) in
+        loom_platform::process::safe_child_environment(Os::Windows, std::env::vars_os())
+    {
+        command.env(key, value);
+    }
+    // shortcut: sandboxrs-windows 0.1.1 returns SandboxCommand (not std::process::Command),
+    // so command-group cannot wrap it directly.
+    let mut child = command
         .current_dir(staged_cwd)
         .env("LOOM_WORKSPACE", &stage)
         .env("TEMP", &temp)
@@ -165,29 +173,37 @@ fn launch_worker(
     Ok(status.code().unwrap_or(125))
 }
 
-pub fn path_is_within(root: &Path, candidate: &Path) -> bool {
-    let root = root.to_string_lossy();
-    let candidate = candidate.to_string_lossy();
-    let mut root_components = root
-        .split(['/', '\\'])
-        .filter(|component| !component.is_empty());
-    let candidate_components = candidate
-        .split(['/', '\\'])
-        .filter(|component| !component.is_empty());
-    let mut candidate_components = candidate_components;
-    loop {
-        match root_components.next() {
-            Some(root_component) => {
-                let Some(candidate_component) = candidate_components.next() else {
-                    return false;
-                };
-                if !root_component.eq_ignore_ascii_case(candidate_component) {
-                    return false;
-                }
-            }
-            None => return true,
+fn normalized_components(path: &Path) -> Option<Vec<String>> {
+    let text = path.to_string_lossy();
+    let mut out = Vec::new();
+    for component in text.split(['/', '\\']) {
+        if component.is_empty() || component == "." {
+            continue;
         }
+        if component == ".." {
+            return None;
+        }
+        out.push(component.to_owned());
     }
+    Some(out)
+}
+
+pub fn path_is_within(root: &Path, candidate: &Path) -> bool {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let candidate = std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+    let (Some(root_components), Some(candidate_components)) = (
+        normalized_components(&root),
+        normalized_components(&candidate),
+    ) else {
+        return false;
+    };
+    if candidate_components.len() < root_components.len() {
+        return false;
+    }
+    root_components
+        .iter()
+        .zip(candidate_components.iter())
+        .all(|(r, c)| r.eq_ignore_ascii_case(c))
 }
 
 #[cfg(test)]
@@ -203,6 +219,22 @@ mod tests {
         assert!(!path_is_within(
             Path::new(r"C:\Work\Project"),
             Path::new(r"C:\Work\Project-old\main.rs")
+        ));
+    }
+
+    #[test]
+    fn path_is_within_rejects_parent_traversal() {
+        assert!(!path_is_within(
+            Path::new(r"C:\Work\Project"),
+            Path::new(r"C:\Work\Project\..\Other\secret.txt")
+        ));
+        assert!(!path_is_within(
+            Path::new("/work/project"),
+            Path::new("/work/project/src/../../etc/passwd")
+        ));
+        assert!(path_is_within(
+            Path::new(r"C:\Work\Project"),
+            Path::new(r"C:\Work\Project\.\src\main.rs")
         ));
     }
 }

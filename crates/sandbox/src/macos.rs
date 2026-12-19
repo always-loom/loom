@@ -4,16 +4,56 @@ use crate::policy::SandboxPolicy;
 use loom_protocol::{LoomError, Result};
 use std::{ffi::OsString, path::Path};
 
+const MINIMAL_READ_DIRS: &[&str] = &[
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/private/etc/ssl",
+];
+
+const MINIMAL_READ_FILES: &[&str] = &["/dev/null", "/dev/urandom", "/dev/zero"];
+
+const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".loom", ".gnupg", ".config/gcloud"];
+
 pub fn profile(workspace: &Path, policy: SandboxPolicy) -> Result<String> {
-    let mut profile =
-        String::from("(version 1)\n(deny default)\n(allow process*)\n(allow file-read*)\n");
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    profile_with_home(workspace, policy, home.as_deref())
+}
+
+fn profile_with_home(
+    workspace: &Path,
+    policy: SandboxPolicy,
+    home: Option<&Path>,
+) -> Result<String> {
+    let mut profile = String::from("(version 1)\n(deny default)\n(allow process*)\n");
+    for dir in MINIMAL_READ_DIRS {
+        profile.push_str(&format!("(allow file-read* (subpath \"{dir}\"))\n"));
+    }
+    for file in MINIMAL_READ_FILES {
+        profile.push_str(&format!("(allow file-read* (literal \"{file}\"))\n"));
+    }
+    let resolved_workspace =
+        std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let path = escape_profile_path(&resolved_workspace)?;
+    profile.push_str(&format!("(allow file-read* (subpath \"{path}\"))\n"));
+    if let Some(home) = home {
+        for dir in SENSITIVE_HOME_DIRS {
+            let denied = escape_profile_path(&home.join(dir))?;
+            profile.push_str(&format!("(deny file-read* (subpath \"{denied}\"))\n"));
+        }
+    }
     if policy == SandboxPolicy::WorkspaceWrite {
-        let path = escape_profile_path(workspace)?;
         profile.push_str(&format!("(allow file-write* (subpath \"{path}\"))\n"));
     }
     Ok(profile)
 }
 
+/// Wrap a command in `sandbox-exec` with a Seatbelt profile.
+///
+/// Note: `sandbox-exec` is deprecated on macOS; callers should fail closed or fall back to
+/// explicit approval/unsandboxed warning if Apple removes it in a future OS release.
 pub fn sandbox_exec_command(
     workspace: &Path,
     policy: SandboxPolicy,
@@ -63,5 +103,45 @@ mod tests {
         )
         .unwrap();
         assert!(profile.contains(r#"C:\\work\\\"project"#));
+    }
+
+    #[test]
+    fn profile_uses_allowlist_and_denies_sensitive_dot_dirs() {
+        let home = Path::new("/Users/alice");
+        let profile =
+            profile_with_home(Path::new("/tmp/Workspace"), SandboxPolicy::ReadOnly, Some(home))
+                .unwrap();
+        assert!(!profile.contains("(allow file-read*)\n"));
+        assert!(profile.contains("(allow file-read* (subpath \"/usr\"))"));
+        assert!(profile.contains("(allow file-read* (literal \"/dev/null\"))"));
+        assert!(profile.contains("(allow file-read* (subpath \"/tmp/Workspace\"))"));
+        for dir in SENSITIVE_HOME_DIRS {
+            assert!(
+                profile.contains(&format!(
+                    "(deny file-read* (subpath \"/Users/alice/{dir}\"))"
+                )),
+                "missing deny for {dir}"
+            );
+        }
+        assert!(!profile.contains("file-write*"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_canonicalizes_symlinked_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real_workspace = dir.path().join("real");
+        std::fs::create_dir(&real_workspace).unwrap();
+        let link_workspace = dir.path().join("link");
+        symlink(&real_workspace, &link_workspace).unwrap();
+
+        let expected = std::fs::canonicalize(&real_workspace).unwrap();
+        let profile = profile_with_home(&link_workspace, SandboxPolicy::WorkspaceWrite, None)
+            .unwrap();
+        let expected_str = expected.to_string_lossy();
+        assert!(profile.contains(&format!("(allow file-read* (subpath \"{expected_str}\"))")));
+        assert!(profile.contains(&format!("(allow file-write* (subpath \"{expected_str}\"))")));
     }
 }

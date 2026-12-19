@@ -5,7 +5,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap},
     Frame,
 };
 use unicode_width::UnicodeWidthStr;
@@ -160,7 +160,7 @@ pub fn render_approval(
 ) {
     let mut body = Vec::new();
     let modal_width = width_at(area, 72);
-    let width = modal_width.saturating_sub(2) as usize;
+    let width = modal_width.saturating_sub(4) as usize;
     let mut summary_lines = summary.lines();
     for line in summary_lines.by_ref().take(4) {
         body.extend(
@@ -320,6 +320,8 @@ fn modal_block(title: &str, theme: &Theme) -> Block<'static> {
             Span::raw(" "),
         ]))
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .padding(Padding::horizontal(1))
         .border_style(theme.border)
 }
 

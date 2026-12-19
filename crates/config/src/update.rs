@@ -1,7 +1,7 @@
-//! Tulis ulang config TOML sambil mempertahankan komentar dan urutan pengguna.
+//! Rewrite TOML configuration while preserving user comments and key order.
 //!
-//! Semua perubahan direncanakan di memori lebih dulu; pemanggil yang memvalidasi
-//! hasilnya lalu menyimpannya lewat [`write_atomic`].
+//! Plan all changes in memory first; the caller validates the result, then saves
+//! it through [`write_atomic`].
 
 use crate::migrate::CURRENT_CONFIG_VERSION;
 use crate::McpServerConfig;
@@ -14,17 +14,17 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item, Key, Table, Value};
 
-/// Sumber kredensial yang ditulis ke `[providers.<id>]`.
+/// Credential source written to `[providers.<id>]`.
 pub enum CredentialFields<'a> {
-    /// Provider tanpa key, mis. Ollama; kedua field kredensial dihapus.
+    /// Provider without a key, such as Ollama; remove both credential fields.
     None,
-    /// Key disimpan di OS keyring.
+    /// Store the key in the OS keyring.
     Keyring,
-    /// Key dibaca dari variabel environment dengan nama ini.
+    /// Read the key from the environment variable with this name.
     Environment(&'a str),
 }
 
-/// Metadata opsional model yang terdeteksi saat setup/tambah model.
+/// Optional model metadata discovered during setup or model addition.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelMetadata {
     pub context_window: Option<u32>,
@@ -34,7 +34,7 @@ pub struct ModelMetadata {
     pub supports_tools: Option<bool>,
 }
 
-/// Tambahkan server MCP tanpa menimpa nama server yang sudah ada.
+/// Add an MCP server without overwriting an existing server name.
 pub fn apply_mcp_servers(
     source: Option<&str>,
     servers: &std::collections::BTreeMap<String, McpServerConfig>,
@@ -89,7 +89,7 @@ struct ImportedMcpSection {
     servers: std::collections::BTreeMap<String, McpServerConfig>,
 }
 
-/// Perubahan provider yang direncanakan untuk satu file config.
+/// Planned provider changes for one configuration file.
 pub struct ProviderUpdate<'a> {
     pub id: &'a str,
     pub base_url: Option<&'a str>,
@@ -98,15 +98,15 @@ pub struct ProviderUpdate<'a> {
     pub model: &'a str,
 }
 
-/// Terapkan provider, model pertama, dan `default_model` ke dokumen TOML.
+/// Apply the provider, first model, and `default_model` to a TOML document.
 ///
-/// `None` membuat dokumen baru; `Some` mempertahankan komentar, urutan, dan tabel
-/// lain yang sudah ada.
+/// `None` creates a new document; `Some` preserves existing comments, ordering,
+/// and other tables.
 pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> Result<String> {
     apply_provider_with_metadata(source, update, &ModelMetadata::default())
 }
 
-/// Varian [`apply_provider`] yang juga mengisi metadata model bila tersedia.
+/// [`apply_provider`] variant that also fills in model metadata when available.
 pub fn apply_provider_with_metadata(
     source: Option<&str>,
     update: &ProviderUpdate<'_>,
@@ -171,12 +171,12 @@ pub fn apply_provider_with_metadata(
     Ok(document.to_string())
 }
 
-/// Tambahkan `[models."<model>"]` tanpa mengubah `default_model`.
+/// Add `[models."<model>"]` without changing `default_model`.
 pub fn apply_model(source: &str, provider: &str, model: &str) -> Result<String> {
     apply_model_with_metadata(source, provider, model, &ModelMetadata::default())
 }
 
-/// Varian [`apply_model`] yang juga mengisi metadata model bila tersedia.
+/// [`apply_model`] variant that also fills in model metadata when available.
 pub fn apply_model_with_metadata(
     source: &str,
     provider: &str,
@@ -189,8 +189,7 @@ pub fn apply_model_with_metadata(
             .as_table_mut()
             .ok_or_else(|| LoomError::Config("[models] must be a table".into()))?;
         if let Some(existing) = models.get_mut(model) {
-            // Model milik provider yang sama dipakai ulang apa adanya agar
-            // metadata pengguna tidak tertimpa.
+            // Reuse models from the same provider so user metadata is preserved.
             require_model_owner(existing, provider, model)?;
             return Ok(source.to_string());
         }
@@ -201,7 +200,7 @@ pub fn apply_model_with_metadata(
     Ok(document.to_string())
 }
 
-/// Hapus `[providers.<provider_id>]` beserta model yang merujuknya dari dokumen.
+/// Remove `[providers.<provider_id>]` and its referencing models from the document.
 pub fn remove_provider(source: &str, provider_id: &str) -> Result<String> {
     let mut document = parse(source)?;
     let removed = document
@@ -244,7 +243,7 @@ pub fn remove_provider(source: &str, provider_id: &str) -> Result<String> {
     Ok(document.to_string())
 }
 
-/// Hapus `[models."<model>"]` dari dokumen; kosongkan `default_model` bila menunjuk model itu.
+/// Remove `[models."<model>"]` from the document; clear `default_model` if it points to this model.
 pub fn remove_model(source: &str, model: &str) -> Result<String> {
     let mut document = parse(source)?;
     let removed = document
@@ -269,7 +268,7 @@ pub fn remove_model(source: &str, model: &str) -> Result<String> {
     Ok(document.to_string())
 }
 
-/// Atur `default_model` pada dokumen TOML.
+/// Set `default_model` in the TOML document.
 pub fn set_default_model(source: Option<&str>, model: &str) -> Result<String> {
     let mut document = match source {
         Some(source) => parse(source)?,
@@ -287,9 +286,9 @@ pub fn set_default_model(source: Option<&str>, model: &str) -> Result<String> {
     Ok(document.to_string())
 }
 
-/// True bila config mendefinisikan `[providers.<provider_id>]`.
+/// Return whether the configuration defines `[providers.<provider_id>]`.
 ///
-/// Config yang tidak bisa diparse dianggap tidak mendefinisikan provider.
+/// Treat unparseable configuration as not defining the provider.
 pub fn defines_provider(source: &str, provider_id: &str) -> bool {
     let Ok(document) = source.parse::<DocumentMut>() else {
         return false;
@@ -301,7 +300,7 @@ pub fn defines_provider(source: &str, provider_id: &str) -> bool {
         .is_some_and(|providers| providers.contains_key(provider_id))
 }
 
-/// Tulis `contents` ke `path` lewat file sementara dan `rename`.
+/// Write `contents` to `path` through a temporary file and `rename`.
 pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -328,7 +327,7 @@ pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     #[cfg(windows)]
     {
         if let Err(error) = fs::rename(&temp_path, path) {
-            // Windows menolak rename menimpa file yang sudah ada.
+            // Windows does not allow rename to overwrite an existing file.
             let replaceable = matches!(
                 error.kind(),
                 ErrorKind::AlreadyExists | ErrorKind::PermissionDenied
@@ -362,8 +361,8 @@ fn parse(source: &str) -> Result<DocumentMut> {
         .map_err(|error| LoomError::Config(format!("configuration is not valid TOML: {error}")))
 }
 
-/// Ambil atau buat tabel section (`providers`/`models`) yang tidak ditulis sebagai
-/// header sendiri; entri di dalamnya yang menjadi tabel eksplisit.
+/// Get or create a section table (`providers`/`models`) that is not written as
+/// its own header; entries inside it become explicit tables.
 fn section_entry<'a>(table: &'a mut Table, key: &str) -> Result<&'a mut Table> {
     if !table.contains_key(key) {
         let mut section = Table::new();
@@ -376,7 +375,7 @@ fn section_entry<'a>(table: &'a mut Table, key: &str) -> Result<&'a mut Table> {
         .ok_or_else(|| LoomError::Config(format!("[{key}] must be a table")))
 }
 
-/// Ambil atau buat tabel `key` tanpa memperlakukan titik sebagai pemisah path.
+/// Get or create the `key` table without treating dots as path separators.
 fn table_entry<'a>(table: &'a mut Table, key: &str, section: &str) -> Result<&'a mut Table> {
     table
         .entry(key)
@@ -423,7 +422,7 @@ fn insert_model(models: &mut Table, provider: &str, model: &str, metadata: &Mode
     models.insert_formatted(&quoted_key(model), Item::Table(entry));
 }
 
-/// Kunci model selalu ditulis dengan tanda kutip agar ID bertitik tetap satu kunci.
+/// Always quote model keys so IDs containing dots remain a single key.
 fn quoted_key(value: &str) -> Key {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
     match Key::parse(&format!("\"{escaped}\"")) {
@@ -528,10 +527,10 @@ mod tests {
     #[test]
     fn preserves_comments_and_unrelated_tables() {
         let source =
-            "# komentar pengguna\nversion = 1\ndefault_model = \"old\"\n\n[security]\naudit_log = false # tetap\n";
+            "# user comment\nversion = 1\ndefault_model = \"old\"\n\n[security]\naudit_log = false # keep\n";
         let output =
             apply_provider(Some(source), &provider_update("openai", None, "new-model")).unwrap();
-        assert!(output.contains("# komentar pengguna"), "{output}");
+        assert!(output.contains("# user comment"), "{output}");
         assert!(output.contains("audit_log = false # tetap"), "{output}");
         assert!(output.contains("default_model = \"new-model\""), "{output}");
     }
@@ -638,7 +637,7 @@ mod tests {
         .unwrap();
         assert!(
             !output.contains("[providers.mine]base_url"),
-            "provider entry ditulis ulang: {output}"
+            "provider entry was rewritten: {output}"
         );
     }
 

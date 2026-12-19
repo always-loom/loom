@@ -44,22 +44,39 @@ impl TurnOutcome {
     }
 }
 
+pub fn should_auto_approve(yes: bool, allow_tools: &[String], tool_name: &str) -> bool {
+    yes || allow_tools.iter().any(|allowed| allowed == tool_name)
+}
+
 pub async fn run_turn(
     session: &CoreSession,
     events: &mut broadcast::Receiver<Event>,
     task: &str,
     format: OutputFormat,
 ) -> Result<TurnOutcome> {
+    run_turn_with_policy(session, events, task, format, false, &[]).await
+}
+
+pub async fn run_turn_with_policy(
+    session: &CoreSession,
+    events: &mut broadcast::Receiver<Event>,
+    task: &str,
+    format: OutputFormat,
+    yes: bool,
+    allow_tools: &[String],
+) -> Result<TurnOutcome> {
     run_op(
         session,
         events,
         Op::UserInput(UserInput::text(task)),
         format,
+        yes,
+        allow_tools,
     )
     .await
 }
 
-/// Jalankan satu tool secara langsung (tanpa model) dan tampilkan hasilnya.
+/// Run one tool directly, without a model, and display its result.
 pub async fn run_tool(
     session: &CoreSession,
     events: &mut broadcast::Receiver<Event>,
@@ -75,6 +92,8 @@ pub async fn run_tool(
             arguments: arguments.into(),
         },
         format,
+        false,
+        &[],
     )
     .await
 }
@@ -84,6 +103,8 @@ async fn run_op(
     events: &mut broadcast::Receiver<Event>,
     op: Op,
     format: OutputFormat,
+    yes: bool,
+    allow_tools: &[String],
 ) -> Result<TurnOutcome> {
     let handle = session.handle();
     handle.submit(op).await?;
@@ -164,6 +185,8 @@ async fn run_op(
             } => {
                 let decision = if interrupt_sent {
                     Some(Approval::Deny)
+                } else if should_auto_approve(yes, allow_tools, tool) {
+                    Some(Approval::Allow)
                 } else {
                     request_approval(tool, summary, diff.as_deref()).await?
                 };
@@ -243,7 +266,7 @@ enum Next {
 async fn interrupt(handle: &loom_runtime::SessionHandle, format: OutputFormat) -> Result<()> {
     handle.submit(Op::Interrupt).await?;
     if format == OutputFormat::Text {
-        eprintln!("\nMembatalkan turn...");
+        eprintln!("\nCancelling turn...");
     }
     Ok(())
 }

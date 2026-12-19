@@ -17,7 +17,7 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    /// ID yang dikirim ke API provider, tanpa prefiks nama lokal bila ada.
+    /// ID sent to the provider API, without a local name prefix when present.
     pub fn request_id(&self) -> &str {
         self.id
             .strip_prefix(&format!("{}::", self.provider))

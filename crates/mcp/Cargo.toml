@@ -16,6 +16,7 @@ loom-config = { workspace = true }
 loom-sandbox = { workspace = true }
 loom-tools = { workspace = true }
 loom-permission = { workspace = true }
+loom-security = { workspace = true }
 async-trait = { workspace = true }
 rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest", "auth"] }
 reqwest = { workspace = true }

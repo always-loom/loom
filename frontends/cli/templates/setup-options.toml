@@ -4,13 +4,13 @@
 # supports_pdf = false
 # supports_tools = true
 # fallback_models = []
-# Biaya per satu juta token. Isi sesuai tarif model jika ingin mencatat biaya.
+# Cost per million tokens. Set model pricing to track usage costs.
 # input_usd_per_mtok = 0.0
 # output_usd_per_mtok = 0.0
 # cache_read_usd_per_mtok = 0.0
 # cache_write_usd_per_mtok = 0.0
 
-# Tambahkan pasangan provider dan model untuk pilihan lain (atau lewat `/model` di TUI).
+# Add provider and model entries for other options (or use `/model` in the TUI).
 # [providers.custom]
 # base_url = "https://api.example.com/v1"
 # api_key_env = "CUSTOM_API_KEY"
@@ -34,7 +34,7 @@
 # audit_log = true
 # max_session_cost_usd = 5.0
 
-# Untuk MCP pilih satu transport per server.
+# Choose one transport for each MCP server.
 # [mcp.servers.local]
 # enabled = true
 # command = "./tools/my-mcp-server"

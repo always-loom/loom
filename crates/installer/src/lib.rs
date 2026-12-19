@@ -4,6 +4,7 @@ pub mod lockfile;
 pub mod marketplace;
 pub mod npx;
 pub mod uninstall;
+pub mod verify;
 
 use std::path::{Path, PathBuf};
 
@@ -44,20 +45,22 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
         LoomError::Config(format!("could not create staging directory: {error}"))
     })?;
     let temp = staging.path().join("plugin");
-    let revision = match source.kind {
+    let (revision, integrity) = match source.kind {
         SourceKind::Path => {
             copy_dir(Path::new(&source.value), &temp)?;
-            None
+            (None, None)
         }
-        SourceKind::Git if advertised.is_some() => Some(marketplace::install(&source, &temp)?),
-        SourceKind::Git => Some(git::install(&source, &temp)?),
+        SourceKind::Git if advertised.is_some() => {
+            (Some(marketplace::install(&source, &temp)?), None)
+        }
+        SourceKind::Git => (Some(git::install(&source, &temp)?), None),
         SourceKind::Npx => {
             let package = match source.rev.as_deref() {
                 Some(version) => format!("{}@{version}", source.value),
                 None => source.value.clone(),
             };
-            npx::install(&package, &temp)?;
-            None
+            let digest = npx::install(&package, &temp)?;
+            (None, Some(digest))
         }
     };
     let plugin = Plugin::load(&temp)?;
@@ -98,13 +101,25 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
         ))
     })?;
 
+    let logged_integrity = integrity.clone();
     lock.insert(lockfile::LockedPlugin {
         name: plugin.manifest.name.clone(),
         version: plugin.manifest.version.clone(),
         source: spec.to_string(),
         revision: revision.clone(),
+        integrity,
     });
     lock.save(home)?;
+
+    if revision.is_some() || logged_integrity.is_some() {
+        eprintln!(
+            "locked {}@{} (rev={}, sha256={})",
+            plugin.manifest.name,
+            plugin.manifest.version,
+            revision.as_deref().unwrap_or("none"),
+            logged_integrity.as_deref().unwrap_or("none"),
+        );
+    }
 
     Ok(InstalledPlugin {
         name: plugin.manifest.name,
@@ -288,16 +303,30 @@ mod tests {
 
         let spec = format!("git+{}#{first}", source.display());
         let home = temp.0.join("home");
-        let installed = install(&spec, &home, true).unwrap();
-        assert_eq!(installed.version, "1.0.0");
-        assert_eq!(installed.revision.as_deref(), Some(first.as_str()));
-        let branch_spec = format!("git+{}#fixture-previous", source.display());
-        let branch_install = install(&branch_spec, &home, true).unwrap();
-        assert_eq!(branch_install.revision.as_deref(), Some(first.as_str()));
-        assert!(fs::read_dir(home.join(".tmp-install"))
-            .unwrap()
-            .next()
-            .is_none());
+        let error = install(&spec, &home, true).unwrap_err();
+        assert!(error.to_string().contains("https://"), "{error}");
+
+        let rev_dest = home.join("rev-install");
+        let rev = git::install_checked(&source.to_string_lossy(), Some(&first), &rev_dest).unwrap();
+        let plugin = Plugin::load(&rev_dest).unwrap();
+        assert_eq!(plugin.manifest.version, "1.0.0");
+        assert_eq!(rev, first);
+
+        let branch_dest = home.join("branch-install");
+        let branch_rev = git::install_checked(
+            &source.to_string_lossy(),
+            Some("fixture-previous"),
+            &branch_dest,
+        )
+        .unwrap();
+        assert_eq!(branch_rev, first);
+        assert!(
+            !home.join(".tmp-install").exists()
+                || fs::read_dir(home.join(".tmp-install"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
     }
 
     #[test]

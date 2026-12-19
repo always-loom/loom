@@ -162,6 +162,10 @@ curl_https() {
 
 # GNU wget mengikuti redirect satu per satu agar skema setiap tujuan diperiksa.
 wget_https() {
+    if wget --help 2>&1 | LC_ALL=C grep -qi busybox; then
+        log "$error_mark BusyBox wget does not support the required TLS and redirect flags; install curl."
+        die 4 tools
+    fi
     wget_url=$1 wget_output=$2 wget_hops=0
     while [ "$wget_hops" -lt 10 ]; do
         case "$wget_url" in https://*) ;; *) return 1 ;; esac

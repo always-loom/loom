@@ -1,4 +1,4 @@
-//! Konfigurasi awal untuk proyek Ollama dan template `.env.example`.
+//! Initial Ollama project configuration and `.env.example` template.
 
 use loom_core::provider_setup::validate_model_id;
 use loom_protocol::{LoomError, Result};
@@ -13,7 +13,7 @@ const ENV_TEMPLATE: &str = include_str!("../templates/setup.env.example");
 
 fn render_ollama_config(model: &str) -> String {
     format!(
-        "# Opsi berawalan # memakai pengaturan bawaan. Hapus # pada opsi yang ingin diubah.\n\nversion = 1\ndefault_model = \"{model}\"\n# active_profile = \"work\"\n\n[providers.ollama]\n# base_url = \"http://localhost:11434/v1\"\n# prompt_cache = false\n\n[models.\"{model}\"]\nprovider = \"ollama\"\n{OPTIONS_TEMPLATE}"
+        "# Commented options use their defaults. Uncomment options you want to change.\n\nversion = 1\ndefault_model = \"{model}\"\n# active_profile = \"work\"\n\n[providers.ollama]\n# base_url = \"http://localhost:11434/v1\"\n# prompt_cache = false\n\n[models.\"{model}\"]\nprovider = \"ollama\"\n{OPTIONS_TEMPLATE}"
     )
 }
 
@@ -70,8 +70,8 @@ mod tests {
     fn setup_preserves_existing_project_files() {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path();
-        fs::write(root.join(".env.example"), "# Template khusus proyek").unwrap();
-        fs::write(root.join(".env"), "# Konfigurasi proyek").unwrap();
+        fs::write(root.join(".env.example"), "# Project-specific template").unwrap();
+        fs::write(root.join(".env"), "# Project configuration").unwrap();
 
         project_ollama(root, "local:latest").unwrap();
         let config = fs::read_to_string(root.join("loom.toml")).unwrap();
@@ -80,11 +80,11 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("loom.toml")).unwrap(), config);
         assert_eq!(
             fs::read_to_string(root.join(".env")).unwrap(),
-            "# Konfigurasi proyek"
+            "# Project configuration"
         );
         assert_eq!(
             fs::read_to_string(root.join(".env.example")).unwrap(),
-            "# Template khusus proyek"
+            "# Project-specific template"
         );
     }
 }

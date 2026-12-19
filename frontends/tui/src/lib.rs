@@ -20,6 +20,8 @@ mod session_picker;
 mod spinner;
 mod statusbar;
 mod theme;
+mod trust_dialog;
+mod ui;
 
 use app::{App, AppAction, DraftAttachment, PickerTrigger};
 use crossterm::{
@@ -70,7 +72,7 @@ enum FileSearchTaskResult {
     },
 }
 
-/// Jalankan antarmuka terminal interaktif pada runtime yang aktif.
+/// Run the interactive terminal interface on the active runtime.
 pub async fn run() -> Result<()> {
     let mut core = CoreBuilder::discover()?.build()?;
     core.enable_local_path_trust();
@@ -79,6 +81,20 @@ pub async fn run() -> Result<()> {
     let bracketed_paste = core.bracketed_paste_supported();
     let mut terminal = TerminalGuard::enter(bracketed_paste)?;
     let mut app = App::with_config(core.tui_config());
+    let workspace = core.workspace_root().to_path_buf();
+    let needs_trust_prompt =
+        trust_dialog::should_prompt_workspace_trust(core.data_home(), &workspace);
+    app.set_workspace_info(&workspace, !needs_trust_prompt);
+    app.set_model_name(session.model_id());
+    app.set_mcp_count(
+        core.mcp_servers()
+            .into_iter()
+            .filter(|(_, enabled)| *enabled)
+            .count(),
+    );
+    if needs_trust_prompt {
+        app.set_trust_prompt(trust_dialog::TrustPrompt::new(workspace));
+    }
 
     let loop_result = run_loop(
         &mut terminal.terminal,
@@ -125,6 +141,9 @@ async fn run_loop(
                 .context_history(session)
                 .await
                 .unwrap_or(context_history);
+            if let Ok(cost) = core.session_cost(session.session_id()).await {
+                app.set_session_cost(cost.estimated_usd);
+            }
             refresh_context = false;
             refresh_draft = true;
         }
@@ -170,6 +189,14 @@ async fn run_loop(
                     let refresh_commands = matches!(event, Event::McpStartFinished { .. });
                     refresh_context |= matches!(event, Event::TurnFinished { .. } | Event::Compacted { .. });
                     app.apply_event(event);
+                    if refresh_commands {
+                        app.set_mcp_count(
+                            core.mcp_servers()
+                                .into_iter()
+                                .filter(|(_, enabled)| *enabled)
+                                .count(),
+                        );
+                    }
                     if refresh_commands && app.command_picker_open() {
                         let query = app.command_picker_query();
                         app.set_command_results(app::command_items(core.invocables(), &query));
@@ -226,7 +253,8 @@ async fn dispatch_input_actions(
     for action in actions {
         match action {
             InputAction::Key(key) => {
-                if !app.provider_dialog_active()
+                if !app.trust_prompt_active()
+                    && !app.provider_dialog_active()
                     && key.code == KeyCode::Char('@')
                     && core.should_open_file_picker(app.char_before_cursor())
                 {
@@ -241,7 +269,8 @@ async fn dispatch_input_actions(
                         file_results,
                     )
                     .await?;
-                } else if !app.provider_dialog_active()
+                } else if !app.trust_prompt_active()
+                    && !app.provider_dialog_active()
                     && key.code == KeyCode::Char('/')
                     && core.should_open_command_picker(app.char_before_cursor())
                 {
@@ -271,7 +300,9 @@ async fn dispatch_input_actions(
                 }
             }
             InputAction::Paste(text) => {
-                if app.provider_dialog_active() {
+                if app.trust_prompt_active() {
+                    continue;
+                } else if app.provider_dialog_active() {
                     let cleaned = text.replace(['\r', '\n'], "");
                     app.provider_dialog_insert_text(&cleaned);
                 } else {
@@ -281,7 +312,7 @@ async fn dispatch_input_actions(
                 }
             }
             InputAction::Mouse(mouse) => {
-                if !app.provider_dialog_active() {
+                if !app.trust_prompt_active() && !app.provider_dialog_active() {
                     let action = app.handle_mouse(mouse);
                     dispatch_action(
                         action,
@@ -312,8 +343,8 @@ async fn dispatch_action(
     match action {
         AppAction::None => {}
         AppAction::Submit(input) => {
-            // Command khusus TUI menang atas builtin/tool/MCP/skill (custom
-            // command tetap di atasnya), jadi diperiksa sebelum `Core`.
+            // TUI commands take precedence over built-ins, tools, MCP tools,
+            // and skills (custom commands retain precedence), so check these before `Core`.
             if let Some(name) = app::tui_command_name(&input, &core.command_names()) {
                 return run_tui_command(name, &input, app, core, session, events, file_results)
                     .await;
@@ -385,11 +416,19 @@ async fn dispatch_action(
                 }
                 loom_core::InputCommand::ShellCommand(command) => {
                     let display = format!("!{command}");
-                    let task = format!(
-                    "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
-                );
-                    let attachments = app.take_attachments();
-                    submit_task(task, display, attachments, app, session).await?;
+                    app.begin_turn(display);
+                    let arguments = serde_json::json!({ "command": command }).to_string();
+                    if let Err(error) = session
+                        .handle()
+                        .submit(Op::RunTool {
+                            name: "shell".into(),
+                            arguments,
+                        })
+                        .await
+                    {
+                        app.submission_failed(error.to_string());
+                        return Err(error);
+                    }
                 }
                 loom_core::InputCommand::EmptyShellCommand => {
                     app.input_error("Usage: !<shell command>".into());
@@ -685,6 +724,22 @@ async fn dispatch_action(
                 Err(error) => app.input_error(format!("Could not fork session: {error}")),
             }
         }
+        AppAction::WorkspaceTrustDecision { workspace, trusted } => {
+            if trusted {
+                match core.trust_and_reload_workspace(&workspace) {
+                    Ok(()) => {
+                        app.set_workspace_trusted(true);
+                        app.push_notice("Workspace trusted & config reloaded.".into());
+                    }
+                    Err(error) => {
+                        app.input_error(format!("Could not trust workspace: {error}"));
+                    }
+                }
+            } else {
+                app.set_workspace_trusted(false);
+                app.push_notice("Workspace kept untrusted for this session.".into());
+            }
+        }
         AppAction::Quit => app.set_should_quit(),
     }
     Ok(())
@@ -702,8 +757,8 @@ async fn activate_session(
     app.session_resumed(&resumed.model, resumed.messages);
 }
 
-/// Jalankan command yang hanya ada di TUI. Pemanggil memastikan namanya ada di
-/// `TUI_COMMANDS` dan bukan custom command.
+/// Run a TUI-only command. The caller ensures the name exists in
+/// `TUI_COMMANDS` and is not a custom command.
 async fn run_tui_command(
     command: &str,
     input: &str,
@@ -716,6 +771,16 @@ async fn run_tui_command(
     match command {
         "attachments" => app.open_attachment_picker(core.draft_file_mentions(&app.draft_text())),
         "permissions" => app.open_permissions_picker(session.decision_mode()),
+        "mode" => {
+            let argument = input
+                .split_once(char::is_whitespace)
+                .map(|(_, argument)| argument.trim())
+                .unwrap_or_default();
+            match app.apply_mode_command(argument) {
+                Ok(_) => session.set_mode(app.mode()),
+                Err(error) => app.input_error(error),
+            }
+        }
         "cd" | "dir" | "workspace" => {
             let argument = input
                 .split_once(char::is_whitespace)
@@ -957,7 +1022,8 @@ async fn switch_model(
 ) -> Result<()> {
     let session_id = session.session_id().to_owned();
     match core.session_with_model(&session_id, model).await {
-        Ok(new_session) => {
+        Ok(mut new_session) => {
+            new_session.set_mode(session.mode());
             new_session.set_decision_mode(session.decision_mode());
             let _ = session.handle().submit(Op::Shutdown).await;
             *session = new_session;
@@ -1057,6 +1123,14 @@ async fn switch_workspace(
     *core = next_core;
     *session = next_session;
     *events = next_events;
+    app.set_workspace_info(core.workspace_root(), true);
+    app.set_model_name(session.model_id());
+    app.set_mcp_count(
+        core.mcp_servers()
+            .into_iter()
+            .filter(|(_, enabled)| *enabled)
+            .count(),
+    );
     app.workspace_switched(core.workspace_root());
     Ok(())
 }

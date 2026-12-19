@@ -1,7 +1,7 @@
-//! Harness evaluasi regresi dengan model sungguhan (Fase 5 roadmap).
+//! Regression evaluation harness using live models (Roadmap Phase 5).
 //!
-//! Seluruh tes ditandai `#[ignore]` agar `cargo test` normal tetap offline.
-//! Jalankan lewat `evals/run.sh` atau:
+//! All tests use `#[ignore]` so normal `cargo test` runs stay offline.
+//! Run them through `evals/run.sh` or:
 //! `LOOM_EVAL_ENDPOINT=... LOOM_EVAL_API_KEY=... cargo test -p loom-core --test live_evals -- --ignored --nocapture`
 
 use loom_config::{env::Environment, paths::ConfigPaths, ConfigLoader};

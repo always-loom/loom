@@ -104,19 +104,26 @@ impl PermissionManager {
                         }
                     };
                 if session_approved {
+                    if request.action == PermissionAction::Write {
+                        self.invalidate_session_shell_approvals_for(Path::new(&request.resource));
+                    }
                     return PermissionOutcome::Allowed;
                 }
-                match self.once.lock() {
-                    Ok(mut approvals) => {
-                        if approvals.remove(&key) {
-                            PermissionOutcome::Allowed
-                        } else {
-                            PermissionOutcome::RequiresApproval(reason)
-                        }
-                    }
+                let allowed = match self.once.lock() {
+                    Ok(mut approvals) => approvals.remove(&key),
                     Err(_) => {
-                        PermissionOutcome::Denied("one-time approval storage is unavailable".into())
+                        return PermissionOutcome::Denied(
+                            "one-time approval storage is unavailable".into(),
+                        )
                     }
+                };
+                if allowed {
+                    if request.action == PermissionAction::Write {
+                        self.invalidate_session_shell_approvals_for(Path::new(&request.resource));
+                    }
+                    PermissionOutcome::Allowed
+                } else {
+                    PermissionOutcome::RequiresApproval(reason)
                 }
             }
         }
@@ -176,21 +183,44 @@ impl PermissionManager {
         } else {
             &self.once
         };
-        match approvals.lock() {
+        let result = match approvals.lock() {
             Ok(mut approvals) => {
                 approvals.insert(key);
                 PermissionOutcome::Allowed
             }
             Err(_) => PermissionOutcome::Denied(format!("could not store approval: {reason}")),
+        };
+        if result == PermissionOutcome::Allowed && request.action == PermissionAction::Write {
+            self.invalidate_session_shell_approvals_for(Path::new(&request.resource));
+        }
+        result
+    }
+
+    pub fn invalidate_session_shell_approvals(&self) {
+        if let Ok(mut approvals) = self.session.lock() {
+            approvals.retain(|request| request.action != PermissionAction::Execute);
         }
     }
 
-    /// Periksa aturan tulis untuk pilihan hunk yang sudah disetujui pengguna.
-    /// Pilihan ini tidak menambah izin umum pada path.
+    pub fn invalidate_session_shell_approvals_for(&self, path: &Path) {
+        let ignore_case = matches!(self.os, Os::Windows | Os::Macos);
+        if let Ok(mut approvals) = self.session.lock() {
+            approvals.retain(|request| {
+                request.action != PermissionAction::Execute
+                    || !command_references_path(&request.resource, path, &self.workspace, ignore_case)
+            });
+        }
+    }
+
+    /// Check write rules for the hunk selection approved by the user.
+    /// This selection does not grant general access to the path.
     pub fn authorize_selected_hunks(&self, request: &PermissionRequest) -> Result<()> {
         let reason = match self.evaluate_base(request) {
             PermissionOutcome::Denied(reason) => reason,
-            _ if request.action == PermissionAction::Write => return Ok(()),
+            _ if request.action == PermissionAction::Write => {
+                self.invalidate_session_shell_approvals_for(Path::new(&request.resource));
+                return Ok(());
+            }
             _ => "hunk approval is only valid for file changes".into(),
         };
         Err(LoomError::Tool {
@@ -285,8 +315,14 @@ impl PermissionManager {
         if self.os == Os::Windows {
             return loom_sandbox::windows::path_is_within(&self.workspace, candidate);
         }
+        let (Some(workspace), Some(candidate)) = (
+            canonical_or_normalized(&self.workspace),
+            canonical_or_normalized(candidate),
+        ) else {
+            return false;
+        };
         let ignore_case = self.os == Os::Macos;
-        let mut root = self.workspace.components();
+        let mut root = workspace.components();
         let mut path = candidate.components();
         loop {
             match root.next() {
@@ -320,6 +356,61 @@ impl PermissionManager {
         }
         key
     }
+}
+
+fn canonical_or_normalized(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Some(canonical);
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => return None,
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized)
+}
+
+fn command_references_path(command: &str, path: &Path, workspace: &Path, ignore_case: bool) -> bool {
+    let normalize = |value: &str| {
+        let value = value.replace('\\', "/");
+        if ignore_case {
+            value.to_ascii_lowercase()
+        } else {
+            value
+        }
+    };
+    let full_raw = path.to_string_lossy();
+    let full = normalize(&full_raw);
+    let relative = path
+        .strip_prefix(workspace)
+        .ok()
+        .map(|rel| normalize(&rel.to_string_lossy()));
+    let basename = path
+        .file_name()
+        .map(|name| normalize(&name.to_string_lossy()));
+
+    command
+        .split(|ch: char| {
+            ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '\'' | '"' | '=')
+        })
+        .filter(|token| !token.is_empty())
+        .any(|raw_token| {
+            let token = normalize(raw_token);
+            let stripped = token.strip_prefix("./").unwrap_or(&token);
+            if token == full || stripped == full {
+                return true;
+            }
+            if relative.as_deref().is_some_and(|rel| !rel.is_empty() && stripped == rel) {
+                return true;
+            }
+            !stripped.contains('/')
+                && basename
+                    .as_deref()
+                    .is_some_and(|name| !name.is_empty() && stripped == name)
+        })
 }
 
 #[cfg(test)]
@@ -486,6 +577,90 @@ mod tests {
                 manager.precheck(&request),
                 PermissionOutcome::RequiresApproval(_)
             ));
+        }
+    }
+
+    #[test]
+    fn allow_for_session_shell_invalidated_only_for_modified_script() {
+        let manager = manager(SandboxPolicy::WorkspaceWrite, Os::Linux);
+        let script_req = PermissionRequest::command("shell", "bash ./script.sh");
+        let other_req = PermissionRequest::command("shell", "bash ./other.sh");
+        let cargo_req = PermissionRequest::command("shell", "cargo test");
+        for req in [&script_req, &other_req, &cargo_req] {
+            assert_eq!(
+                manager.resolve(req, Approval::AllowForSession),
+                PermissionOutcome::Allowed
+            );
+            assert_eq!(manager.check(req), PermissionOutcome::Allowed);
+        }
+
+        let write_req = PermissionRequest::file(
+            "write",
+            PermissionAction::Write,
+            Path::new("/workspace/project/script.sh"),
+        );
+        assert_eq!(
+            manager.resolve(&write_req, Approval::Allow),
+            PermissionOutcome::Allowed
+        );
+        assert!(matches!(
+            manager.check(&script_req),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        assert_eq!(manager.check(&other_req), PermissionOutcome::Allowed);
+        assert_eq!(manager.check(&cargo_req), PermissionOutcome::Allowed);
+    }
+
+    #[test]
+    fn within_workspace_canonicalizes_and_rejects_traversal() {
+        let manager = manager(SandboxPolicy::WorkspaceWrite, Os::Linux);
+        assert!(matches!(
+            manager.check(&PermissionRequest::file(
+                "read",
+                PermissionAction::Read,
+                Path::new("/workspace/project/../other/secret")
+            )),
+            PermissionOutcome::Denied(_)
+        ));
+        assert_eq!(
+            manager.check(&PermissionRequest::file(
+                "read",
+                PermissionAction::Read,
+                Path::new("/workspace/project/./ok.txt")
+            )),
+            PermissionOutcome::Allowed
+        );
+
+        #[cfg(unix)]
+        {
+            let base = std::env::temp_dir().join(format!(
+                "loom-perm-test-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let workspace = base.join("ws");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&workspace).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            let secret = outside.join("secret.txt");
+            std::fs::write(&secret, "secret").unwrap();
+            let link = workspace.join("escape.txt");
+            std::os::unix::fs::symlink(&secret, &link).unwrap();
+
+            let real_manager = PermissionManager::new(
+                SandboxPolicy::WorkspaceWrite,
+                &workspace,
+                Os::Linux,
+            );
+            let outcome = real_manager.check(&PermissionRequest::file(
+                "read",
+                PermissionAction::Read,
+                &link,
+            ));
+            let _ = std::fs::remove_dir_all(&base);
+            assert!(matches!(outcome, PermissionOutcome::Denied(_)));
         }
     }
 }

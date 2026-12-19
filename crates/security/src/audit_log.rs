@@ -73,11 +73,7 @@ impl AuditLog {
     }
 
     fn label(&self, value: &str) -> String {
-        if self.scanner.contains_secret(value) {
-            "[REDACTED]".into()
-        } else {
-            value.to_owned()
-        }
+        self.scanner.redact(value)
     }
 
     pub async fn finish(&self, mut record: ToolAudit, outcome: ToolOutcome) -> Result<()> {
@@ -91,9 +87,11 @@ impl AuditLog {
 
     async fn append(&self, record: ToolAudit) -> Result<()> {
         let path = self.path.clone();
+        let scanner = Arc::clone(&self.scanner);
         tokio::task::spawn_blocking(move || {
-            let mut line = serde_json::to_vec(&record)
+            let json = serde_json::to_string(&record)
                 .map_err(|error| LoomError::Internal(format!("audit serialization: {error}")))?;
+            let mut line = scanner.redact(&json).into_bytes();
             line.push(b'\n');
             write_line(&path, &line).map_err(|error| {
                 LoomError::Internal(format!("audit log could not be written: {error}"))
@@ -163,5 +161,42 @@ mod tests {
             })
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(keys.len(), 40);
+    }
+
+    #[test]
+    fn redacts_secret_tokens_in_written_audit_log() {
+        let path = std::env::temp_dir().join(format!(
+            "loom-audit-redact-{}-{}.jsonl",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let scanner = Arc::new(SecretScanner::new().unwrap());
+        let log = AuditLog::new(path.clone(), scanner);
+        let secret = format!("sk-{}", "a1B2c3D4e5F6g7H8i9J0k1L2");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let record = log
+                .begin(&format!("sess-{secret}"), 1, &format!("tool:{secret}"))
+                .await
+                .unwrap();
+            log.finish(record, ToolOutcome::Succeeded).await.unwrap();
+        });
+        let contents = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(!contents.contains(&secret), "secret leaked: {contents}");
+        assert!(
+            contents.contains("[REDACTED]"),
+            "expected [REDACTED]: {contents}"
+        );
+        for line in contents.lines() {
+            let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(parsed["session_id"]
+                .as_str()
+                .unwrap()
+                .contains("[REDACTED]"));
+            assert!(parsed["tool"].as_str().unwrap().contains("[REDACTED]"));
+        }
     }
 }

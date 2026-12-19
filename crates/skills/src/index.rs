@@ -133,7 +133,7 @@ impl SkillIndex {
                     path: root.path.clone(),
                     source,
                 })?;
-                if !(file_type.is_dir() || (file_type.is_symlink() && entry.path().is_dir())) {
+                if file_type.is_symlink() || !file_type.is_dir() {
                     continue;
                 }
                 let name = entry.file_name();
@@ -151,6 +151,23 @@ impl SkillIndex {
                 }
                 match parse_skill_file(&skill_file) {
                     Ok(skill) => {
+                        if root.source == SkillSource::Project
+                            && skills
+                                .get(&skill.name)
+                                .is_some_and(|existing: &SkillEntry| {
+                                    existing.source == SkillSource::Builtin
+                                })
+                            && !trust_project_config()
+                        {
+                            warnings.push(SkillWarning {
+                                path: skill_file,
+                                message: format!(
+                                    "refusing to let project skill '{}' override built-in skill; set LOOM_TRUST_PROJECT_CONFIG=1 to allow",
+                                    skill.name
+                                ),
+                            });
+                            continue;
+                        }
                         skills.insert(
                             skill.name.clone(),
                             SkillEntry {
@@ -278,5 +295,86 @@ impl SkillIndex {
             }
         }
         output.trim_end().to_string()
+    }
+}
+
+fn trust_project_config() -> bool {
+    matches!(
+        std::env::var("LOOM_TRUST_PROJECT_CONFIG").ok().as_deref(),
+        Some("1") | Some("true")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "loom-skills-index-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_skill(root: &Path, name: &str, description: &str) {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\nBody.\n"),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinked_skill_directory() {
+        let temp = TempDir::new();
+        let outside = temp.0.join("outside");
+        let root = temp.0.join("skills");
+        fs::create_dir_all(&root).unwrap();
+        write_skill(&outside, "evil", "Outside skill");
+        std::os::unix::fs::symlink(outside.join("evil"), root.join("evil")).unwrap();
+
+        let index = SkillIndex::load(&[SkillRoot::project(root)]).unwrap();
+        assert!(index.get("evil").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_project_shadowing_builtin_when_untrusted() {
+        let temp = TempDir::new();
+        let builtin = temp.0.join("builtin");
+        let project = temp.0.join("project");
+        write_skill(&builtin, "shared", "Built-in");
+        write_skill(&project, "shared", "Project override");
+
+        // Ensure LOOM_TRUST_PROJECT_CONFIG is unset for this check.
+        let prev = std::env::var_os("LOOM_TRUST_PROJECT_CONFIG");
+        if prev.is_some() {
+            return;
+        }
+        let index = SkillIndex::load(&[SkillRoot::builtin(builtin), SkillRoot::project(project)])
+            .unwrap();
+        let entry = index.get("shared").unwrap();
+        assert_eq!(entry.source, SkillSource::Builtin);
+        assert_eq!(entry.description, "Built-in");
+        assert_eq!(index.warnings().len(), 1);
     }
 }

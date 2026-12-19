@@ -1,9 +1,9 @@
-//! Orkestrasi setup provider: preset, ID provider, penyimpanan key, deteksi
-//! model, dan penulisan config.
+//! Provider setup orchestration: presets, provider IDs, key storage, model
+//! discovery, and configuration writes.
 //!
-//! CLI dan TUI hanya menyediakan UI; seluruh aturan (normalisasi endpoint,
-//! konflik ID/model, preflight kredensial, urutan simpan-key-lalu-tulis) ada
-//! di sini sehingga kedua pintu masuk berperilaku sama.
+//! The CLI and TUI provide only the UI. This module owns endpoint normalization,
+//! ID/model conflicts, credential preflight, and save-key-before-write ordering
+//! so both entry points behave consistently.
 
 pub use loom_config::update::ModelMetadata;
 use loom_config::{
@@ -17,7 +17,7 @@ pub use loom_provider::discovery::DiscoveredModel;
 use loom_provider::discovery::{self, Flavor};
 use std::{fs, io::ErrorKind, path::Path};
 
-/// Preset provider yang bisa dipilih pengguna.
+/// Provider preset available to users.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     OpenAi,
@@ -28,7 +28,7 @@ pub enum Preset {
     CustomAnthropic,
 }
 
-/// Semua preset dalam urutan tampilan.
+/// All presets in display order.
 pub const PRESETS: [Preset; 6] = [
     Preset::OpenAi,
     Preset::Anthropic,
@@ -53,7 +53,7 @@ impl Preset {
         }
     }
 
-    /// ID provider tetap untuk preset bawaan; `None` untuk Custom.
+    /// Fixed provider ID for built-in presets; `None` for Custom.
     pub fn fixed_id(self) -> Option<&'static str> {
         match self {
             Self::OpenAi => Some("openai"),
@@ -84,7 +84,7 @@ impl Preset {
         }
     }
 
-    /// Variabel environment standar untuk key preset bawaan.
+    /// Standard environment variable for a built-in preset key.
     pub fn env_var(self) -> Option<&'static str> {
         match self {
             Self::OpenAi => Some("OPENAI_API_KEY"),
@@ -94,7 +94,7 @@ impl Preset {
         }
     }
 
-    /// Model bawaan yang ditawarkan saat deteksi gagal.
+    /// Default model offered when discovery fails.
     pub fn default_model(self) -> Option<&'static str> {
         match self {
             Self::OpenAi => Some("gpt-4.1"),
@@ -105,25 +105,25 @@ impl Preset {
         }
     }
 
-    /// True bila preset adalah endpoint kustom yang mewajibkan URL.
+    /// Whether this preset is a custom endpoint that requires a URL.
     pub fn is_custom(self) -> bool {
         matches!(self, Self::Custom | Self::CustomAnthropic)
     }
 
-    /// Base URL chat bawaan untuk preset ini.
+    /// Default chat base URL for this preset.
     pub fn default_endpoint(self) -> &'static str {
         discovery::default_chat_root(self.flavor())
     }
 }
 
-/// Sumber API key yang dipilih pengguna.
+/// API key source selected by the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Credential {
-    /// Key baru yang akan disimpan di OS keyring.
+    /// New key to save in the OS keyring.
     Key(String),
-    /// Nama variabel environment yang berisi key.
+    /// Name of the environment variable containing the key.
     Env(String),
-    /// Key yang sudah tersimpan di keyring (atau tanpa key untuk Ollama).
+    /// Key already stored in the keyring, or no key for Ollama.
     Existing,
 }
 
@@ -135,7 +135,7 @@ pub struct AddProviderRequest {
     pub credential: Credential,
 }
 
-/// Lokasi key yang dicatat config setelah setup.
+/// Key location recorded in the configuration after setup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeySource {
     Keyring,
@@ -152,14 +152,14 @@ pub struct AddProviderOutcome {
     pub warnings: Vec<String>,
 }
 
-/// Provider tersimpan yang ditampilkan dialog "Add model…".
+/// Saved provider shown in the "Add model…" dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderChoice {
     pub id: String,
     pub base_url: Option<String>,
 }
 
-/// Semua yang dibutuhkan untuk meminta daftar model tanpa meminjam `Core`.
+/// Everything needed to request a model list without borrowing `Core`.
 #[derive(Clone)]
 pub struct DiscoveryTarget {
     pub flavor: Flavor,
@@ -178,7 +178,7 @@ impl std::fmt::Debug for DiscoveryTarget {
     }
 }
 
-/// Penyimpanan key yang bisa diganti di tes.
+/// Key storage that can be replaced in tests.
 pub trait KeyStore: Send + Sync {
     fn store(&self, provider_id: &str, key: &str) -> Result<()>;
     fn load(&self, provider_id: &str) -> Result<Option<String>>;
@@ -197,14 +197,14 @@ impl KeyStore for KeyringStore {
     }
 }
 
-/// ID dan `base_url` provider yang akan ditulis.
+/// Provider ID and `base_url` to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedProvider {
     pub id: String,
     pub base_url: Option<String>,
 }
 
-/// Base URL chat untuk preset; endpoint bawaan dinormalkan menjadi `None`.
+/// Preset chat base URL; normalize the default endpoint to `None`.
 pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> Result<Option<String>> {
     let endpoint = endpoint.map(str::trim).filter(|value| !value.is_empty());
     if preset.is_custom() && endpoint.is_none() {
@@ -222,7 +222,7 @@ pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> Result<Option<String
     Ok(root)
 }
 
-/// ID provider Custom dari host dan port endpoint.
+/// Custom provider ID derived from the endpoint host and port.
 pub fn slug_for(endpoint: &str) -> Result<String> {
     let url = reqwest_url(endpoint)?;
     let host = url.host_str().unwrap_or_default();
@@ -244,7 +244,7 @@ pub fn slug_for(endpoint: &str) -> Result<String> {
     Ok(slug.trim_matches('-').to_owned())
 }
 
-/// Tentukan ID provider dan `base_url` tanpa menulis apa pun.
+/// Determine the provider ID and `base_url` without writing anything.
 pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result<PreparedProvider> {
     let root = chat_base(request.preset, request.endpoint.as_deref())?;
     if let Some(id) = request.preset.fixed_id() {
@@ -256,7 +256,7 @@ pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result
         };
         let existing_root = chat_base(request.preset, existing.base_url.as_deref())
             .unwrap_or_else(|_| existing.base_url.clone());
-        // Endpoint kosong berarti memakai endpoint yang sudah tersimpan.
+        // An empty endpoint means the saved endpoint is used.
         let endpoint_given = request
             .endpoint
             .as_deref()
@@ -316,7 +316,7 @@ pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result
     })
 }
 
-/// Environment proses digabung dengan `.env` proyek di direktori kerja.
+/// Merge the process environment with the project `.env` in the working directory.
 pub fn local_environment() -> Result<Environment> {
     let process: Environment = std::env::vars().collect();
     let paths = local_paths()?;
@@ -335,7 +335,7 @@ pub fn load_config_here() -> Result<Config> {
     ConfigLoader::new(local_paths()?).load_with_env(&std::env::vars().collect())
 }
 
-/// Muat config efektif lokal termasuk key dari OS keyring.
+/// Load effective local configuration, including keys from the OS keyring.
 pub fn load_config_resolved_here() -> Result<Config> {
     let mut config = load_config_here()?;
     loom_auth::api_keys::resolve_keyring(&mut config)?;
@@ -346,7 +346,7 @@ pub fn prepare_provider_here(request: &AddProviderRequest) -> Result<PreparedPro
     prepare_provider(&load_config_here()?, request)
 }
 
-/// Minta daftar model dari target deteksi.
+/// Request the model list from the discovery target.
 pub async fn discover_target(target: DiscoveryTarget) -> Result<Vec<String>> {
     discovery::discover_models(
         target.flavor,
@@ -356,7 +356,7 @@ pub async fn discover_target(target: DiscoveryTarget) -> Result<Vec<String>> {
     .await
 }
 
-/// Minta daftar model beserta metadata dari target deteksi.
+/// Request the model list and metadata from the discovery target.
 pub async fn discover_target_details(target: DiscoveryTarget) -> Result<Vec<DiscoveredModel>> {
     discovery::discover_model_details(
         target.flavor,
@@ -366,15 +366,15 @@ pub async fn discover_target_details(target: DiscoveryTarget) -> Result<Vec<Disc
     .await
 }
 
-/// Konversi metadata hasil discovery menjadi [`ModelMetadata`] untuk TOML.
+/// Convert discovered metadata into [`ModelMetadata`] for TOML.
 pub fn metadata_from_discovered(model: &DiscoveredModel) -> ModelMetadata {
     ModelMetadata {
         context_window: model.context_window,
         max_output: model.max_output,
         supports_images: model.supports_images,
         supports_pdf: model.supports_pdf,
-        // Discovery gateway kerap tidak mencantumkan tool support secara andal.
-        // Model baru memakai default config (true); pengguna tetap bisa mematikan lewat TOML.
+        // Discovery gateways often omit reliable tool-support metadata.
+        // New models default to config support (true); users can disable it in TOML.
         supports_tools: None,
     }
 }
@@ -390,7 +390,7 @@ pub fn target_for_request(request: &AddProviderRequest, key: Option<String>) -> 
     }
 }
 
-/// Target deteksi untuk provider yang sudah tersimpan di config.
+/// Discovery target for a provider already in the configuration.
 pub fn target_for_saved(config: &Config, provider_id: &str) -> Result<DiscoveryTarget> {
     let provider = config
         .providers
@@ -410,7 +410,7 @@ pub fn target_for_saved(config: &Config, provider_id: &str) -> Result<DiscoveryT
     })
 }
 
-/// Protokol yang dipakai router untuk ID provider.
+/// Protocol used by the router for a provider ID.
 pub fn flavor_for_provider(provider_id: &str) -> Flavor {
     match provider_id {
         "anthropic" => Flavor::Anthropic,
@@ -420,7 +420,7 @@ pub fn flavor_for_provider(provider_id: &str) -> Flavor {
     }
 }
 
-/// Protokol efektif dari `[providers.<id>]` dengan mempertimbangkan field `protocol`.
+/// Effective protocol from `[providers.<id>]`, accounting for the `protocol` field.
 pub fn flavor_for_config(config: &Config, provider_id: &str) -> Flavor {
     if config
         .providers
@@ -433,7 +433,7 @@ pub fn flavor_for_config(config: &Config, provider_id: &str) -> Flavor {
     flavor_for_provider(provider_id)
 }
 
-/// Tolak ID model yang tidak aman ditulis ke TOML atau dipakai di CLI/TUI.
+/// Reject model IDs that are unsafe to write to TOML or use in the CLI/TUI.
 pub fn validate_model_id(model: &str) -> Result<()> {
     let valid = !model.trim().is_empty()
         && model.chars().all(|character| {
@@ -448,7 +448,7 @@ pub fn validate_model_id(model: &str) -> Result<()> {
     }
 }
 
-/// Nama lokal unik; prefiks provider dipakai saat ID remote sudah dimiliki provider lain.
+/// Generate a unique local name; prefix it with the provider when another provider owns the remote ID.
 pub fn local_model_id(config: &Config, provider_id: &str, model: &str) -> Result<String> {
     validate_model_id(model)?;
     if config
@@ -471,7 +471,7 @@ pub fn local_model_id(config: &Config, provider_id: &str, model: &str) -> Result
     Ok(qualified)
 }
 
-/// Simpan provider + model pertama ke config global setelah preflight lolos.
+/// Save the provider and first model to global configuration after preflight succeeds.
 pub fn install_provider(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -489,7 +489,7 @@ pub fn install_provider(
     )
 }
 
-/// Varian [`install_provider`] yang juga menyimpan metadata model terdeteksi.
+/// [`install_provider`] variant that also saves discovered model metadata.
 pub fn install_provider_with_metadata(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -507,7 +507,7 @@ pub fn install_provider_with_metadata(
     )
 }
 
-/// Simpan provider dan seluruh model terpilih dalam satu penulisan config.
+/// Save the provider and all selected models in one configuration write.
 pub fn install_provider_batch_with_metadata(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -564,7 +564,7 @@ pub fn install_provider_batch_with_metadata(
     }
     let validated = loader.load_with_overrides(Some(&proposed), project.as_deref(), environment)?;
 
-    // Preflight kredensial sebelum key disimpan atau file disentuh.
+    // Preflight credentials before saving the key or touching files.
     match &request.credential {
         Credential::Key(key) if key.trim().is_empty() || key.contains(char::is_control) => {
             return Err(LoomError::Config("the API key is empty or invalid".into()));
@@ -653,7 +653,7 @@ pub fn install_provider_here_with_metadata(
     )
 }
 
-/// Tambahkan model ke provider tersimpan tanpa mengubah provider atau default.
+/// Add a model to a saved provider without changing the provider or default.
 pub fn install_model(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -669,7 +669,7 @@ pub fn install_model(
     )
 }
 
-/// Varian [`install_model`] yang juga menyimpan metadata model terdeteksi.
+/// [`install_model`] variant that also saves discovered model metadata.
 pub fn install_model_with_metadata(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -685,7 +685,7 @@ pub fn install_model_with_metadata(
     )
 }
 
-/// Tambahkan seluruh model ke provider tersimpan dalam satu penulisan config.
+/// Add all models to a saved provider in one configuration write.
 pub fn install_model_batch_with_metadata(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -757,7 +757,7 @@ pub fn install_model_batch_with_metadata(
         .map_err(|error| LoomError::Config(format!("could not write {}: {error}", path.display())))
 }
 
-/// Hapus provider (dan model miliknya) dari lapisan config yang mendefinisikannya.
+/// Remove a provider and its models from the configuration layer that defines it.
 pub fn remove_provider(
     paths: &ConfigPaths,
     environment: &Environment,
@@ -808,7 +808,7 @@ pub fn remove_provider_here(provider_id: &str) -> Result<()> {
     remove_provider(&local_paths()?, &local_environment()?, provider_id)
 }
 
-/// Hapus model dari lapisan config yang mendefinisikannya (global lebih dulu, lalu proyek).
+/// Remove a model from the layer that defines it (global first, then project).
 pub fn remove_model(paths: &ConfigPaths, environment: &Environment, model: &str) -> Result<()> {
     let global = paths
         .global_config
@@ -860,7 +860,7 @@ pub fn remove_model_here(model: &str) -> Result<()> {
     remove_model(&local_paths()?, &local_environment()?, model)
 }
 
-/// Tetapkan `default_model` di config global (atau proyek bila global tidak ada).
+/// Set `default_model` in global configuration, or project configuration if global is absent.
 pub fn set_default_model(
     paths: &ConfigPaths,
     environment: &Environment,

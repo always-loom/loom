@@ -1,4 +1,4 @@
-//! Izin persisten untuk path kanonis yang disetujui pengguna.
+//! Persistent permissions for canonical paths approved by the user.
 
 use sha2::{Digest, Sha256};
 use std::{

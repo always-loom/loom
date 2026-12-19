@@ -698,8 +698,8 @@ impl ConfigLoader {
 
     /// Read configuration from in-memory sources merged with the project `.env`.
     ///
-    /// `None` berarti file tidak ada; pemanggil yang merencanakan perubahan file
-    /// mengirim `Some(source)`.
+    /// `None` means the file does not exist; callers planning file changes
+    /// pass `Some(source)`.
     pub fn load_with_overrides(
         &self,
         global_source: Option<&str>,

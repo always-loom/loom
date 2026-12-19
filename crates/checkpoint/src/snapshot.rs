@@ -152,6 +152,9 @@ impl CheckpointStore {
             if file_type.is_dir() {
                 continue;
             }
+            if is_secret_filename(entry.file_name()) {
+                continue;
+            }
             if file_type.is_symlink() {
                 let target = fs::read_link(path).map_err(|error| {
                     LoomError::Internal(format!(
@@ -422,4 +425,92 @@ fn is_executable(metadata: &fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn is_executable(_metadata: &fs::Metadata) -> bool {
     false
+}
+
+fn is_secret_filename(file_name: &std::ffi::OsStr) -> bool {
+    let lower = file_name.to_string_lossy().to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".env" | "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa" | "credentials.json" | ".netrc"
+    ) {
+        return true;
+    }
+    if lower.starts_with(".env.") {
+        return !matches!(
+            lower.as_str(),
+            ".env.example" | ".env.sample" | ".env.template"
+        );
+    }
+    lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "loom-checkpoint-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn enumerate_excludes_secret_filenames() {
+        let workspace = TestDir::new("ws");
+        let data_home = TestDir::new("data");
+        let excluded = [
+            ".env",
+            ".env.local",
+            ".env.production",
+            "server.key",
+            "cert.pem",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
+            "keystore.p12",
+            "cert.pfx",
+            "credentials.json",
+            ".netrc",
+        ];
+        let included = [".env.example", ".env.sample", ".env.template", "main.rs"];
+        for name in excluded.into_iter().chain(included) {
+            fs::write(workspace.0.join(name), "content").unwrap();
+        }
+
+        let store = CheckpointStore::open(&workspace.0, &data_home.0).unwrap();
+        let names: Vec<String> = store
+            .enumerate()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.relative.to_string_lossy().into_owned())
+            .collect();
+
+        for name in excluded {
+            assert!(!names.contains(&name.to_owned()), "should exclude {name}");
+        }
+        for name in included {
+            assert!(names.contains(&name.to_owned()), "should include {name}");
+        }
+    }
 }

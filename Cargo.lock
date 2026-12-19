@@ -2497,7 +2497,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "loom-acp"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "loom-agent"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2537,13 +2537,14 @@ dependencies = [
 
 [[package]]
 name = "loom-attachments"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "calamine",
  "csv",
  "image",
  "loom-platform",
  "loom-protocol",
+ "loom-security",
  "loom-workspace",
  "pdf-extract",
  "quick-xml 0.42.0",
@@ -2553,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "loom-auth"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "keyring",
  "loom-config",
@@ -2566,7 +2567,7 @@ dependencies = [
 
 [[package]]
 name = "loom-checkpoint"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "fs4",
  "ignore",
@@ -2575,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "loom-cli"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "clap",
  "flate2",
@@ -2602,7 +2603,7 @@ dependencies = [
 
 [[package]]
 name = "loom-clipboard"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -2616,14 +2617,14 @@ dependencies = [
 
 [[package]]
 name = "loom-commands"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "loom-config"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "dotenvy",
  "http",
@@ -2638,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "crossterm",
@@ -2681,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "loom-custom_tools"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "loom-permission",
@@ -2697,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "loom-exec"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "clap",
  "crossterm",
@@ -2705,13 +2706,14 @@ dependencies = [
  "loom-core",
  "loom-protocol",
  "loom-runtime",
+ "loom-sandbox",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
 name = "loom-gateway"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-core",
  "loom-protocol",
@@ -2725,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "loom-git"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-protocol",
  "tokio",
@@ -2733,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "loom-hooks"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "command-group",
  "loom-config",
@@ -2749,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "loom-installer"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "flate2",
  "loom-marketplace",
@@ -2767,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "loom-logging"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-protocol",
  "loom-security",
@@ -2776,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "loom-lsp"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "command-group",
@@ -2794,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "loom-marketplace"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-protocol",
  "serde",
@@ -2803,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "loom-mcp"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "command-group",
@@ -2815,6 +2817,7 @@ dependencies = [
  "loom-platform",
  "loom-protocol",
  "loom-sandbox",
+ "loom-security",
  "loom-tools",
  "oauth2",
  "reqwest",
@@ -2830,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "loom-memory"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "loom-permission",
@@ -2846,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "loom-models"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-config",
  "loom-protocol",
@@ -2854,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "loom-permission"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-config",
  "loom-platform",
@@ -2865,11 +2868,11 @@ dependencies = [
 
 [[package]]
 name = "loom-platform"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 
 [[package]]
 name = "loom-plugin"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-commands",
  "loom-config",
@@ -2883,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "loom-prompt"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-models",
  "loom-protocol",
@@ -2894,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "loom-protocol"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "serde",
  "serde_json",
@@ -2903,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "loom-provider"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2920,7 +2923,7 @@ dependencies = [
 
 [[package]]
 name = "loom-runtime"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "loom-protocol",
@@ -2930,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "loom-sandbox"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "landlock",
  "loom-config",
@@ -2943,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "loom-security"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "fs4",
  "loom-config",
@@ -2956,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "loom-server"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "axum",
  "futures-util",
@@ -2976,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "loom-session"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "loom-models",
  "loom-protocol",
@@ -2989,14 +2992,14 @@ dependencies = [
 
 [[package]]
 name = "loom-skills"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "loom-tools"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "async-trait",
  "cap-std",
@@ -3028,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "loom-tui"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "crossterm",
  "futures-util",
@@ -3036,13 +3039,14 @@ dependencies = [
  "loom-protocol",
  "loom-runtime",
  "ratatui",
+ "serde_json",
  "tokio",
  "unicode-width",
 ]
 
 [[package]]
 name = "loom-workspace"
-version = "0.0.0-beta.3"
+version = "0.5.2-beta"
 dependencies = [
  "ignore",
  "loom-platform",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validasi tag dan kemas aset rilis dari binary yang sudah dibangun."""
+"""Validate a tag and package release assets from built binaries."""
 import argparse
 import gzip
 import io
@@ -22,9 +22,9 @@ TARGETS = (
 def version_for(tag):
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?", tag):
-        raise SystemExit(f"Tag rilis tidak valid: {tag}")
+        raise SystemExit(f"Invalid release tag: {tag}")
     if tag != f"v{version}":
-        raise SystemExit(f"Tag {tag} berbeda dari versi Cargo {version}.")
+        raise SystemExit(f"Tag {tag} does not match Cargo version {version}.")
     return version
 
 

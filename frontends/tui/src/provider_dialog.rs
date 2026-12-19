@@ -1,4 +1,4 @@
-//! State machine dialog setup provider dan tambah model di TUI.
+//! State machine for provider setup and adding models in the TUI.
 
 use crate::{
     dialogs::{render_list_with_error, render_prompt, DialogAction, DialogState},

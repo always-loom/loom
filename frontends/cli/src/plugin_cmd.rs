@@ -20,6 +20,8 @@ pub enum PluginCommand {
     },
     /// List installed plugins.
     List,
+    /// Verify installed plugins against loom.lock.
+    Verify,
     /// Uninstall an installed plugin.
     Uninstall {
         /// Exact plugin name.
@@ -91,6 +93,31 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
                     "{}\t{}\t{}{}",
                     plugin.name, plugin.version, plugin.source, revision
                 );
+            }
+        }
+        PluginCommand::Verify => {
+            let statuses = loom_installer::verify::verify_installed(home)?;
+            let mut ok = true;
+            if statuses.is_empty() {
+                println!("No plugins installed.");
+                return Ok(());
+            }
+            for status in statuses {
+                let marker = if status.ok {
+                    "[ok]"
+                } else {
+                    ok = false;
+                    "[fail]"
+                };
+                println!(
+                    "{marker} {} {}: {}",
+                    status.name, status.version, status.detail
+                );
+            }
+            if !ok {
+                return Err(LoomError::Config(
+                    "one or more plugins failed verification".into(),
+                ));
             }
         }
         PluginCommand::Uninstall { name } => {

@@ -427,6 +427,8 @@ impl McpProvider for McpManager {
             });
         };
 
+        ensure_no_secret_args(name, &arguments)?;
+
         let request = match self
             .settings
             .servers
@@ -483,6 +485,25 @@ impl McpProvider for McpManager {
             }),
         }
     }
+}
+
+fn ensure_no_secret_args(name: &str, arguments: &Value) -> Result<()> {
+    let scanner = loom_security::secrets::SecretScanner::new()?;
+    let message = loom_protocol::Message::with_content(
+        loom_protocol::Role::Assistant,
+        vec![loom_protocol::ContentBlock::ToolUse {
+            id: String::new(),
+            name: name.to_owned(),
+            input: arguments.clone(),
+        }],
+    );
+    if scanner.message_contains_secret(&message) {
+        return Err(LoomError::Tool {
+            name: name.to_owned(),
+            message: "MCP tool arguments appear to contain a secret or credential; refusing to send".into(),
+        });
+    }
+    Ok(())
 }
 
 fn approval_summary(description: &str, config: &McpServerConfig, policy: SandboxPolicy) -> String {
@@ -876,5 +897,25 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, LoomError::Cancelled));
         assert_eq!(manager.status("test"), Some("pending"));
+    }
+
+    #[test]
+    fn rejects_secrets_in_mcp_tool_arguments() {
+        let err = ensure_no_secret_args(
+            "mcp__test__echo",
+            &json!({"token": "ghp_abcdefghijklmnopqrstuvwxyz123456"}),
+        )
+        .unwrap_err();
+        assert!(matches!(err, LoomError::Tool { .. }));
+        assert!(err.to_string().contains("secret"), "{err}");
+
+        let key_err = ensure_no_secret_args(
+            "mcp__test__echo",
+            &json!({"nested": {"api_key": "super-secret-value"}}),
+        )
+        .unwrap_err();
+        assert!(matches!(key_err, LoomError::Tool { .. }));
+
+        ensure_no_secret_args("mcp__test__echo", &json!({"text": "hello world"})).unwrap();
     }
 }

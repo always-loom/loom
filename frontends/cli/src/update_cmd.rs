@@ -1,4 +1,4 @@
-//! Pembaruan binary dari rilis stabil GitHub.
+//! Update the binary from a stable GitHub release.
 use loom_protocol::{LoomError, Result};
 use reqwest::{Client, Response, StatusCode};
 use semver::Version;
@@ -286,7 +286,7 @@ fn replace_binary(
                 }
                 return Err(error.error);
             }
-            // Windows dapat menahan backup sampai proses lama selesai.
+            // Windows may keep the backup locked until the old process exits.
             if fs::remove_file(&backup_path).is_err() {
                 let path = backup_path.keep()?;
                 eprintln!("Previous executable retained at {}", path.display());

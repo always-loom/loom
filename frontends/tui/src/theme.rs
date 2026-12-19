@@ -6,6 +6,14 @@ use ratatui::style::{Color, Modifier, Style};
 pub struct Theme {
     pub title: Style,
     pub border: Style,
+    pub border_focused: Style,
+    pub border_ready: Style,
+    pub border_plan: Style,
+    pub border_error: Style,
+    pub badge_trusted: Style,
+    pub badge_untrusted: Style,
+    pub badge_mode_build: Style,
+    pub badge_mode_plan: Style,
     pub muted: Style,
     pub user: Style,
     pub assistant: Style,
@@ -28,6 +36,22 @@ impl Default for Theme {
                 .fg(Color::White)
                 .add_modifier(Modifier::BOLD),
             border: Style::default().fg(Color::DarkGray),
+            border_focused: Style::default().fg(Color::Cyan),
+            border_ready: Style::default().fg(Color::Green),
+            border_plan: Style::default().fg(Color::Yellow),
+            border_error: Style::default().fg(Color::Red),
+            badge_trusted: Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+            badge_untrusted: Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+            badge_mode_build: Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+            badge_mode_plan: Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
             muted: Style::default().fg(Color::DarkGray),
             user: Style::default()
                 .fg(Color::Green)

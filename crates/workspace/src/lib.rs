@@ -2,6 +2,7 @@
 pub mod file_index;
 pub mod ignore;
 pub mod mentions;
+pub mod repo_map;
 pub mod root;
 pub mod watcher;
 

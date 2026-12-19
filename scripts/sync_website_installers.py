@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Salin byte installer Loom ke checkout website dan perbarui metadata unduhan."""
+"""Copy Loom installer bytes to a website checkout and update download metadata."""
 import argparse
 import hashlib
 import json
@@ -32,19 +32,19 @@ def main():
     data = {name: (source / name).read_bytes() for name in NAMES}
     checksums = {name: hashlib.sha256(content).hexdigest() for name, content in data.items()}
     if options.release_assets and manifest != checksums:
-        raise SystemExit("Checksum installer rilis tidak cocok.")
+        raise SystemExit("Release installer checksum does not match.")
     if not options.release_assets:
         release_base = f"{repo}/releases".encode()
         if any(release_base not in content for content in data.values()):
-            raise SystemExit("Repositori installer berbeda dari Cargo.toml.")
+            raise SystemExit("Installer repository does not match Cargo.toml.")
     if options.laravel:
         if not (options.website / "artisan").is_file():
-            raise SystemExit("Checkout Laravel harus memuat artisan.")
+            raise SystemExit("Laravel checkout must contain artisan.")
         directory = options.website / "storage" / "app" / "installers"
         metadata = directory / "checksums.json"
     else:
         if not (options.website / "next.config.ts").is_file():
-            raise SystemExit("Checkout Next.js harus memuat next.config.ts.")
+            raise SystemExit("Next.js checkout must contain next.config.ts.")
         directory = options.website / "public"
         metadata = options.website / "src" / "lib" / "loom-installers.json"
     directory.mkdir(parents=True, exist_ok=True)

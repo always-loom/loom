@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 loom-protocol = { workspace = true }
+loom-security = { workspace = true }
 loom-workspace = { workspace = true }
 loom-platform = { workspace = true }
 calamine = { workspace = true }

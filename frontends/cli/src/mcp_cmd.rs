@@ -14,10 +14,10 @@ pub enum McpCommand {
     Import { path: std::path::PathBuf },
     /// Add a reviewed browser or media MCP provider to project config.
     Preset { name: String },
-    /// Handshake dan daftar tool dari satu server MCP.
+    /// Handshake with one MCP server and list its tools.
     Test {
         server: String,
-        /// Izinkan startup server yang disebut pada perintah ini.
+        /// Approve startup for the server named in this command.
         #[arg(long)]
         yes: bool,
     },

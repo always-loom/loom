@@ -1,4 +1,4 @@
-//! Impor konfigurasi MCP JSON dari klien lain.
+//! Import MCP JSON configuration from other clients.
 
 use crate::McpServerConfig;
 use loom_protocol::{LoomError, Result};

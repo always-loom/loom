@@ -1,11 +1,19 @@
-//! Activity, usage, and keyboard hints displayed at the bottom of the TUI.
+//! Activity, usage, context bar, and keyboard hints displayed at the bottom of the TUI.
 
 use crate::{spinner::Spinner, theme::Theme};
+use loom_core::ContextMeter;
 use loom_protocol::event::TokenUsage;
 use ratatui::{
-    style::Style,
+    style::{Color, Style},
     text::{Line, Span},
 };
+use unicode_width::UnicodeWidthStr;
+
+const WIDE_MIN_WIDTH: usize = 100;
+const MEDIUM_MIN_WIDTH: usize = 70;
+const WIDE_BAR_WIDTH: usize = 8;
+const MEDIUM_BAR_WIDTH: usize = 6;
+const NARROW_BAR_WIDTH: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Activity {
@@ -22,6 +30,70 @@ pub enum Activity {
 pub struct StatusBar {
     activity: Activity,
     usage: TokenUsage,
+    context_meter: Option<ContextMeter>,
+    cost_usd: Option<f64>,
+    mcp_count: usize,
+    subagent_count: usize,
+    trust_modal_active: bool,
+}
+
+/// Renders a compact unicode block progress bar (`█` filled, `░` empty).
+pub fn context_bar(used: u32, capacity: u32, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if capacity == 0 {
+        return "░".repeat(width);
+    }
+    let clamped = u128::from(used.min(capacity));
+    let cap = u128::from(capacity);
+    let w = u128::try_from(width).unwrap_or(u128::MAX);
+    let filled_u128 = (clamped * w + cap / 2) / cap;
+    let filled = usize::try_from(filled_u128).unwrap_or(width).min(width);
+    let empty = width.saturating_sub(filled);
+    let mut bar = String::with_capacity(width * '█'.len_utf8());
+    for _ in 0..filled {
+        bar.push('█');
+    }
+    for _ in 0..empty {
+        bar.push('░');
+    }
+    bar
+}
+
+fn context_used(meter: ContextMeter) -> u32 {
+    meter
+        .history
+        .saturating_add(meter.draft)
+        .saturating_add(meter.skills)
+        .saturating_add(meter.files)
+}
+
+fn context_bar_style(used: u32, capacity: u32, theme: &Theme) -> Style {
+    if capacity == 0 {
+        return theme.muted;
+    }
+    let used_u64 = u64::from(used);
+    let cap_u64 = u64::from(capacity);
+    if used_u64 * 100 >= cap_u64 * 90 {
+        Style::default().fg(Color::Red)
+    } else if used_u64 * 100 >= cap_u64 * 75 {
+        Style::default().fg(Color::Yellow)
+    } else {
+        Style::default().fg(Color::Green)
+    }
+}
+
+fn format_cost(cost: f64) -> String {
+    if cost < 0.1 {
+        format!("${cost:.4}")
+    } else {
+        format!("${cost:.2}")
+    }
+}
+
+fn spans_width(spans: &[Span<'static>]) -> usize {
+    spans.iter().map(|span| span.content.width()).sum()
 }
 
 impl StatusBar {
@@ -33,21 +105,150 @@ impl StatusBar {
         self.usage.merge(usage);
     }
 
+    pub fn set_context_meter(&mut self, meter: Option<ContextMeter>) {
+        self.context_meter = meter;
+    }
+
+    pub fn set_cost_usd(&mut self, cost: Option<f64>) {
+        self.cost_usd = cost;
+    }
+
+    pub fn set_mcp_count(&mut self, count: usize) {
+        self.mcp_count = count;
+    }
+
+    pub fn set_subagent_count(&mut self, count: usize) {
+        self.subagent_count = count;
+    }
+
+    pub fn set_trust_modal_active(&mut self, active: bool) {
+        self.trust_modal_active = active;
+    }
+
+    pub fn keybinding_hints(&self) -> &'static str {
+        if self.trust_modal_active || self.activity == Activity::WaitingForApproval {
+            "y allow · n deny · Esc cancel"
+        } else if self.activity == Activity::Running {
+            "Ctrl+C stop"
+        } else {
+            "Enter send · ↑/↓ scroll · Ctrl+C quit"
+        }
+    }
+
+    #[cfg(test)]
     pub fn line(&self, theme: &Theme, spinner: &Spinner) -> Line<'static> {
-        let (label, style): (&str, Style) = match self.activity {
+        self.line_for_width(usize::MAX, theme, spinner)
+    }
+
+    pub fn line_for_width(
+        &self,
+        max_width: usize,
+        theme: &Theme,
+        spinner: &Spinner,
+    ) -> Line<'static> {
+        if max_width >= WIDE_MIN_WIDTH {
+            self.build_wide_line(theme, spinner)
+        } else if max_width >= MEDIUM_MIN_WIDTH {
+            self.build_medium_line(max_width, theme, spinner)
+        } else {
+            self.build_narrow_line(max_width, theme, spinner)
+        }
+    }
+
+    fn activity_parts(&self, theme: &Theme) -> (&'static str, Style) {
+        match self.activity {
             Activity::Ready => ("Ready", theme.muted),
             Activity::Running => ("Working", theme.title),
             Activity::WaitingForApproval => ("Approval required", theme.notice),
             Activity::Completed => ("Completed", theme.user),
             Activity::Interrupted => ("Interrupted", theme.notice),
             Activity::Failed => ("Failed", theme.error),
-        };
-        let mut spans = Vec::new();
+        }
+    }
+
+    fn activity_short_label(&self) -> &'static str {
+        match self.activity {
+            Activity::Ready => "Ready",
+            Activity::Running => "Work",
+            Activity::WaitingForApproval => "Approve",
+            Activity::Completed => "Done",
+            Activity::Interrupted => "Stopped",
+            Activity::Failed => "Failed",
+        }
+    }
+
+    fn push_activity(
+        &self,
+        spans: &mut Vec<Span<'static>>,
+        compact: bool,
+        theme: &Theme,
+        spinner: &Spinner,
+    ) {
+        let (full_label, style) = self.activity_parts(theme);
         if self.activity == Activity::Running {
             spans.push(Span::styled(spinner.frame(), style));
             spans.push(Span::raw(" "));
         }
+        let label = if compact {
+            self.activity_short_label()
+        } else {
+            full_label
+        };
         spans.push(Span::styled(label, style));
+    }
+
+    fn push_context(
+        &self,
+        spans: &mut Vec<Span<'static>>,
+        bar_width: usize,
+        verbose: bool,
+        theme: &Theme,
+    ) {
+        if let Some(meter) = self.context_meter {
+            let used = context_used(meter);
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                context_bar(used, meter.capacity, bar_width),
+                context_bar_style(used, meter.capacity, theme),
+            ));
+            let label = if verbose {
+                format!(" {}/{} left", meter.remaining(), meter.capacity)
+            } else {
+                format!(" {} left", meter.remaining())
+            };
+            spans.push(Span::styled(label, theme.muted));
+        }
+    }
+
+    fn push_optional_metadata(&self, spans: &mut Vec<Span<'static>>, theme: &Theme) {
+        if let Some(cost) = self.cost_usd.filter(|cost| cost.is_finite() && *cost > 0.0) {
+            spans.push(Span::styled(
+                format!("  {}", format_cost(cost)),
+                theme.muted,
+            ));
+        }
+        if self.mcp_count > 0 {
+            spans.push(Span::styled(
+                format!("  mcp:{}", self.mcp_count),
+                theme.muted,
+            ));
+        }
+        if self.subagent_count > 0 {
+            spans.push(Span::styled(
+                format!("  agents:{}", self.subagent_count),
+                theme.muted,
+            ));
+        }
+    }
+
+    fn has_cache_usage(&self) -> bool {
+        self.usage.cache_read_tokens > 0 || self.usage.cache_write_tokens > 0
+    }
+
+    fn build_wide_line(&self, theme: &Theme, spinner: &Spinner) -> Line<'static> {
+        let mut spans = Vec::new();
+        self.push_activity(&mut spans, false, theme, spinner);
+        self.push_context(&mut spans, WIDE_BAR_WIDTH, true, theme);
         spans.push(Span::styled(
             format!(
                 "  in {} / out {} tokens",
@@ -55,7 +256,7 @@ impl StatusBar {
             ),
             theme.muted,
         ));
-        if self.usage.cache_read_tokens > 0 || self.usage.cache_write_tokens > 0 {
+        if self.has_cache_usage() {
             spans.push(Span::styled(
                 format!(
                     "  cache read {} / write {}",
@@ -64,19 +265,127 @@ impl StatusBar {
                 theme.muted,
             ));
         }
-        let hints = if self.activity == Activity::WaitingForApproval {
-            "  ↑↓ choose · Enter confirm · Esc deny"
-        } else {
-            "  Enter send · ↑/↓ scroll · Ctrl+C interrupt · Esc quit"
-        };
-        spans.push(Span::styled(hints, theme.muted));
+        self.push_optional_metadata(&mut spans, theme);
+        spans.push(Span::styled(
+            format!("  {}", self.keybinding_hints()),
+            theme.muted,
+        ));
         Line::from(spans)
+    }
+
+    fn build_medium_line(
+        &self,
+        max_width: usize,
+        theme: &Theme,
+        spinner: &Spinner,
+    ) -> Line<'static> {
+        let candidate = |include_cache: bool, include_tokens: bool, include_meta: bool| {
+            let mut spans = Vec::new();
+            self.push_activity(&mut spans, false, theme, spinner);
+            self.push_context(&mut spans, MEDIUM_BAR_WIDTH, false, theme);
+            if include_tokens {
+                spans.push(Span::styled(
+                    format!(
+                        "  in {}/out {}",
+                        self.usage.input_tokens, self.usage.output_tokens
+                    ),
+                    theme.muted,
+                ));
+            }
+            if include_cache && self.has_cache_usage() {
+                spans.push(Span::styled(
+                    format!(
+                        "  cache {}/{}",
+                        self.usage.cache_read_tokens, self.usage.cache_write_tokens
+                    ),
+                    theme.muted,
+                ));
+            }
+            if include_meta {
+                self.push_optional_metadata(&mut spans, theme);
+            }
+            spans.push(Span::styled(
+                format!("  {}", self.keybinding_hints()),
+                theme.muted,
+            ));
+            spans
+        };
+
+        // Drop cache first if tight, then metadata, then tokens so hints remain visible.
+        let attempts = [
+            candidate(true, true, true),
+            candidate(false, true, true),
+            candidate(false, true, false),
+            candidate(false, false, false),
+        ];
+        for spans in attempts {
+            if spans_width(&spans) <= max_width {
+                return Line::from(spans);
+            }
+        }
+        let mut fallback = Vec::new();
+        self.push_activity(&mut fallback, true, theme, spinner);
+        fallback.push(Span::styled(
+            format!("  {}", self.keybinding_hints()),
+            theme.muted,
+        ));
+        Line::from(fallback)
+    }
+
+    fn build_narrow_line(
+        &self,
+        max_width: usize,
+        theme: &Theme,
+        spinner: &Spinner,
+    ) -> Line<'static> {
+        let hints = self.keybinding_hints();
+        let mut with_bar = Vec::new();
+        self.push_activity(&mut with_bar, true, theme, spinner);
+        if let Some(meter) = self.context_meter {
+            let used = context_used(meter);
+            with_bar.push(Span::raw(" "));
+            with_bar.push(Span::styled(
+                context_bar(used, meter.capacity, NARROW_BAR_WIDTH),
+                context_bar_style(used, meter.capacity, theme),
+            ));
+        } else {
+            with_bar.push(Span::styled(
+                format!(" {}/{}", self.usage.input_tokens, self.usage.output_tokens),
+                theme.muted,
+            ));
+        }
+        with_bar.push(Span::styled(format!("  {hints}"), theme.muted));
+        if spans_width(&with_bar) <= max_width {
+            return Line::from(with_bar);
+        }
+
+        let mut compact = Vec::new();
+        self.push_activity(&mut compact, true, theme, spinner);
+        compact.push(Span::styled(format!("  {hints}"), theme.muted));
+        Line::from(compact)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::{backend::TestBackend, layout::Rect, widgets::Paragraph, Terminal};
+
+    fn render_line(line: Line<'static>, width: u16) -> String {
+        let backend = TestBackend::new(width, 1);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+        terminal
+            .draw(|frame| {
+                frame.render_widget(Paragraph::new(line), Rect::new(0, 0, width, 1));
+            })
+            .expect("draw status bar");
+        let buffer = terminal.backend().buffer();
+        (0..width)
+            .map(|x| buffer[(x, 0)].symbol().to_owned())
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    }
 
     #[test]
     fn shows_cache_usage_when_reported() {
@@ -93,5 +402,125 @@ mod tests {
             .line(&theme, &spinner)
             .to_string()
             .contains("cache read 1000 / write 200"));
+    }
+
+    #[test]
+    fn context_bar_handles_ratios_and_zero_capacity() {
+        assert_eq!(context_bar(0, 100, 8), "░░░░░░░░");
+        assert_eq!(context_bar(50, 100, 8), "████░░░░");
+        assert_eq!(context_bar(100, 100, 8), "████████");
+        assert_eq!(context_bar(150, 100, 8), "████████");
+        assert_eq!(context_bar(50, 0, 8), "░░░░░░░░");
+        assert_eq!(context_bar(50, 100, 0), "");
+    }
+
+    #[test]
+    fn context_bar_uses_threshold_colors() {
+        let theme = Theme::default();
+        assert_eq!(context_bar_style(0, 100, &theme).fg, Some(Color::Green));
+        assert_eq!(context_bar_style(74, 100, &theme).fg, Some(Color::Green));
+        assert_eq!(context_bar_style(75, 100, &theme).fg, Some(Color::Yellow));
+        assert_eq!(context_bar_style(89, 100, &theme).fg, Some(Color::Yellow));
+        assert_eq!(context_bar_style(90, 100, &theme).fg, Some(Color::Red));
+        assert_eq!(context_bar_style(100, 100, &theme).fg, Some(Color::Red));
+        assert_eq!(context_bar_style(50, 0, &theme).fg, theme.muted.fg);
+    }
+
+    #[test]
+    fn optional_metadata_hidden_when_absent_and_shown_when_set() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+        let empty = status.line(&theme, &spinner).to_string();
+        assert!(!empty.contains('$'));
+        assert!(!empty.contains("mcp:"));
+        assert!(!empty.contains("agents:"));
+
+        status.set_cost_usd(Some(0.0));
+        status.set_mcp_count(0);
+        status.set_subagent_count(0);
+        let zeroed = status.line(&theme, &spinner).to_string();
+        assert!(!zeroed.contains('$'));
+        assert!(!zeroed.contains("mcp:"));
+        assert!(!zeroed.contains("agents:"));
+
+        status.set_cost_usd(Some(0.0123));
+        status.set_mcp_count(2);
+        status.set_subagent_count(1);
+        let populated = status.line(&theme, &spinner).to_string();
+        assert!(populated.contains("$0.0123"));
+        assert!(populated.contains("mcp:2"));
+        assert!(populated.contains("agents:1"));
+
+        status.set_cost_usd(Some(1.25));
+        assert!(status.line(&theme, &spinner).to_string().contains("$1.25"));
+    }
+
+    #[test]
+    fn dynamic_keybinding_hints_match_state() {
+        let mut status = StatusBar::default();
+        assert_eq!(
+            status.keybinding_hints(),
+            "Enter send · ↑/↓ scroll · Ctrl+C quit"
+        );
+
+        status.set_activity(Activity::Running);
+        assert_eq!(status.keybinding_hints(), "Ctrl+C stop");
+
+        status.set_activity(Activity::WaitingForApproval);
+        assert_eq!(status.keybinding_hints(), "y allow · n deny · Esc cancel");
+
+        status.set_activity(Activity::Ready);
+        status.set_trust_modal_active(true);
+        assert_eq!(status.keybinding_hints(), "y allow · n deny · Esc cancel");
+    }
+
+    #[test]
+    fn responsive_rendering_wide_vs_narrow() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+        status.set_context_meter(Some(ContextMeter {
+            capacity: 1000,
+            history: 400,
+            draft: 100,
+            skills: 0,
+            files: 0,
+            external_files: 0,
+        }));
+        status.add_usage(&TokenUsage {
+            input_tokens: 1200,
+            output_tokens: 300,
+            cache_read_tokens: 500,
+            cache_write_tokens: 100,
+            ..TokenUsage::default()
+        });
+        status.set_cost_usd(Some(0.045));
+        status.set_mcp_count(2);
+        status.set_subagent_count(1);
+
+        let wide = render_line(status.line_for_width(160, &theme, &spinner), 160);
+        assert!(wide.contains("████░░░░"));
+        assert!(wide.contains("500/1000 left"));
+        assert!(wide.contains("in 1200 / out 300 tokens"));
+        assert!(wide.contains("cache read 500 / write 100"));
+        assert!(wide.contains("$0.0450"));
+        assert!(wide.contains("mcp:2"));
+        assert!(wide.contains("agents:1"));
+        assert!(wide.contains("Enter send · ↑/↓ scroll · Ctrl+C quit"));
+
+        let medium = render_line(status.line_for_width(85, &theme, &spinner), 85);
+        assert!(medium.contains("Ready"));
+        assert!(medium.contains("███░░░"));
+        assert!(medium.contains("500 left"));
+        assert!(!medium.contains("cache"));
+        assert!(medium.contains("Enter send · ↑/↓ scroll · Ctrl+C quit"));
+
+        let narrow = render_line(status.line_for_width(60, &theme, &spinner), 60);
+        assert!(narrow.contains("Ready"));
+        assert!(narrow.contains("██░░"));
+        assert!(narrow.contains("Enter send · ↑/↓ scroll · Ctrl+C quit"));
+        assert!(!narrow.contains("cache"));
+        assert!(!narrow.contains("mcp:"));
     }
 }

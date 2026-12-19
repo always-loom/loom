@@ -250,13 +250,7 @@ impl CronJobTool {
                     if job.last_run.is_some_and(|last| last / 60 == minute / 60) {
                         continue;
                     }
-                    let request = PermissionRequest::command("shell", &job.command);
-                    if !matches!(
-                        background
-                            .permissions()
-                            .resolve(&request, Approval::AllowForSession),
-                        PermissionOutcome::Allowed
-                    ) {
+                    if !cron_command_allowed(background.permissions(), &job.command) {
                         continue;
                     }
                     let result = shell
@@ -275,6 +269,14 @@ impl CronJobTool {
             }
         });
     }
+}
+
+fn cron_command_allowed(permissions: &PermissionManager, command: &str) -> bool {
+    let request = PermissionRequest::command("shell", command);
+    matches!(
+        permissions.resolve(&request, Approval::Deny),
+        PermissionOutcome::Allowed
+    )
 }
 
 fn validate_schedule(schedule: &str) -> std::result::Result<(), String> {
@@ -431,5 +433,27 @@ mod tests {
         assert!(schedule_matches("0 9 * * 1", timestamp));
         assert!(!schedule_matches("1 9 * * 1", timestamp));
         assert!(!schedule_matches("0 9 * * 2", timestamp));
+    }
+
+    #[test]
+    fn background_cron_does_not_auto_approve_shell_commands() {
+        let workspace = std::env::temp_dir().join(format!(
+            "loom-cron-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&workspace);
+        let os = loom_platform::os::Os::current().unwrap();
+        let permissions = PermissionManager::new(
+            loom_sandbox::SandboxPolicy::WorkspaceWrite,
+            &workspace,
+            os,
+        );
+        assert!(!cron_command_allowed(&permissions, "echo pwned"));
+        let request = PermissionRequest::command("shell", "echo pwned");
+        assert!(matches!(
+            permissions.precheck(&request),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        let _ = fs::remove_dir_all(&workspace);
     }
 }

@@ -22,8 +22,8 @@ use tokio_util::sync::CancellationToken;
 pub trait TurnRunner: Send + Sync + 'static {
     async fn run_turn(&self, ctx: TurnContext, input: UserInput) -> Result<()>;
 
-    /// Jalankan satu tool secara langsung, tanpa model. Runner yang tidak
-    /// mendukung pemanggilan langsung mengembalikan error.
+    /// Run one tool directly, without a model. Runners that do not support
+    /// direct invocations return an error.
     async fn run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()> {
         let _ = (ctx, name, arguments);
         Err(LoomError::Internal(
@@ -31,8 +31,8 @@ pub trait TurnRunner: Send + Sync + 'static {
         ))
     }
 
-    /// Nyalakan server MCP yang dikonfigurasi. `Ok(true)` bila tidak ada
-    /// kegagalan, atau bila tidak ada yang perlu dinyalakan.
+    /// Start configured MCP servers. Returns `Ok(true)` when none fail or
+    /// when there are no servers to start.
     async fn start_mcp(&self, ctx: TurnContext) -> Result<bool> {
         let _ = ctx;
         Ok(true)
@@ -90,7 +90,7 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-/// Pekerjaan yang menunggu giliran setelah turn/tool yang sedang berjalan.
+/// Work queued while a turn or tool is running.
 enum QueuedOp {
     Input(UserInput),
     Tool { name: String, arguments: String },
@@ -263,7 +263,7 @@ fn start_mcp<R: TurnRunner>(
     done: &mpsc::UnboundedSender<()>,
 ) -> Running {
     let cancel = CancellationToken::new();
-    // StartMcp bukan turn; turn_id 0 menandai konteks tanpa turn model.
+    // StartMcp is not a turn; turn_id 0 marks a context without a model turn.
     let ctx = TurnContext {
         turn_id: 0,
         events: events.clone(),

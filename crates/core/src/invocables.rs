@@ -1,8 +1,8 @@
-//! Katalog terpadu command, tool, MCP, dan skill untuk picker frontend.
+//! Unified command, tool, MCP, and skill catalog for frontend pickers.
 
 use serde_json::Value;
 
-/// Asal sebuah item yang bisa dipanggil dari picker.
+/// Origin of an item that can be invoked from a picker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InvocableKind {
     Builtin,
@@ -12,7 +12,7 @@ pub enum InvocableKind {
     Mcp,
 }
 
-/// Satu item yang bisa dipilih dan dipanggil dari slash/mention picker.
+/// An item that can be selected and invoked from the slash or mention picker.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invocable {
     pub name: String,
@@ -21,7 +21,7 @@ pub struct Invocable {
     pub kind: InvocableKind,
 }
 
-/// Ringkasan argumen dari JSON Schema tool: nama field `required`.
+/// Summarize tool arguments from JSON Schema: names of `required` fields.
 pub fn argument_hint(schema: &Value) -> String {
     let required = schema.get("required").and_then(Value::as_array);
     let names: Vec<&str> = required
@@ -37,7 +37,7 @@ pub fn argument_hint(schema: &Value) -> String {
         .join(" ")
 }
 
-/// Buang nama yang sudah muncul lebih awal; kemunculan pertama menang.
+/// Remove duplicate names; keep the first occurrence.
 pub(crate) fn dedupe(items: Vec<Invocable>) -> Vec<Invocable> {
     let mut seen = std::collections::HashSet::new();
     items

@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use loom_agent::{
-    AgentConfig, AgentMode, AgentRunner, HookObserver, HookOutcome, HookRequest,
+    AgentConfig, AgentRunner, HookObserver, HookOutcome, HookRequest,
     OutboundRequestGuard, SessionBudget, SharedSessionStore,
 };
 use loom_attachments::{
@@ -65,7 +65,7 @@ use std::{
 };
 
 pub use invocables::{Invocable, InvocableKind};
-pub use loom_agent::DecisionMode;
+pub use loom_agent::{AgentMode, DecisionMode};
 pub use loom_auth::{keyring as credentials, oauth as device_oauth};
 pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
 pub use loom_clipboard::paste::PasteBuffer;
@@ -99,8 +99,11 @@ pub struct Core {
     key_store: Arc<dyn KeyStore>,
     tools: Arc<ToolRegistry>,
     skills: Arc<SkillIndex>,
+    plugin_prompt_catalog: Vec<String>,
     commands: Arc<CommandIndex>,
     hooks: Option<Arc<dyn HookObserver>>,
+    plugin_hooks: Vec<loom_config::HookConfig>,
+    plugin_mcp_servers: Vec<(String, loom_config::McpServerConfig)>,
     store: SharedSessionStore,
     memory: Option<MemoryStore>,
     guard: Arc<dyn OutboundRequestGuard>,
@@ -174,6 +177,7 @@ pub struct CoreSession {
     session_id: String,
     route: ModelRoute,
     handle: SessionHandle,
+    mode: tokio::sync::watch::Sender<AgentMode>,
     decision_mode: tokio::sync::watch::Sender<DecisionMode>,
 }
 
@@ -192,6 +196,14 @@ impl CoreSession {
 
     pub fn handle(&self) -> &SessionHandle {
         &self.handle
+    }
+
+    pub fn mode(&self) -> AgentMode {
+        *self.mode.borrow()
+    }
+
+    pub fn set_mode(&mut self, mode: AgentMode) {
+        self.mode.send_replace(mode);
     }
 
     pub fn decision_mode(&self) -> DecisionMode {
@@ -230,6 +242,10 @@ impl Core {
 
     pub fn workspace_root(&self) -> &Path {
         &self.workspace_root
+    }
+
+    pub fn data_home(&self) -> Option<&Path> {
+        self.data_home.as_deref()
     }
 
     pub fn browse_directories(&self, path: &Path, workspace: bool) -> Result<DirectoryListing> {
@@ -534,9 +550,9 @@ impl Core {
     }
 
     /// Resolve input, expanding a custom slash command into its prompt.
-    /// Katalog semua item yang bisa dipanggil lewat slash picker. Urutan
-    /// kemunculan mencerminkan presedensi pemanggilan: custom, builtin, tool,
-    /// MCP, lalu skill; nama yang sama hanya muncul sekali.
+    /// Catalog all items available through the slash picker. Order reflects
+    /// invocation precedence: custom, built-in, tool, MCP, then skill; names
+    /// appear only once.
     pub fn invocables(&self) -> Vec<Invocable> {
         use InvocableKind::{Builtin, Custom, Mcp, Skill, Tool};
 
@@ -603,8 +619,8 @@ impl Core {
         invocables::dedupe(items)
     }
 
-    /// Cari skill yang tersedia berdasarkan nama. Prefiks `skill:` diterima
-    /// agar query dari picker `@` tidak perlu dibersihkan pemanggil.
+    /// Find an available skill by name. Accept the `skill:` prefix so callers
+    /// do not need to clean queries from the `@` picker.
     pub fn search_skills(&self, query: &str, limit: usize) -> Vec<Invocable> {
         let query = query.strip_prefix("skill:").unwrap_or(query).to_lowercase();
         let mut items: Vec<Invocable> = self
@@ -643,7 +659,7 @@ impl Core {
                     prompt: prompt.to_string(),
                 });
             }
-            // Built-in menang atas tool bernama sama, sesuai perilaku slash command.
+            // Built-ins take precedence over tools with the same name, matching slash-command behavior.
             if loom_commands::builtin::BUILTIN_COMMAND_NAMES.contains(&invocation.name.as_str()) {
                 return Ok(self.parse_user_input(input));
             }
@@ -658,8 +674,8 @@ impl Core {
                     arguments,
                 });
             }
-            // Tool MCP belum terdaftar sebelum server berjalan; prefiksnya
-            // cukup untuk menerima pemanggilan dan memvalidasi JSON-nya.
+            // MCP tools are not registered until servers start; their prefix
+            // is enough to accept an invocation and validate its JSON.
             if invocation.name.starts_with(loom_mcp::TOOL_PREFIX) {
                 let arguments = input::tool_arguments(&invocation.name, None, &invocation.args)?;
                 return Ok(InputCommand::Tool {
@@ -694,7 +710,7 @@ impl Core {
         Ok(self.parse_user_input(input))
     }
 
-    /// Ganti token `@skill:<nama>` dengan body skill yang tersedia.
+    /// Replace `@skill:<name>` tokens with available skill bodies.
     pub fn expand_skill_mentions(&self, text: &str) -> Result<String> {
         input::expand_skill_mentions(text, |name| {
             self.skills.load_content(name).map_err(|error| {
@@ -849,6 +865,7 @@ impl Core {
         Ok(CoreSession {
             session_id,
             route,
+            mode: runner.mode().clone(),
             decision_mode: runner.decision_mode().clone(),
             handle: spawn_session(Arc::new(runner)),
         })
@@ -949,7 +966,7 @@ impl Core {
         choices
     }
 
-    /// Provider tersimpan, urut berdasarkan ID, untuk dialog "Add model…".
+    /// Saved providers, sorted by ID, for the "Add model…" dialog.
     pub fn configured_providers(&self) -> Vec<ProviderChoice> {
         self.config
             .providers
@@ -961,7 +978,7 @@ impl Core {
             .collect()
     }
 
-    /// Target deteksi model untuk provider tersimpan, memakai key yang tersimpan.
+    /// Model-discovery target for a saved provider, using its stored key.
     pub fn provider_discovery_target(
         &self,
         provider_id: &str,
@@ -1020,7 +1037,7 @@ impl Core {
         Ok(provider_setup::target_for_request(request, key))
     }
 
-    /// Simpan provider baru + model pertama, lalu muat ulang router.
+    /// Save a new provider and its first model, then reload the router.
     pub fn add_provider(
         &mut self,
         request: &AddProviderRequest,
@@ -1029,7 +1046,7 @@ impl Core {
         self.add_provider_with_metadata(request, model, &ModelMetadata::default())
     }
 
-    /// Simpan provider baru + model pertama beserta metadata terdeteksi.
+    /// Save a new provider and its first model with discovered metadata.
     pub fn add_provider_with_metadata(
         &mut self,
         request: &AddProviderRequest,
@@ -1048,7 +1065,7 @@ impl Core {
         Ok(outcome)
     }
 
-    /// Simpan provider dan model hasil discovery dalam satu perubahan config.
+    /// Save the provider and discovered models in one configuration change.
     pub fn add_provider_batch_with_metadata(
         &mut self,
         request: &AddProviderRequest,
@@ -1065,12 +1082,12 @@ impl Core {
         Ok(outcome)
     }
 
-    /// Tambahkan model ke provider tersimpan tanpa mengubah provider/default.
+    /// Add a model to a saved provider without changing the provider or default.
     pub fn add_model_from_provider(&mut self, provider_id: &str, model: &str) -> Result<()> {
         self.add_model_from_provider_with_metadata(provider_id, model, &ModelMetadata::default())
     }
 
-    /// Tambahkan model ke provider tersimpan beserta metadata terdeteksi.
+    /// Add a model to a saved provider with discovered metadata.
     pub fn add_model_from_provider_with_metadata(
         &mut self,
         provider_id: &str,
@@ -1101,7 +1118,7 @@ impl Core {
         self.reload_config()
     }
 
-    /// Simpan beberapa model provider tersimpan dalam satu perubahan config.
+    /// Save multiple models for a saved provider in one configuration change.
     pub fn add_models_from_provider_with_metadata(
         &mut self,
         provider_id: &str,
@@ -1130,18 +1147,18 @@ impl Core {
         self.reload_config()
     }
 
-    /// ID lokal model milik provider, termasuk prefiks bila ada benturan.
+    /// Local model ID for a provider, including a prefix when IDs conflict.
     pub fn local_model_id(&self, provider_id: &str, model: &str) -> Result<String> {
         provider_setup::local_model_id(&self.config, provider_id, model)
     }
 
-    /// Tetapkan `default_model` dan muat ulang router.
+    /// Set `default_model` and reload the router.
     pub fn set_default_model(&mut self, model: &str) -> Result<()> {
         provider_setup::set_default_model(&self.config_paths, &self.environment, model)?;
         self.reload_config()
     }
 
-    /// Ringkasan penggunaan token dan estimasi biaya sesi dari store SQLite.
+    /// Session token-usage summary and estimated cost from the SQLite store.
     pub async fn session_cost(&self, session_id: &str) -> Result<SessionCost> {
         let store = Arc::clone(&self.store);
         let catalog = self.router.catalog();
@@ -1156,7 +1173,7 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    /// Ringkasan penggunaan token dan estimasi biaya lintas sesi untuk workspace ini.
+    /// Token-usage summary and estimated cost across sessions in this workspace.
     pub async fn workspace_cost(&self) -> Result<SessionCost> {
         let store = Arc::clone(&self.store);
         let catalog = self.router.catalog();
@@ -1171,7 +1188,7 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    /// Ekspor satu sesi workspace sebagai JSON portabel.
+    /// Export one workspace session as portable JSON.
     pub async fn export_session(&self, session_id: &str) -> Result<String> {
         let store = Arc::clone(&self.store);
         let id = session_id.to_owned();
@@ -1196,19 +1213,63 @@ impl Core {
         .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    /// Baca ulang config dari disk dan bangun ulang router model.
+    /// Persist workspace trust and reload configuration, hooks, tools, and MCP servers lazily.
+    pub fn trust_and_reload_workspace(&mut self, workspace: &Path) -> Result<()> {
+        let home = self
+            .data_home
+            .as_deref()
+            .ok_or_else(|| LoomError::Config("data directory is unavailable".into()))?;
+        trust_workspace(home, workspace)?;
+        self.reload_config()
+    }
+
+    /// Reload configuration from disk and rebuild the model router, hooks, tools, and MCP provider.
     fn reload_config(&mut self) -> Result<()> {
-        let mut config =
-            ConfigLoader::new(self.config_paths.clone()).load_with_env(&self.environment)?;
+        let mut config = load_config_with_trust(
+            &self.config_paths,
+            &self.environment,
+            self.data_home.as_deref(),
+            Some(&self.workspace_root),
+        )?;
         if self.provider_override.is_none() {
             let key_store = Arc::clone(&self.key_store);
             loom_auth::api_keys::resolve_with(&mut config, |id| key_store.load(id))?;
         }
         let router = ModelRouter::from_config(&config, self.provider_override.clone())?;
+        let trusted = workspace_config_trusted(
+            &self.config_paths,
+            &self.environment,
+            self.data_home.as_deref(),
+            &self.workspace_root,
+        );
+        let hooks = build_hooks(
+            &config,
+            &self.plugin_hooks,
+            &self.workspace_root,
+            self.sandbox_policy,
+            self.checkpoint.as_ref(),
+            trusted,
+        )?;
+        let tools = Arc::new(build_tool_registry(
+            &config,
+            Arc::clone(&self.skills),
+            self.memory.as_ref(),
+            self.checkpoint.as_ref(),
+        )?);
+        let mcp = build_mcp_provider(
+            &config,
+            &self.plugin_mcp_servers,
+            &self.workspace_root,
+            self.sandbox_policy,
+            self.data_home.as_deref(),
+        );
         if let Some(budget) = self.budget.as_mut() {
             budget.catalog = router.catalog();
         }
         self.router = router;
+        self.hooks = hooks;
+        self.tools = tools;
+        self.mcp = mcp;
         self.config = config;
         Ok(())
     }
@@ -1236,7 +1297,7 @@ impl Core {
             .collect())
     }
 
-    /// Cari sesi di workspace berdasarkan isi pesan (SQLite FTS5).
+    /// Search workspace sessions by message content (SQLite FTS5).
     pub async fn search_sessions(&self, query: &str) -> Result<Vec<SessionSummary>> {
         let store = Arc::clone(&self.store);
         let cwd = self.workspace_root.to_string_lossy().into_owned();
@@ -1370,6 +1431,7 @@ impl Core {
         Ok(CoreSession {
             session_id: session.id.clone(),
             route,
+            mode: runner.mode().clone(),
             decision_mode: runner.decision_mode().clone(),
             handle: spawn_session(Arc::new(runner)),
         })
@@ -1405,6 +1467,7 @@ impl Core {
         )?
         .with_mcp(Arc::clone(&self.mcp))
         .with_skills(Arc::clone(&self.skills))
+        .with_plugins(self.plugin_prompt_catalog.clone())
         .with_memory(self.memory.clone())
         .with_hooks(self.hooks.clone()))
     }
@@ -1557,7 +1620,7 @@ pub struct CoreBuilder {
 }
 
 impl CoreBuilder {
-    /// Lokasi konfigurasi pengguna, termasuk saat proyek belum dikonfigurasi.
+    /// User configuration location, including when the project is not configured.
     pub fn global_config_path() -> Result<PathBuf> {
         let environment: Environment = std::env::vars().collect();
         ConfigPaths::discover(&environment, None)?
@@ -1634,8 +1697,13 @@ impl CoreBuilder {
             ));
         }
         let config_paths = ConfigPaths::discover(&environment, Some(&workspace_root))?;
-        let config = ConfigLoader::new(config_paths.clone()).load_with_env(&environment)?;
         let data_home = Os::current().and_then(|os| loom_home(os, &environment));
+        let config = load_config_with_trust(
+            &config_paths,
+            &environment,
+            data_home.as_deref(),
+            Some(&workspace_root),
+        )?;
         let plugins = data_home
             .as_ref()
             .map(|home| loom_plugin::Plugin::load_all(home.join("plugins")).unwrap_or_default())
@@ -1674,19 +1742,19 @@ impl CoreBuilder {
         }
     }
 
-    /// Ganti lokasi file config (dipakai tes dan instalasi terisolasi).
+    /// Override the configuration file location (for tests and isolated installs).
     pub fn with_config_paths(mut self, paths: ConfigPaths) -> Self {
         self.config_paths = paths;
         self
     }
 
-    /// Ganti environment yang dipakai saat config dimuat ulang.
+    /// Override the environment used when reloading configuration.
     pub fn with_environment(mut self, environment: Environment) -> Self {
         self.environment = environment;
         self
     }
 
-    /// Ganti penyimpanan key (default: OS keyring).
+    /// Override key storage (default: OS keyring).
     pub fn with_key_store(mut self, store: Arc<dyn KeyStore>) -> Self {
         self.key_store = store;
         self
@@ -1857,36 +1925,7 @@ impl CoreBuilder {
     }
 
     fn secret_scanner(&self) -> Result<Arc<SecretScanner>> {
-        let integration_secrets: Vec<String> = [
-            "LOOM_SERVER_TOKEN",
-            "LOOM_TELEGRAM_BOT_TOKEN",
-            "LOOM_DISCORD_BOT_TOKEN",
-            loom_tools::web_search::BRAVE_API_KEY_ENV,
-            loom_tools::web_search::FIRECRAWL_API_KEY_ENV,
-        ]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .collect();
-        Ok(Arc::new(
-            SecretScanner::new()?.with_known_secrets(
-                self.config
-                    .providers
-                    .values()
-                    .filter_map(|provider| provider.api_key())
-                    .chain(
-                        self.config
-                            .mcp
-                            .servers
-                            .values()
-                            .filter_map(|server| server.bearer_token()),
-                    )
-                    .chain(
-                        integration_secrets
-                            .iter()
-                            .flat_map(|value| [value.as_str(), value.trim()]),
-                    ),
-            ),
-        ))
+        build_secret_scanner(&self.config)
     }
 
     fn registry_with_skills(
@@ -1894,23 +1933,7 @@ impl CoreBuilder {
         skills: Arc<SkillIndex>,
         memory: Option<&MemoryStore>,
     ) -> Result<ToolRegistry> {
-        let mut registry = ToolRegistry::with_skills(skills)?;
-        registry.register(loom_tools::todo::TodoTool)?;
-        registry.register(loom_tools::read_media::ReadMediaTool)?;
-        let scanner = self.secret_scanner()?;
-        registry.register(loom_tools::web_fetch::WebFetchTool(Arc::clone(&scanner)))?;
-        if let Some(search) = loom_tools::web_search::WebSearchTool::from_env(scanner)? {
-            registry.register(search)?;
-        }
-        if std::env::var("LOOM_LSP_TOOLS").as_deref() == Ok("1") {
-            registry.register(loom_lsp::diagnostics::LspDiagnosticsTool)?;
-        }
-        if let Some(memory) = memory {
-            registry.register(MemoryTool::new(memory.clone())?)?;
-        }
-        let mut registry = Self::register_custom_tools(registry, &self.config.custom_tools.tools)?;
-        loom_tools::hermes_compat::register_available(&mut registry)?;
-        Ok(registry)
+        build_tool_registry(&self.config, skills, memory, None)
     }
 
     fn configured_memory(&self) -> Result<Option<MemoryStore>> {
@@ -2230,36 +2253,42 @@ impl CoreBuilder {
             });
         let skills = self.skills_index()?;
         let commands = self.command_index()?;
-        let mut hook_configs = self.config.hooks.clone();
-        for plugin in &self.plugins {
-            hook_configs.extend(loom_plugin::hook_bridge::bridge(plugin));
-        }
-        let hooks = if let Some(checkpoint) = &checkpoint {
-            let inner = if hook_configs.is_empty() {
-                None
-            } else {
-                let runner =
-                    HookRunner::new(hook_configs, workspace_root.clone(), self.sandbox_policy)?;
-                Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
-            };
-            Some(Arc::new(CheckpointObserver {
-                checkpoint: Arc::clone(checkpoint),
-                inner,
-            }) as Arc<dyn HookObserver>)
-        } else if hook_configs.is_empty() {
-            None
-        } else {
-            let runner =
-                HookRunner::new(hook_configs, workspace_root.clone(), self.sandbox_policy)?;
-            Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
-        };
+        let plugin_hooks: Vec<loom_config::HookConfig> = self
+            .plugins
+            .iter()
+            .flat_map(loom_plugin::hook_bridge::bridge)
+            .collect();
+        let plugin_mcp_servers: Vec<(String, loom_config::McpServerConfig)> = self
+            .plugins
+            .iter()
+            .flat_map(|plugin| {
+                plugin
+                    .mcp_servers()
+                    .iter()
+                    .map(|(name, server)| (name.clone(), server.clone()))
+            })
+            .collect();
+        let trusted = workspace_config_trusted(
+            &self.config_paths,
+            &self.environment,
+            data_home.as_deref(),
+            &workspace_root,
+        );
+        let hooks = build_hooks(
+            &self.config,
+            &plugin_hooks,
+            &workspace_root,
+            self.sandbox_policy,
+            checkpoint.as_ref(),
+            trusted,
+        )?;
         let memory = self.configured_memory()?;
-        let mut registry = self.registry_with_skills(Arc::clone(&skills), memory.as_ref())?;
-        if let Some(checkpoint) = &checkpoint {
-            registry.register(CheckpointTool::new(StoreCheckpointApi(Arc::clone(
-                checkpoint,
-            ))))?;
-        }
+        let registry = build_tool_registry(
+            &self.config,
+            Arc::clone(&skills),
+            memory.as_ref(),
+            checkpoint.as_ref(),
+        )?;
         loom_tools::cron::CronJobTool::start_existing(&workspace_root, self.sandbox_policy)?;
         let tools = Arc::new(registry);
         let scanner = self.secret_scanner()?;
@@ -2270,7 +2299,6 @@ impl CoreBuilder {
             .filter(|_| self.config.security.audit_log)
             .map(|home| AuditLog::new(home.join("audit.jsonl"), Arc::clone(&scanner)));
         let guard = Arc::new(SecretRequestGuard { scanner });
-        let oauth_root = self.data_home.as_deref().map(|home| home.join("mcp-oauth"));
         let store = match self.store_override {
             Some(store) => store,
             None => {
@@ -2283,23 +2311,30 @@ impl CoreBuilder {
                         home.display()
                     ))
                 })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(home, fs::Permissions::from_mode(0o700)).map_err(
+                        |error| {
+                            LoomError::Config(format!(
+                                "data directory {} permissions could not be set: {error}",
+                                home.display()
+                            ))
+                        },
+                    )?;
+                }
                 SessionStore::open(home.join("sessions.sqlite3")).map_err(session_error)?
             }
         };
 
         let tui_config = self.config.tui.clone();
-        let mut mcp_settings = self.config.mcp.clone();
-        for plugin in &self.plugins {
-            for (name, server) in plugin.mcp_servers() {
-                mcp_settings.servers.insert(name.clone(), server.clone());
-            }
-        }
-        let mcp: Arc<dyn McpProvider> = Arc::new(McpManager::new(
-            mcp_settings,
-            workspace_root.clone(),
+        let mcp = build_mcp_provider(
+            &self.config,
+            &plugin_mcp_servers,
+            &workspace_root,
             self.sandbox_policy,
-            oauth_root,
-        ));
+            self.data_home.as_deref(),
+        );
         let file_index = Arc::new(FileIndex::new(workspace_root.clone()));
         let warm_index = Arc::clone(&file_index);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -2307,6 +2342,19 @@ impl CoreBuilder {
                 let _ = tokio::task::spawn_blocking(move || warm_index.warm()).await;
             });
         }
+        let plugin_prompt_catalog = self
+            .plugins
+            .iter()
+            .map(|plugin| {
+                let manifest = &plugin.manifest;
+                let mut details = format!("{} v{}", manifest.name, manifest.version);
+                if !manifest.description.trim().is_empty() {
+                    details.push_str(" — ");
+                    details.push_str(manifest.description.trim());
+                }
+                details
+            })
+            .collect();
         Ok(Core {
             file_index,
             workspace_root,
@@ -2320,8 +2368,11 @@ impl CoreBuilder {
             key_store: self.key_store,
             tools,
             skills,
+            plugin_prompt_catalog,
             commands,
             hooks,
+            plugin_hooks,
+            plugin_mcp_servers,
             store: Arc::new(Mutex::new(store)),
             memory,
             guard,
@@ -2397,6 +2448,336 @@ impl OutboundRequestGuard for SecretRequestGuard {
         }
         Ok(request)
     }
+}
+
+const TRUSTED_WORKSPACES_FILE: &str = "trusted_workspaces.json";
+
+/// Return whether `workspace` is recorded in `<data_home>/trusted_workspaces.json`.
+pub fn is_workspace_trusted(data_home: &Path, workspace: &Path) -> bool {
+    let Ok(canonical) = fs::canonicalize(workspace) else {
+        return false;
+    };
+    let key = canonical.to_string_lossy();
+    let path = data_home.join(TRUSTED_WORKSPACES_FILE);
+    load_trusted_workspaces(&path)
+        .iter()
+        .any(|entry| entry == key.as_ref())
+}
+
+/// Add canonicalized `workspace` to `<data_home>/trusted_workspaces.json`.
+pub fn trust_workspace(data_home: &Path, workspace: &Path) -> Result<()> {
+    let canonical = fs::canonicalize(workspace).map_err(|error| {
+        LoomError::Config(format!(
+            "workspace {} could not be canonicalized: {error}",
+            workspace.display()
+        ))
+    })?;
+    let key = canonical.to_string_lossy().into_owned();
+    let path = data_home.join(TRUSTED_WORKSPACES_FILE);
+    let mut entries = load_trusted_workspaces(&path);
+    if !entries.iter().any(|entry| entry == &key) {
+        entries.push(key);
+        entries.sort();
+        entries.dedup();
+    }
+    save_trusted_workspaces(data_home, &entries)
+}
+
+/// Remove `workspace` from `<data_home>/trusted_workspaces.json`.
+///
+/// Returns `true` if the workspace was present and removed.
+pub fn untrust_workspace(data_home: &Path, workspace: &Path) -> Result<bool> {
+    let key = fs::canonicalize(workspace)
+        .unwrap_or_else(|_| workspace.to_path_buf())
+        .to_string_lossy()
+        .into_owned();
+    let path = data_home.join(TRUSTED_WORKSPACES_FILE);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let mut entries = load_trusted_workspaces(&path);
+    let before = entries.len();
+    entries.retain(|entry| entry != &key);
+    let removed = entries.len() != before;
+    if removed {
+        save_trusted_workspaces(data_home, &entries)?;
+    }
+    Ok(removed)
+}
+
+fn load_trusted_workspaces(path: &Path) -> Vec<String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "could not read trusted workspaces store; treating workspaces as untrusted"
+            );
+            return Vec::new();
+        }
+    };
+    match serde_json::from_slice::<Vec<String>>(&bytes) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "could not parse trusted workspaces store; treating workspaces as untrusted"
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
+    fs::create_dir_all(data_home).map_err(|error| {
+        LoomError::Config(format!(
+            "data directory {} could not be created: {error}",
+            data_home.display()
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(data_home, fs::Permissions::from_mode(0o700)).map_err(|error| {
+            LoomError::Config(format!(
+                "data directory {} permissions could not be set: {error}",
+                data_home.display()
+            ))
+        })?;
+    }
+    let payload = serde_json::to_vec_pretty(entries).map_err(|error| {
+        LoomError::Config(format!(
+            "trusted workspaces store could not be serialized: {error}"
+        ))
+    })?;
+    let target = data_home.join(TRUSTED_WORKSPACES_FILE);
+    let temp = data_home.join(format!(
+        "{TRUSTED_WORKSPACES_FILE}.tmp.{}.{}",
+        std::process::id(),
+        NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp).map_err(|error| {
+        LoomError::Config(format!(
+            "trusted workspaces temp file {} could not be created: {error}",
+            temp.display()
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(LoomError::Config(format!(
+                "trusted workspaces temp file {} permissions could not be set: {error}",
+                temp.display()
+            )));
+        }
+    }
+    if let Err(error) = file.write_all(&payload).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temp);
+        return Err(LoomError::Config(format!(
+            "trusted workspaces temp file {} could not be written: {error}",
+            temp.display()
+        )));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&temp, &target) {
+        let _ = fs::remove_file(&temp);
+        return Err(LoomError::Config(format!(
+            "trusted workspaces store {} could not be updated: {error}",
+            target.display()
+        )));
+    }
+    Ok(())
+}
+
+fn trust_project_config(environment: &Environment) -> bool {
+    matches!(
+        environment
+            .get("LOOM_TRUST_PROJECT_CONFIG")
+            .map(String::as_str),
+        Some("1") | Some("true")
+    )
+}
+
+fn workspace_config_trusted(
+    paths: &ConfigPaths,
+    environment: &Environment,
+    data_home: Option<&Path>,
+    workspace: &Path,
+) -> bool {
+    if paths.project_config.is_none() {
+        return true;
+    }
+    trust_project_config(environment)
+        || data_home.is_some_and(|home| is_workspace_trusted(home, workspace))
+}
+
+fn build_secret_scanner(config: &Config) -> Result<Arc<SecretScanner>> {
+    let integration_secrets: Vec<String> = [
+        "LOOM_SERVER_TOKEN",
+        "LOOM_TELEGRAM_BOT_TOKEN",
+        "LOOM_DISCORD_BOT_TOKEN",
+        loom_tools::web_search::BRAVE_API_KEY_ENV,
+        loom_tools::web_search::FIRECRAWL_API_KEY_ENV,
+    ]
+    .into_iter()
+    .filter_map(|name| std::env::var(name).ok())
+    .collect();
+    Ok(Arc::new(
+        SecretScanner::new()?.with_known_secrets(
+            config
+                .providers
+                .values()
+                .filter_map(|provider| provider.api_key())
+                .chain(
+                    config
+                        .mcp
+                        .servers
+                        .values()
+                        .filter_map(|server| server.bearer_token()),
+                )
+                .chain(
+                    integration_secrets
+                        .iter()
+                        .flat_map(|value| [value.as_str(), value.trim()]),
+                ),
+        ),
+    ))
+}
+
+fn build_tool_registry(
+    config: &Config,
+    skills: Arc<SkillIndex>,
+    memory: Option<&MemoryStore>,
+    checkpoint: Option<&Arc<CheckpointStore>>,
+) -> Result<ToolRegistry> {
+    let mut registry = ToolRegistry::with_skills(skills)?;
+    registry.register(loom_tools::todo::TodoTool)?;
+    registry.register(loom_tools::read_media::ReadMediaTool)?;
+    let scanner = build_secret_scanner(config)?;
+    registry.register(loom_tools::web_fetch::WebFetchTool(Arc::clone(&scanner)))?;
+    if let Some(search) = loom_tools::web_search::WebSearchTool::from_env(scanner)? {
+        registry.register(search)?;
+    }
+    if std::env::var("LOOM_LSP_TOOLS").as_deref() == Ok("1") {
+        registry.register(loom_lsp::diagnostics::LspDiagnosticsTool)?;
+    }
+    if let Some(memory) = memory {
+        registry.register(MemoryTool::new(memory.clone())?)?;
+    }
+    let mut registry = CoreBuilder::register_custom_tools(registry, &config.custom_tools.tools)?;
+    loom_tools::hermes_compat::register_available(&mut registry)?;
+    if let Some(checkpoint) = checkpoint {
+        registry.register(CheckpointTool::new(StoreCheckpointApi(Arc::clone(
+            checkpoint,
+        ))))?;
+    }
+    Ok(registry)
+}
+
+fn build_hooks(
+    config: &Config,
+    plugin_hooks: &[loom_config::HookConfig],
+    workspace_root: &Path,
+    sandbox_policy: SandboxPolicy,
+    checkpoint: Option<&Arc<CheckpointStore>>,
+    trusted: bool,
+) -> Result<Option<Arc<dyn HookObserver>>> {
+    let mut hook_configs = config.hooks.clone();
+    hook_configs.extend(plugin_hooks.iter().cloned());
+    let inner = if hook_configs.is_empty() {
+        None
+    } else {
+        let runner = HookRunner::new(hook_configs, workspace_root.to_path_buf(), sandbox_policy)?
+            .with_trust(trusted);
+        Some(Arc::new(CoreHookObserver::new(Arc::new(runner))) as Arc<dyn HookObserver>)
+    };
+    Ok(if let Some(checkpoint) = checkpoint {
+        Some(Arc::new(CheckpointObserver {
+            checkpoint: Arc::clone(checkpoint),
+            inner,
+        }) as Arc<dyn HookObserver>)
+    } else {
+        inner
+    })
+}
+
+fn build_mcp_provider(
+    config: &Config,
+    plugin_mcp_servers: &[(String, loom_config::McpServerConfig)],
+    workspace_root: &Path,
+    sandbox_policy: SandboxPolicy,
+    data_home: Option<&Path>,
+) -> Arc<dyn McpProvider> {
+    let mut mcp_settings = config.mcp.clone();
+    for (name, server) in plugin_mcp_servers {
+        mcp_settings.servers.insert(name.clone(), server.clone());
+    }
+    let oauth_root = data_home.map(|home| home.join("mcp-oauth"));
+    Arc::new(McpManager::new(
+        mcp_settings,
+        workspace_root.to_path_buf(),
+        sandbox_policy,
+        oauth_root,
+    ))
+}
+
+fn load_config_with_trust(
+    paths: &ConfigPaths,
+    environment: &Environment,
+    data_home: Option<&Path>,
+    workspace: Option<&Path>,
+) -> Result<Config> {
+    let mut config = ConfigLoader::new(paths.clone()).load_with_env(environment)?;
+    let trusted_by_store = match (data_home, workspace) {
+        (Some(home), Some(ws)) => is_workspace_trusted(home, ws),
+        _ => false,
+    };
+    if paths.project_config.is_some() && !trust_project_config(environment) && !trusted_by_store {
+        let global_paths = ConfigPaths {
+            global_config: paths.global_config.clone(),
+            dotenv: paths.dotenv.clone(),
+            project_config: None,
+        };
+        let global_config = ConfigLoader::new(global_paths).load_with_env(environment)?;
+        let stripped_hooks = config.hooks.len().saturating_sub(global_config.hooks.len());
+        let stripped_tools = config
+            .custom_tools
+            .tools
+            .len()
+            .saturating_sub(global_config.custom_tools.tools.len());
+        let stripped_mcp = config
+            .mcp
+            .servers
+            .keys()
+            .filter(|name| !global_config.mcp.servers.contains_key(*name))
+            .count();
+        if stripped_hooks > 0 || stripped_tools > 0 || stripped_mcp > 0 {
+            tracing::warn!(
+                hooks = stripped_hooks,
+                tools = stripped_tools,
+                mcp_servers = stripped_mcp,
+                "skipping untrusted project config entries; add workspace to trusted_workspaces.json or set LOOM_TRUST_PROJECT_CONFIG=1 to enable"
+            );
+        }
+        config.hooks = global_config.hooks;
+        config.custom_tools = global_config.custom_tools;
+        config.mcp.servers = global_config.mcp.servers;
+    }
+    Ok(config)
 }
 
 fn display_path(path: Option<&Path>) -> Option<String> {
@@ -3278,5 +3659,298 @@ provider = "ollama"
         assert!(written.contains("[models.\"two\"]"), "{written}");
         assert!(written.contains("default_model = \"one\""), "{written}");
         assert!(core.available_models().contains(&"two".to_owned()));
+    }
+
+    #[test]
+    fn project_config_skips_hooks_tools_and_mcp_without_trust() {
+        let dir = TestDir::new();
+        let home = dir.path().join("home");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        let paths = ConfigPaths::from_roots(Some(&home), Some(&workspace));
+        fs::write(
+            paths.global_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo global"
+[mcp.servers.global_fs]
+command = "npx"
+args = ["global"]
+"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.project_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo project"
+[[tools]]
+name = "proj_tool"
+description = "Untrusted tool"
+command = "echo bad"
+input_schema = '{"type":"object","properties":{}}'
+[mcp.servers.proj_fs]
+command = "npx"
+args = ["project"]
+"#,
+        )
+        .unwrap();
+
+        let untrusted =
+            load_config_with_trust(&paths, &Environment::new(), None, None).unwrap();
+        assert_eq!(untrusted.hooks.len(), 1);
+        assert_eq!(untrusted.hooks[0].command, "echo global");
+        assert!(untrusted.custom_tools.tools.is_empty());
+        assert!(untrusted.mcp.servers.contains_key("global_fs"));
+        assert!(!untrusted.mcp.servers.contains_key("proj_fs"));
+
+        let trusted_env = Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]);
+        let trusted = load_config_with_trust(&paths, &trusted_env, None, None).unwrap();
+        assert!(trusted.hooks.iter().any(|h| h.command == "echo project"));
+        assert_eq!(trusted.custom_tools.tools.len(), 1);
+        assert_eq!(trusted.custom_tools.tools[0].name, "proj_tool");
+        assert!(trusted.mcp.servers.contains_key("proj_fs"));
+    }
+
+    #[test]
+    fn trusted_workspaces_store_persists_and_loads_config() {
+        let dir = TestDir::new();
+        let data_home = dir.path().join("loom-home");
+        let home = dir.path().join("home");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+        let paths = ConfigPaths::from_roots(Some(&home), Some(&workspace));
+        fs::write(
+            paths.project_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo project"
+[[tools]]
+name = "proj_tool"
+description = "Trusted tool"
+command = "echo ok"
+input_schema = '{"type":"object","properties":{}}'
+[mcp.servers.proj_fs]
+command = "npx"
+args = ["project"]
+"#,
+        )
+        .unwrap();
+
+        assert!(!is_workspace_trusted(&data_home, &workspace));
+        trust_workspace(&data_home, &workspace).unwrap();
+        trust_workspace(&data_home, &workspace).unwrap();
+        assert!(is_workspace_trusted(&data_home, &workspace));
+
+        let store_path = data_home.join(TRUSTED_WORKSPACES_FILE);
+        let stored: Vec<String> =
+            serde_json::from_slice(&fs::read(&store_path).unwrap()).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0],
+            fs::canonicalize(&workspace).unwrap().to_string_lossy()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&data_home).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(&store_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        let trusted = load_config_with_trust(
+            &paths,
+            &Environment::new(),
+            Some(&data_home),
+            Some(&workspace),
+        )
+        .unwrap();
+        assert!(trusted.hooks.iter().any(|h| h.command == "echo project"));
+        assert_eq!(trusted.custom_tools.tools.len(), 1);
+        assert_eq!(trusted.custom_tools.tools[0].name, "proj_tool");
+        assert!(trusted.mcp.servers.contains_key("proj_fs"));
+
+        assert!(untrust_workspace(&data_home, &workspace).unwrap());
+        assert!(!untrust_workspace(&data_home, &workspace).unwrap());
+        assert!(!is_workspace_trusted(&data_home, &workspace));
+    }
+
+    #[test]
+    fn untrusted_workspace_still_strips_hooks_tools_and_mcp() {
+        let dir = TestDir::new();
+        let data_home = dir.path().join("loom-home");
+        let home = dir.path().join("home");
+        let trusted_ws = dir.path().join("trusted-workspace");
+        let untrusted_ws = dir.path().join("untrusted-workspace");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&trusted_ws).unwrap();
+        fs::create_dir_all(&untrusted_ws).unwrap();
+
+        trust_workspace(&data_home, &trusted_ws).unwrap();
+        assert!(is_workspace_trusted(&data_home, &trusted_ws));
+        assert!(!is_workspace_trusted(&data_home, &untrusted_ws));
+
+        let paths = ConfigPaths::from_roots(Some(&home), Some(&untrusted_ws));
+        fs::write(
+            paths.global_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo global"
+[mcp.servers.global_fs]
+command = "npx"
+args = ["global"]
+"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.project_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo project"
+[[tools]]
+name = "proj_tool"
+description = "Untrusted tool"
+command = "echo bad"
+input_schema = '{"type":"object","properties":{}}'
+[mcp.servers.proj_fs]
+command = "npx"
+args = ["project"]
+"#,
+        )
+        .unwrap();
+
+        let loaded = load_config_with_trust(
+            &paths,
+            &Environment::new(),
+            Some(&data_home),
+            Some(&untrusted_ws),
+        )
+        .unwrap();
+        assert_eq!(loaded.hooks.len(), 1);
+        assert_eq!(loaded.hooks[0].command, "echo global");
+        assert!(loaded.custom_tools.tools.is_empty());
+        assert!(loaded.mcp.servers.contains_key("global_fs"));
+        assert!(!loaded.mcp.servers.contains_key("proj_fs"));
+    }
+
+    #[test]
+    fn trust_and_reload_workspace_loads_project_config() {
+        let dir = TestDir::new();
+        let data_home = dir.path().join("data");
+        let home = dir.path().join("home");
+        let workspace = dir.path().join("workspace");
+        fs::create_dir_all(&data_home).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+
+        let paths = ConfigPaths::from_roots(Some(&home), Some(&workspace));
+        fs::write(
+            paths.global_config.as_deref().unwrap(),
+            r#"
+version = 1
+default_model = "one"
+[providers.mock]
+base_url = "https://mock.example/v1"
+[models."one"]
+provider = "mock"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.project_config.as_deref().unwrap(),
+            r#"
+version = 1
+[[hooks]]
+event = "before_tool"
+command = "echo project"
+[[tools]]
+name = "proj_tool"
+description = "Project tool"
+command = "echo ok"
+input_schema = '{"type":"object","properties":{}}'
+[mcp.servers.proj_fs]
+command = "npx"
+args = ["project"]
+"#,
+        )
+        .unwrap();
+
+        let config = load_config_with_trust(
+            &paths,
+            &Environment::new(),
+            Some(&data_home),
+            Some(&workspace),
+        )
+        .unwrap();
+        let mut core = CoreBuilder::from_config(config, &workspace)
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_config_paths(paths)
+            .with_environment(Environment::new())
+            .with_data_home(Some(data_home.clone()))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        assert!(!is_workspace_trusted(&data_home, &workspace));
+        assert!(core.config.hooks.is_empty());
+        assert!(core.tools.get("proj_tool").is_none());
+        assert!(core.mcp_servers().is_empty());
+
+        core.trust_and_reload_workspace(&workspace).unwrap();
+
+        assert!(is_workspace_trusted(&data_home, &workspace));
+        assert_eq!(core.config.hooks.len(), 1);
+        assert_eq!(core.config.hooks[0].command, "echo project");
+        assert!(core.hooks.is_some());
+        assert!(core.tools.get("proj_tool").is_some());
+        assert!(core
+            .mcp_servers()
+            .iter()
+            .any(|(name, enabled)| name == "proj_fs" && *enabled));
+    }
+
+    #[tokio::test]
+    async fn core_session_set_mode_updates_active_mode() {
+        let dir = TestDir::new();
+        let workspace = dir.path().join("workspace");
+        let data_home = dir.path().join("data");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&data_home).unwrap();
+        let config = ConfigLoader::new(ConfigPaths::default())
+            .load_with_overrides(
+                Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
+                None,
+                &Environment::new(),
+            )
+            .unwrap();
+        let core = CoreBuilder::from_config(config, &workspace)
+            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_environment(Environment::new())
+            .with_data_home(Some(data_home))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        let mut session = core.new_session(None).await.unwrap();
+        assert_eq!(session.mode(), AgentMode::Build);
+        session.set_mode(AgentMode::Plan);
+        assert_eq!(session.mode(), AgentMode::Plan);
+        session.set_mode(AgentMode::PlanOnly);
+        assert_eq!(session.mode(), AgentMode::PlanOnly);
+        session.set_mode(AgentMode::Build);
+        assert_eq!(session.mode(), AgentMode::Build);
     }
 }

@@ -17,9 +17,12 @@ pub struct LockedPlugin {
     pub version: String,
     /// Original install source (marketplace, git, npx, or path).
     pub source: String,
-    /// Commit hash for git installs, when available.
+    /// Resolved 40-char commit hash for git installs, when available.
     #[serde(default)]
     pub revision: Option<String>,
+    /// SHA-256 hex digest of the downloaded tarball or installed content, when available.
+    #[serde(default)]
+    pub integrity: Option<String>,
 }
 
 /// `~/.loom/loom.lock`.
@@ -128,13 +131,32 @@ mod tests {
         lock.insert(LockedPlugin {
             name: "demo".into(),
             version: "1.0.0".into(),
-            source: "npx:demo".into(),
+            source: "npx:demo@1.0.0".into(),
             revision: None,
+            integrity: Some("abc123".into()),
         });
         lock.save(temp.path()).unwrap();
         let mut loaded = Lockfile::load(temp.path()).unwrap();
         assert_eq!(loaded.get("demo").unwrap().version, "1.0.0");
+        assert_eq!(
+            loaded.get("demo").unwrap().integrity.as_deref(),
+            Some("abc123")
+        );
         assert!(loaded.remove("demo"));
         assert!(loaded.get("demo").is_none());
+    }
+
+    #[test]
+    fn loads_legacy_lockfile_without_integrity() {
+        let legacy = r#"
+version = 1
+
+[plugins.demo]
+name = "demo"
+version = "1.0.0"
+source = "npx:demo@1.0.0"
+"#;
+        let loaded: Lockfile = toml::from_str(legacy).unwrap();
+        assert_eq!(loaded.get("demo").unwrap().integrity, None);
     }
 }

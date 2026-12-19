@@ -4,6 +4,7 @@ use crate::{
     bounded_output, parse_arguments, tool_error, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
+use command_group::{CommandGroup, GroupChild};
 use loom_permission::PermissionRequest;
 use loom_protocol::{LoomError, Result};
 use loom_sandbox::SandboxLaunch;
@@ -13,7 +14,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     io::{Read, Write},
     path::PathBuf,
-    process::{Child, ChildStdin},
+    process::ChildStdin,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
@@ -44,7 +45,7 @@ struct Arguments {
 
 struct Session {
     workspace: PathBuf,
-    child: Child,
+    child: GroupChild,
     stdin: ChildStdin,
     output: Arc<Mutex<VecDeque<u8>>>,
 }
@@ -135,29 +136,38 @@ impl TerminalSessionTool {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
+        let os = context.os();
         let workspace = context.workspace_root().to_path_buf();
         let process_workspace = workspace.clone();
         let spawned = tokio::task::spawn_blocking(move || {
             launch.run(move || {
                 let mut child = std::process::Command::new(program)
                     .args(args)
+                    .env_clear()
+                    .envs(loom_platform::process::safe_child_environment(
+                        os,
+                        std::env::vars_os(),
+                    ))
                     .current_dir(&process_workspace)
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped())
-                    .spawn()
+                    .group_spawn()
                     .map_err(|error| {
                         tool_error(NAME, format!("failed to start process: {error}"))
                     })?;
                 let stdin = child
+                    .inner()
                     .stdin
                     .take()
                     .ok_or_else(|| tool_error(NAME, "process stdin unavailable"))?;
                 let stdout = child
+                    .inner()
                     .stdout
                     .take()
                     .ok_or_else(|| tool_error(NAME, "process stdout unavailable"))?;
                 let stderr = child
+                    .inner()
                     .stderr
                     .take()
                     .ok_or_else(|| tool_error(NAME, "process stderr unavailable"))?;
@@ -195,6 +205,7 @@ impl TerminalSessionTool {
             drop(registry);
             let mut child = child;
             let _ = child.kill();
+            let _ = child.wait();
             return Err(tool_error(NAME, "persistent session limit reached"));
         }
         registry.insert(
@@ -316,10 +327,13 @@ impl TerminalSessionTool {
             .remove(&id)
             .ok_or_else(|| tool_error(NAME, "session not found"))?;
         if session.child.try_wait().ok().flatten().is_none() {
-            session
-                .child
-                .kill()
-                .map_err(|error| tool_error(NAME, format!("could not stop process: {error}")))?;
+            match session.child.kill() {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {}
+                Err(error) => {
+                    return Err(tool_error(NAME, format!("could not stop process: {error}")));
+                }
+            }
             let _ = session.child.wait();
         }
         Ok(ToolOutput::new(format!("Stopped terminal session `{id}`.")))
@@ -411,5 +425,65 @@ mod tests {
         assert!(error
             .to_string()
             .contains("timeout_ms must be between 1 and 300000"));
+    }
+
+    #[tokio::test]
+    async fn start_strips_secret_environment_variables() {
+        struct EnvGuard {
+            key: &'static str,
+            previous: Option<std::ffi::OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.previous {
+                    Some(value) => std::env::set_var(self.key, value),
+                    None => std::env::remove_var(self.key),
+                }
+            }
+        }
+        let secret = "loom-terminal-secret-value-do-not-leak";
+        let _guard = EnvGuard {
+            key: "OPENAI_API_KEY",
+            previous: std::env::var_os("OPENAI_API_KEY"),
+        };
+        std::env::set_var("OPENAI_API_KEY", secret);
+
+        let workspace = TempDir::new();
+        let context = context(workspace.path());
+        let tool = TerminalSessionTool::detect().unwrap();
+        let command = if cfg!(windows) {
+            "echo %OPENAI_API_KEY%"
+        } else {
+            "printf '%s' \"$OPENAI_API_KEY\""
+        };
+        context.permissions().resolve(
+            &PermissionRequest::command(NAME, command),
+            loom_protocol::op::Approval::Allow,
+        );
+        let started = tool
+            .execute(json!({"action":"start","command":command}), &context)
+            .await
+            .unwrap();
+        let session_id = started
+            .text
+            .split('`')
+            .nth(1)
+            .expect("session id in output")
+            .to_owned();
+        let output = tool
+            .execute(
+                json!({"action":"wait","session_id":session_id,"timeout_ms":5000}),
+                &context,
+            )
+            .await
+            .unwrap();
+        let _ = tool
+            .execute(json!({"action":"stop","session_id":session_id}), &context)
+            .await;
+        assert!(
+            !output.text.contains(secret),
+            "secret leaked into terminal session: {}",
+            output.text
+        );
     }
 }

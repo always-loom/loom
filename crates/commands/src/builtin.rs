@@ -41,7 +41,7 @@ pub enum InputCommand {
 /// the leading slash.
 pub const BUILTIN_COMMAND_NAMES: &[&str] = &["clear", "exit", "help", "quit", "rewind", "undo"];
 
-/// Nama dan deskripsi setiap command built-in, tanpa garis miring.
+/// Name and description for every built-in command, without a leading slash.
 pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
     ("clear", "Clear the current transcript"),
     ("exit", "Exit the session"),
@@ -144,5 +144,12 @@ mod tests {
             parse_input("/unknown"),
             InputCommand::Builtin(BuiltinCommand::Unknown("/unknown".into()))
         );
+    }
+
+    #[test]
+    fn natural_language_requests_remain_agent_tasks() {
+        for request in ["Please run df -h", "Scrape https://example.com"] {
+            assert_eq!(parse_input(request), InputCommand::Task(request.to_owned()));
+        }
     }
 }

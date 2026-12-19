@@ -4,11 +4,11 @@ use crate::invocables::argument_hint;
 use loom_protocol::{LoomError, Result};
 use serde_json::Value;
 
-/// Ubah argumen slash command menjadi JSON object untuk tool.
+/// Convert slash-command arguments to a JSON object for a tool.
 ///
-/// Aturan: JSON object diteruskan apa adanya; schema dengan satu `required`
-/// bertipe string menerima teks apa adanya; tanpa `required` hanya menerima
-/// `{}` saat argumen kosong; selain itu pesan usage dikembalikan.
+/// Rules: pass JSON objects through unchanged; pass raw text when the schema
+/// has one required string; with no required fields, accept only empty input
+/// and return `{}`. Otherwise, return a usage error.
 pub(crate) fn tool_arguments(name: &str, schema: Option<&Value>, args: &str) -> Result<String> {
     let args = args.trim();
     let hint = schema.map_or_else(|| "[json]".to_owned(), argument_hint);
@@ -57,8 +57,8 @@ pub(crate) fn tool_arguments(name: &str, schema: Option<&Value>, args: &str) -> 
     Err(usage())
 }
 
-/// Ganti setiap token `@skill:<nama>` dengan body skill. Token hanya dikenali
-/// di awal kata; satu lintasan, tanpa ekspansi rekursif.
+/// Replace each `@skill:<name>` token with its skill body. Recognize tokens
+/// only at word boundaries; perform one pass without recursive expansion.
 pub(crate) fn expand_skill_mentions(
     text: &str,
     mut load: impl FnMut(&str) -> Result<String>,

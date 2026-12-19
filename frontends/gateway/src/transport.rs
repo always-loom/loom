@@ -3,9 +3,56 @@ use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
 use std::{
+    collections::{HashMap, VecDeque},
     error::Error,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+pub const RATE_LIMIT_MAX_MESSAGES: usize = 10;
+pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+pub struct RateLimiter {
+    max_messages: usize,
+    window: Duration,
+    hits: HashMap<i64, VecDeque<Instant>>,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self::new(RATE_LIMIT_MAX_MESSAGES, RATE_LIMIT_WINDOW)
+    }
+}
+
+impl RateLimiter {
+    pub fn new(max_messages: usize, window: Duration) -> Self {
+        Self {
+            max_messages,
+            window,
+            hits: HashMap::new(),
+        }
+    }
+
+    pub fn allow(&mut self, sender_id: i64) -> bool {
+        self.allow_at(sender_id, Instant::now())
+    }
+
+    fn allow_at(&mut self, sender_id: i64, now: Instant) -> bool {
+        let entries = self.hits.entry(sender_id).or_default();
+        while entries
+            .front()
+            .is_some_and(|ts| now.saturating_duration_since(*ts) >= self.window)
+        {
+            entries.pop_front();
+        }
+        if entries.len() >= self.max_messages {
+            return false;
+        }
+        entries.push_back(now);
+        true
+    }
+}
 
 pub struct Transport {
     client: Client,
@@ -13,12 +60,14 @@ pub struct Transport {
     channel: i64,
     sender: i64,
     started: u64,
+    limiter: RateLimiter,
 }
 
 enum Bot {
     Telegram {
         endpoint: String,
-        offset: Option<i64>,
+        last_update_id: Option<i64>,
+        offset_path: Option<PathBuf>,
     },
     Discord {
         endpoint: String,
@@ -70,9 +119,12 @@ impl Transport {
                 if !valid_telegram_token(&token) {
                     return Err("invalid LOOM_TELEGRAM_BOT_TOKEN format".into());
                 }
+                let offset_path = telegram_offset_path();
+                let last_update_id = offset_path.as_deref().and_then(load_update_offset);
                 Bot::Telegram {
                     endpoint: format!("https://api.telegram.org/bot{token}"),
-                    offset: None,
+                    last_update_id,
+                    offset_path,
                 }
             }
             "discord" if sender > 0 && channel > 0 => {
@@ -98,15 +150,20 @@ impl Transport {
             channel,
             sender,
             started: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+            limiter: RateLimiter::default(),
         })
     }
 
     pub async fn poll(&mut self) -> Result<Vec<String>, ApiError> {
         match &mut self.bot {
-            Bot::Telegram { endpoint, offset } => {
+            Bot::Telegram {
+                endpoint,
+                last_update_id,
+                offset_path,
+            } => {
                 let mut body = json!({"timeout":25,"allowed_updates":["message"],"limit":10});
-                if let Some(offset) = offset {
-                    body["offset"] = json!(offset);
+                if let Some(last) = *last_update_id {
+                    body["offset"] = json!(last.saturating_add(1));
                 }
                 let updates: Telegram<Vec<TelegramUpdate>> = fetch(
                     self.client
@@ -118,16 +175,31 @@ impl Transport {
                     return Err(ApiError::InvalidResponse);
                 }
                 let mut prompts = Vec::new();
+                let prev_last = *last_update_id;
+                let mut new_last = prev_last;
                 for update in updates.result {
-                    *offset = Some(
-                        update
-                            .update_id
-                            .saturating_add(1)
-                            .max(offset.unwrap_or_default()),
-                    );
-                    prompts.extend(update.message.and_then(|message| {
+                    if !should_process_telegram_update(update.update_id, prev_last) {
+                        continue;
+                    }
+                    new_last = Some(match new_last {
+                        Some(prev) => prev.max(update.update_id),
+                        None => update.update_id,
+                    });
+                    if let Some(text) = update.message.and_then(|message| {
                         message.authorized_prompt(self.channel, self.sender, self.started)
-                    }));
+                    }) {
+                        if self.limiter.allow(self.sender) {
+                            prompts.push(text);
+                        }
+                    }
+                }
+                if new_last != prev_last {
+                    *last_update_id = new_last;
+                    if let (Some(path), Some(last)) = (offset_path.as_deref(), *last_update_id) {
+                        if let Err(err) = save_update_offset(path, last) {
+                            eprintln!("gateway failed to persist telegram offset: {err}");
+                        }
+                    }
                 }
                 Ok(prompts)
             }
@@ -160,9 +232,14 @@ impl Transport {
                 if !initialized {
                     return Ok(Vec::new());
                 }
+                let expected_channel = self.channel.to_string();
                 let mut prompts = Vec::new();
                 for (_, msg) in messages {
-                    prompts.extend(msg.authorized_prompt(self.sender));
+                    if let Some(text) = msg.authorized_prompt(&expected_channel, self.sender) {
+                        if self.limiter.allow(self.sender) {
+                            prompts.push(text);
+                        }
+                    }
                 }
                 Ok(prompts)
             }
@@ -321,16 +398,69 @@ struct TelegramUser {
     is_bot: bool,
 }
 
+fn telegram_offset_path() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("LOOM_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home).join("gateway").join("telegram.offset"));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".loom")
+                .join("gateway")
+                .join("telegram.offset")
+        })
+}
+
+fn should_process_telegram_update(update_id: i64, last_update_id: Option<i64>) -> bool {
+    match last_update_id {
+        Some(last) => update_id > last,
+        None => true,
+    }
+}
+
+pub fn load_update_offset(path: &Path) -> Option<i64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+pub fn save_update_offset(path: &Path, last_update_id: i64) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("offset.tmp");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(last_update_id.to_string().as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
 #[derive(Deserialize)]
 struct DiscordMessage {
     id: String,
+    channel_id: String,
     author: DiscordUser,
     content: String,
 }
 
 impl DiscordMessage {
-    fn authorized_prompt(self, sender: i64) -> Option<String> {
-        if !self.author.bot && self.author.id.parse::<i64>() == Ok(sender) {
+    fn authorized_prompt(self, expected_channel_id: &str, sender: i64) -> Option<String> {
+        if self.channel_id == expected_channel_id
+            && !self.author.bot
+            && self.author.id.parse::<i64>() == Ok(sender)
+        {
             prompt(self.content)
         } else {
             None
@@ -393,18 +523,67 @@ mod tests {
 
     #[test]
     fn filters_discord_bot_and_unlisted_authors() {
-        let message = |author: &str, bot: bool| {
+        let message = |channel: &str, author: &str, bot: bool| {
             serde_json::from_value::<DiscordMessage>(json!({
-                "id":"1","author":{"id":author,"bot":bot},"content":"!loom hello"
+                "id":"1","channel_id":channel,"author":{"id":author,"bot":bot},"content":"!loom hello"
             }))
             .unwrap()
         };
         assert_eq!(
-            message("20", false).authorized_prompt(20).as_deref(),
+            message("99", "20", false)
+                .authorized_prompt("99", 20)
+                .as_deref(),
             Some("hello")
         );
-        assert!(message("21", false).authorized_prompt(20).is_none());
-        assert!(message("20", true).authorized_prompt(20).is_none());
+        assert!(message("100", "20", false)
+            .authorized_prompt("99", 20)
+            .is_none());
+        assert!(message("99", "21", false)
+            .authorized_prompt("99", 20)
+            .is_none());
+        assert!(message("99", "20", true)
+            .authorized_prompt("99", 20)
+            .is_none());
+    }
+
+    #[test]
+    fn telegram_offset_persists_and_filters_replays() {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-gw-offset-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("gateway").join("telegram.offset");
+        assert_eq!(load_update_offset(&path), None);
+        save_update_offset(&path, 42).unwrap();
+        assert_eq!(load_update_offset(&path), Some(42));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(!should_process_telegram_update(41, Some(42)));
+        assert!(!should_process_telegram_update(42, Some(42)));
+        assert!(should_process_telegram_update(43, Some(42)));
+        assert!(should_process_telegram_update(1, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rate_limiter_blocks_after_cap_and_resets_after_window() {
+        let mut limiter = RateLimiter::new(2, Duration::from_secs(60));
+        let start = Instant::now();
+        assert!(limiter.allow_at(10, start));
+        assert!(limiter.allow_at(10, start + Duration::from_secs(1)));
+        assert!(!limiter.allow_at(10, start + Duration::from_secs(2)));
+        // Independent sender is unaffected.
+        assert!(limiter.allow_at(20, start + Duration::from_secs(2)));
+        // Window expiry allows new messages.
+        assert!(limiter.allow_at(10, start + Duration::from_secs(60)));
     }
 
     #[test]

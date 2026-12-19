@@ -36,6 +36,7 @@ struct Hunk {
 struct PreparedOperation {
     path: PathBuf,
     display_path: String,
+    is_add: bool,
     before: Option<String>,
     contents: Option<String>,
 }
@@ -66,7 +67,7 @@ impl Tool for ApplyPatchTool {
 
         for operation in operations {
             ensure_not_cancelled(context)?;
-            let (raw_path, target, before, contents) = match operation {
+            let (raw_path, target, is_add, before, contents) = match operation {
                 Operation::Add { path, contents } => {
                     let target = resolve_write_path(context, &path, NAME).await?;
                     if tokio::fs::try_exists(&target)
@@ -75,18 +76,18 @@ impl Tool for ApplyPatchTool {
                     {
                         return Err(tool_error(NAME, format!("file '{path}' already exists")));
                     }
-                    (path, target, None, Some(contents))
+                    (path, target, true, None, Some(contents))
                 }
                 Operation::Delete { path } => {
                     let target = resolve_workspace_existing_path(context, &path, NAME).await?;
                     let before = read_text_file(context, &target, NAME).await.ok();
-                    (path, target, before, None)
+                    (path, target, false, before, None)
                 }
                 Operation::Update { path, hunks } => {
                     let target = resolve_workspace_existing_path(context, &path, NAME).await?;
                     let original = read_text_file(context, &target, NAME).await?;
                     let updated = apply_hunks(&original, &hunks)?;
-                    (path, target, Some(original), Some(updated))
+                    (path, target, false, Some(original), Some(updated))
                 }
             };
             if !seen.insert(target.clone()) {
@@ -98,6 +99,7 @@ impl Tool for ApplyPatchTool {
             prepared.push(PreparedOperation {
                 path: target,
                 display_path: raw_path,
+                is_add,
                 before,
                 contents,
             });
@@ -133,6 +135,15 @@ impl Tool for ApplyPatchTool {
         for operation in &prepared {
             ensure_not_cancelled(context)?;
             match &operation.contents {
+                Some(contents) if operation.is_add => {
+                    write_new_file_exclusively(
+                        context,
+                        &operation.path,
+                        &operation.display_path,
+                        contents.as_bytes(),
+                    )
+                    .await?
+                }
                 Some(contents) => {
                     write_file_atomically(context, &operation.path, contents.as_bytes(), NAME)
                         .await?
@@ -266,6 +277,66 @@ fn nonempty_path(path: &str) -> Result<String> {
         return Err(tool_error(NAME, "patch path must not be empty"));
     }
     Ok(path.to_owned())
+}
+
+async fn write_new_file_exclusively(
+    context: &ToolContext,
+    path: &std::path::Path,
+    display_path: &str,
+    contents: &[u8],
+) -> Result<()> {
+    ensure_not_cancelled(context)?;
+    let workspace_root = context.workspace_root().to_path_buf();
+    let path = path.to_path_buf();
+    let display_path = display_path.to_owned();
+    let contents = contents.to_vec();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let relative = path
+            .strip_prefix(&workspace_root)
+            .map_err(|_| tool_error(NAME, "write path is outside the workspace"))?;
+        let parent = relative.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let root = cap_std::fs::Dir::open_ambient_dir(
+            &workspace_root,
+            cap_std::ambient_authority(),
+        )
+        .map_err(|error| crate::io_error(NAME, "failed to open workspace directory", error))?;
+        let dir = if parent.as_os_str().is_empty() || parent == std::path::Path::new(".") {
+            root
+        } else {
+            root.open_dir(parent).map_err(|error| {
+                crate::io_error(NAME, "failed to open directory within workspace", error)
+            })?
+        };
+        let filename = relative
+            .file_name()
+            .ok_or_else(|| tool_error(NAME, "file has no name"))?;
+        let mut file = match dir.open_with(
+            filename,
+            cap_std::fs::OpenOptions::new().write(true).create_new(true),
+        ) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(tool_error(
+                    NAME,
+                    format!("file '{display_path}' already exists"),
+                ));
+            }
+            Err(error) => return Err(crate::io_error(NAME, "failed to create new file", error)),
+        };
+        if let Err(error) = file
+            .write_all(&contents)
+            .and_then(|()| file.flush())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
+            let _ = dir.remove_file(filename);
+            return Err(crate::io_error(NAME, "failed to write new file", error));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| tool_error(NAME, format!("file creation task failed: {error}")))?
 }
 
 fn parse_old_start(header: &str) -> Option<usize> {
@@ -431,5 +502,47 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("more than one operation"));
+    }
+
+    #[tokio::test]
+    async fn add_refuses_to_overwrite_concurrently_created_file() {
+        use loom_permission::PermissionRequest;
+        use loom_protocol::op::Approval;
+        use tokio_util::sync::CancellationToken;
+
+        struct CreateFileBeforeApprove(PathBuf);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for CreateFileBeforeApprove {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                fs::write(&self.0, "concurrently created").unwrap();
+                Ok(Approval::Allow)
+            }
+        }
+
+        let temp = TempDir::new();
+        let target = temp.path().join("race.txt");
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(CreateFileBeforeApprove(target.clone())));
+        let patch = "*** Begin Patch\n*** Add File: race.txt\n+from patch\n*** End Patch";
+
+        let error = ApplyPatchTool
+            .execute(json!({"patch": patch}), &context)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("already exists"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "concurrently created"
+        );
     }
 }

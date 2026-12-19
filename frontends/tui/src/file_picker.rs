@@ -2,7 +2,7 @@
 
 use crate::keymap::KeyAction;
 
-/// Satu baris picker: teks yang ditampilkan dan teks yang disisipkan.
+/// One picker row: the displayed text and the text to insert.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PickerItem {
     pub label: String,

@@ -43,7 +43,7 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        let before = match context.try_open_resolved_file(&path, NAME).await? {
+        let (before, existed) = match context.try_open_resolved_file(&path, NAME).await? {
             Some(file) => {
                 let metadata = file.metadata().map_err(|error| {
                     crate::io_error(NAME, "failed to inspect existing file", error)
@@ -51,15 +51,18 @@ impl Tool for WriteTool {
                 if metadata.is_file() && metadata.len() <= 1_000_000 {
                     let mut file = tokio::fs::File::from_std(file);
                     let mut contents = String::new();
-                    file.read_to_string(&mut contents)
-                        .await
-                        .ok()
-                        .map(|_| contents)
+                    (
+                        file.read_to_string(&mut contents)
+                            .await
+                            .ok()
+                            .map(|_| contents),
+                        true,
+                    )
                 } else {
-                    None
+                    (None, true)
                 }
             }
-            None => Some(String::new()),
+            None => (Some(String::new()), false),
         };
         let selected = context
             .authorize_file_write_preview(
@@ -70,6 +73,15 @@ impl Tool for WriteTool {
                 Some(&arguments.content),
             )
             .await?;
+        if selected.is_none() {
+            if existed {
+                if let Some(before) = before.as_deref() {
+                    crate::verify_preview_source(context, NAME, &path, before).await?;
+                }
+            } else if context.try_open_resolved_file(&path, NAME).await?.is_some() {
+                return Err(crate::tool_error(NAME, "file changed during diff approval"));
+            }
+        }
         let result = if selected.is_some() {
             "updated with selected diff hunks"
         } else {
@@ -215,6 +227,57 @@ mod tests {
             .to_string()
             .contains("file changed"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "changed while waiting");
+    }
+
+    #[tokio::test]
+    async fn allow_rejects_changed_existing_and_concurrently_created_files() {
+        struct MutateThenAllow(std::path::PathBuf, &'static str);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for MutateThenAllow {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                fs::write(&self.0, self.1).unwrap();
+                Ok(Approval::Allow)
+            }
+        }
+
+        let temp = TempDir::new();
+        let existing = temp.path().join("existing.txt");
+        fs::write(&existing, "before").unwrap();
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(MutateThenAllow(
+                existing.clone(),
+                "concurrent edit",
+            )));
+        let error = WriteTool
+            .execute(
+                json!({"path": "existing.txt", "content": "overwrite"}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("file changed"));
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "concurrent edit");
+
+        let created = temp.path().join("new.txt");
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(MutateThenAllow(
+                created.clone(),
+                "concurrent create",
+            )));
+        let error = WriteTool
+            .execute(json!({"path": "new.txt", "content": "overwrite"}), &context)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("file changed"));
+        assert_eq!(fs::read_to_string(&created).unwrap(), "concurrent create");
     }
 
     #[tokio::test]

@@ -6,10 +6,10 @@ pub fn resolve_keyring(config: &mut Config) -> Result<()> {
     resolve_with(config, super::keyring::load)
 }
 
-/// Isi key provider ber-`api_key_keyring` memakai loader yang disuntikkan.
+/// Populate provider keys marked `api_key_keyring` using the injected loader.
 ///
-/// Kegagalan loader hanya dilaporkan untuk provider aktif; provider lain
-/// dibiarkan tanpa key.
+/// Report loader failures only for the active provider; leave other providers
+/// without a key.
 pub fn resolve_with(
     config: &mut Config,
     load: impl Fn(&str) -> Result<Option<String>>,

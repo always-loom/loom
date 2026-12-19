@@ -111,8 +111,27 @@ pub struct SessionStore {
 
 impl SessionStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        #[cfg(unix)]
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if !parent.exists() {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    SessionError::InvalidInput(format!(
+                        "could not create session directory {}: {error}",
+                        parent.display()
+                    ))
+                })?;
+                set_private_mode(parent, 0o700)?;
+            }
+        }
         let mut connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        let _: String = connection.query_row("PRAGMA journal_mode = WAL;", [], |row| row.get(0))?;
+        #[cfg(unix)]
+        restrict_sqlite_permissions(path)?;
         migrations::migrate(&mut connection)?;
+        #[cfg(unix)]
+        restrict_sqlite_permissions(path)?;
         Ok(Self { connection })
     }
 
@@ -171,7 +190,7 @@ impl SessionStore {
             .ok_or_else(|| SessionError::SessionNotFound(new_session.id))
     }
 
-    /// Simpan metadata dan riwayat dalam satu transaksi dengan ID lokal baru.
+    /// Save metadata and history in one transaction with a new local ID.
     pub fn create_history_session(
         &mut self,
         new_session: NewSession,
@@ -735,4 +754,82 @@ mod tests {
             Some("Custom")
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_sets_private_permissions_on_dir_and_db() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = std::env::temp_dir().join(format!(
+            "loom-session-perms-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = temp.join("private");
+        let db_path = nested.join("sessions.sqlite3");
+        let _store = SessionStore::open(&db_path).unwrap();
+
+        let dir_mode = std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+        let db_mode = std::fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_dir_all(&temp);
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(db_mode, 0o600);
+    }
+
+    #[test]
+    fn open_enables_wal_and_busy_timeout() {
+        let temp = std::env::temp_dir().join(format!(
+            "loom-session-wal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db_path = temp.join("sessions.sqlite3");
+        let store = SessionStore::open(&db_path).unwrap();
+
+        let journal_mode: String = store
+            .connection
+            .query_row("PRAGMA journal_mode;", [], |row| row.get(0))
+            .unwrap();
+        let busy_timeout_ms: i64 = store
+            .connection
+            .query_row("PRAGMA busy_timeout;", [], |row| row.get(0))
+            .unwrap();
+        drop(store);
+        let _ = std::fs::remove_dir_all(&temp);
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+        assert!(busy_timeout_ms >= 5_000);
+    }
+}
+
+#[cfg(unix)]
+fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|error| {
+        SessionError::InvalidInput(format!(
+            "could not set permissions on {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+#[cfg(unix)]
+fn restrict_sqlite_permissions(path: &Path) -> Result<()> {
+    if path.exists() {
+        set_private_mode(path, 0o600)?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        let sidecar_path = std::path::PathBuf::from(sidecar);
+        if sidecar_path.exists() {
+            set_private_mode(&sidecar_path, 0o600)?;
+        }
+    }
+    Ok(())
 }

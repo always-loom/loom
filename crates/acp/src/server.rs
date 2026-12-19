@@ -343,21 +343,12 @@ async fn handle_slash_command(
             providers.join("\n")
         });
     }
-    if let Some(rest) = command.strip_prefix("/provider add ").map(str::trim) {
-        let parts: Vec<&str> = rest.split_whitespace().collect();
-        if parts.len() < 2 {
-            return Ok("Usage: /provider add <preset> <model> [endpoint] [key_env]".into());
-        }
-        let preset = parts[0];
-        let model = parts[1];
-        let endpoint = parts.get(2).copied();
-        let key_env = parts.get(3).copied();
-        return match factory.add_provider(preset, model, endpoint, key_env).await {
-            Ok(summary) => Ok(summary),
-            Err(error) => Ok(format!("Failed to add provider: {error}")),
-        };
+    if command == "/provider add" || command.starts_with("/provider add ") {
+        return Ok(
+            "Dynamic provider creation is disabled over ACP; configure providers locally.".into(),
+        );
     }
-    Ok("Usage: /compact | /model [id] | /provider [list | add <preset> <model> [endpoint] [key_env]]".into())
+    Ok("Usage: /compact | /model [id] | /provider [list]".into())
 }
 
 fn question_form(
@@ -418,6 +409,32 @@ fn form_answer(
         .ok()
         .and_then(|index| options.get(index))
         .cloned()
+}
+
+const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn approval_from_response(response: Result<RequestPermissionResponse, Error>) -> Approval {
+    match response {
+        Ok(response)
+            if matches!(
+                response.outcome,
+                RequestPermissionOutcome::Selected(ref option)
+                    if option.option_id == PermissionOptionId::new("allow")
+            ) =>
+        {
+            Approval::Allow
+        }
+        _ => Approval::Deny,
+    }
+}
+
+async fn approval_with_timeout<F>(future: F, timeout: std::time::Duration) -> Approval
+where
+    F: std::future::Future<Output = Approval>,
+{
+    tokio::time::timeout(timeout, future)
+        .await
+        .unwrap_or(Approval::Deny)
 }
 
 async fn run_prompt(
@@ -522,14 +539,16 @@ async fn run_prompt(
                         PermissionOption::new("deny", "Deny", PermissionOptionKind::RejectOnce),
                     ],
                 );
-                let permission = connection.send_request(request).block_task();
+                let permission = approval_with_timeout(
+                    async {
+                        approval_from_response(connection.send_request(request).block_task().await)
+                    },
+                    APPROVAL_TIMEOUT,
+                );
                 tokio::pin!(permission);
                 let decision = loop {
                     tokio::select! {
-                        response = &mut permission => break match response {
-                            Ok(response) if matches!(response.outcome, RequestPermissionOutcome::Selected(ref option) if option.option_id == PermissionOptionId::new("allow")) => Approval::Allow,
-                            _ => Approval::Deny,
-                        },
+                        decision = &mut permission => break decision,
                         event = events.recv() => {
                             match event.map_err(|_| Error::internal_error())? {
                                 Event::TurnFinished { reason, .. } => {
@@ -778,5 +797,55 @@ mod tests {
         })
         .await
         .expect("ACP slash commands must complete");
+    }
+
+    #[tokio::test]
+    async fn rejects_provider_add_slash_command() {
+        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let factory = TestFactory {
+            root,
+            started: Arc::new(tokio::sync::Notify::new()),
+        };
+        let (_, handle) = factory.create().await.unwrap();
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = slots.acquire_owned().await.unwrap();
+        let session = Session {
+            handle: RwLock::new(handle),
+            turn: Arc::new(Semaphore::new(1)),
+            _slot: permit,
+        };
+        let session_id = SessionId::new("test-session");
+        let reply = handle_slash_command(
+            "/provider add ollama llama3.2 http://169.254.169.254",
+            &session_id,
+            &session,
+            &factory,
+        )
+        .await
+        .unwrap();
+        assert!(reply.contains("disabled"), "unexpected reply: {reply}");
+        let bare = handle_slash_command("/provider add", &session_id, &session, &factory)
+            .await
+            .unwrap();
+        assert!(bare.contains("disabled"), "unexpected reply: {bare}");
+    }
+
+    #[tokio::test]
+    async fn approval_timeout_denies_instead_of_hanging() {
+        let decision = approval_with_timeout(
+            std::future::pending::<Approval>(),
+            std::time::Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(decision, Approval::Deny);
+        assert_eq!(
+            approval_with_timeout(
+                std::future::ready(Approval::Allow),
+                std::time::Duration::from_millis(20),
+            )
+            .await,
+            Approval::Allow
+        );
+        assert_eq!(APPROVAL_TIMEOUT, std::time::Duration::from_secs(120));
     }
 }

@@ -18,6 +18,17 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const NAME: &str = "shell";
+const POSIX_SHELLS: &[&str] = &["sh", "bash", "dash", "ash"];
+
+fn select_unix_shell(env_shell: Option<&str>) -> Option<&str> {
+    let requested = env_shell?;
+    let name = requested
+        .rsplit('/')
+        .next()
+        .unwrap_or(requested)
+        .to_ascii_lowercase();
+    POSIX_SHELLS.contains(&name.as_str()).then_some(requested)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,10 +46,10 @@ impl ShellTool {
             .ok_or_else(|| LoomError::Internal("this operating system is not supported".into()))?;
         let selection = match os {
             Os::Linux | Os::Macos => {
-                let requested = std::env::var("SHELL")
-                    .ok()
+                let env_shell = std::env::var("SHELL").ok();
+                let requested = select_unix_shell(env_shell.as_deref())
                     .filter(|shell| which::which(shell).is_ok());
-                select_shell(os, requested.as_deref(), &[])
+                select_shell(os, requested, &[])
             }
             Os::Windows => {
                 let available = ["pwsh", "powershell.exe", "cmd.exe"]
@@ -320,5 +331,17 @@ mod tests {
             outcome,
             loom_permission::PermissionOutcome::Allowed
         ));
+    }
+
+    #[test]
+    fn detect_ignores_non_posix_shell_env() {
+        assert_eq!(select_unix_shell(Some("/bin/bash")), Some("/bin/bash"));
+        assert_eq!(select_unix_shell(Some("/bin/sh")), Some("/bin/sh"));
+        assert_eq!(select_unix_shell(Some("/usr/bin/dash")), Some("/usr/bin/dash"));
+        assert_eq!(select_unix_shell(Some("/bin/ash")), Some("/bin/ash"));
+        assert_eq!(select_unix_shell(Some("/usr/bin/fish")), None);
+        assert_eq!(select_unix_shell(Some("/usr/bin/zsh")), None);
+        assert_eq!(select_unix_shell(Some("/usr/local/bin/nu")), None);
+        assert_eq!(select_unix_shell(None), None);
     }
 }

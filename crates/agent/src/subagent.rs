@@ -2,7 +2,8 @@
 
 use crate::{
     parallel::{run_parallel_values, ParallelConfig},
-    AgentConfig, AgentRunner, HookObserver, OutboundRequestGuard, SharedSessionStore,
+    definitions::{AgentConfig, DecisionMode, OutboundRequestGuard, SharedSessionStore},
+    AgentRunner, HookObserver,
 };
 use async_trait::async_trait;
 use loom_permission::PermissionRequest;
@@ -19,18 +20,22 @@ use loom_tools::{
     ToolApprovalHandler,
 };
 use std::{
-    path::{Path, PathBuf},
-    process::Command,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_MAX_PARALLEL: usize = 4;
 const MAX_PARALLEL: usize = 64;
+static WORKTREE_CLEANUP_LOCK: Mutex<()> = Mutex::new(());
 
 /// Limits and defaults for subagent batches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,10 +245,399 @@ fn create_worktree_sync(
     })
 }
 
+fn dirty_worktree_status(path: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .arg("status")
+        .arg("--porcelain")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let status = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if status.is_empty() {
+        None
+    } else {
+        Some(status)
+    }
+}
+
+/// Snapshot of uncommitted changes inside a kept subagent worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeReview {
+    pub name: String,
+    pub path: PathBuf,
+    pub status: String,
+    pub diff: String,
+    pub untracked: Vec<PathBuf>,
+}
+
+/// Inspects a worktree for uncommitted changes. Returns `None` when clean.
+pub fn inspect_worktree(path: &Path) -> Result<Option<WorktreeReview>> {
+    let status_out = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .arg("status")
+        .arg("--porcelain")
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git status failed: {error}")))?;
+    if !status_out.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git status failed: {}",
+            String::from_utf8_lossy(&status_out.stderr).trim()
+        )));
+    }
+    let diff_out = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .arg("diff")
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git diff failed: {error}")))?;
+    if !diff_out.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&diff_out.stderr).trim()
+        )));
+    }
+    let untracked = list_untracked_files(path)?;
+    let status = String::from_utf8_lossy(&status_out.stdout).trim().to_owned();
+    let diff = String::from_utf8_lossy(&diff_out.stdout).into_owned();
+    if status.is_empty() && diff.trim().is_empty() && untracked.is_empty() {
+        return Ok(None);
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some(WorktreeReview {
+        name,
+        path: path.to_path_buf(),
+        status,
+        diff,
+        untracked,
+    }))
+}
+
+/// Exports `git diff` and untracked files from `worktree`, validates both,
+/// applies the tracked patch via `git apply`, and copies new untracked files
+/// into `target_workspace` without overwriting existing targets.
+pub fn apply_worktree_diff(worktree: &Path, target_workspace: &Path) -> Result<()> {
+    let diff_out = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .arg("diff")
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git diff failed: {error}")))?;
+    if !diff_out.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&diff_out.stderr).trim()
+        )));
+    }
+    let untracked = list_untracked_files(worktree)?;
+    if diff_out.stdout.is_empty() && untracked.is_empty() {
+        return Err(LoomError::Internal(
+            "worktree has no diff or untracked files to apply".into(),
+        ));
+    }
+    if !diff_out.stdout.is_empty() {
+        run_git_apply(target_workspace, &diff_out.stdout, true)?;
+    }
+    let copies = prepare_untracked_copies(worktree, target_workspace, &untracked)?;
+    if !diff_out.stdout.is_empty() {
+        run_git_apply(target_workspace, &diff_out.stdout, false)?;
+    }
+    for (src, dst) in copies {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                LoomError::Internal(format!(
+                    "failed to create directory {}: {error}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let mut reader = File::open(&src).map_err(|error| {
+            LoomError::Internal(format!(
+                "failed to open untracked file {}: {error}",
+                src.display()
+            ))
+        })?;
+        let mut writer = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dst)
+            .map_err(|error| {
+                LoomError::Internal(format!(
+                    "failed to create target file {}: {error}",
+                    dst.display()
+                ))
+            })?;
+        io::copy(&mut reader, &mut writer).map_err(|error| {
+            LoomError::Internal(format!(
+                "failed to copy {} to {}: {error}",
+                src.display(),
+                dst.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn list_untracked_files(worktree: &Path) -> Result<Vec<PathBuf>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(worktree)
+        .arg("ls-files")
+        .arg("--others")
+        .arg("--exclude-standard")
+        .arg("-z")
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git ls-files failed: {error}")))?;
+    if !output.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    let mut files = Vec::new();
+    for entry in output.stdout.split(|byte| *byte == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let rel = std::str::from_utf8(entry).map_err(|error| {
+            LoomError::Internal(format!("untracked file path is not valid UTF-8: {error}"))
+        })?;
+        files.push(PathBuf::from(rel));
+    }
+    Ok(files)
+}
+
+fn validate_untracked_rel_path(rel: &Path) -> Result<()> {
+    let raw = rel
+        .to_str()
+        .ok_or_else(|| LoomError::Internal("untracked file path is not valid UTF-8".into()))?;
+    if raw.is_empty() {
+        return Err(LoomError::Internal("untracked file path is empty".into()));
+    }
+    if raw.contains('\\') || raw.contains('\0') {
+        return Err(LoomError::Internal(format!(
+            "invalid untracked file path '{raw}'"
+        )));
+    }
+    let mut saw_component = false;
+    for component in rel.components() {
+        match component {
+            Component::Normal(_) => saw_component = true,
+            _ => {
+                return Err(LoomError::Internal(format!(
+                    "untracked file path must be strictly relative: '{raw}'"
+                )));
+            }
+        }
+    }
+    if !saw_component {
+        return Err(LoomError::Internal(format!(
+            "untracked file path is empty: '{raw}'"
+        )));
+    }
+    Ok(())
+}
+
+fn prepare_untracked_copies(
+    worktree: &Path,
+    target_workspace: &Path,
+    untracked: &[PathBuf],
+) -> Result<Vec<(PathBuf, PathBuf)>> {
+    if untracked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let canonical_worktree = fs::canonicalize(worktree).map_err(|error| {
+        LoomError::Internal(format!(
+            "failed to canonicalize worktree {}: {error}",
+            worktree.display()
+        ))
+    })?;
+    let mut copies = Vec::with_capacity(untracked.len());
+    for rel in untracked {
+        validate_untracked_rel_path(rel)?;
+        let src = worktree.join(rel);
+        let meta = fs::symlink_metadata(&src).map_err(|error| {
+            LoomError::Internal(format!(
+                "failed to stat untracked file {}: {error}",
+                rel.display()
+            ))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(LoomError::Internal(format!(
+                "refusing to copy symlink untracked file: {}",
+                rel.display()
+            )));
+        }
+        if !meta.file_type().is_file() {
+            return Err(LoomError::Internal(format!(
+                "refusing to copy non-regular untracked file: {}",
+                rel.display()
+            )));
+        }
+        let canonical_src = fs::canonicalize(&src).map_err(|error| {
+            LoomError::Internal(format!(
+                "failed to canonicalize untracked file {}: {error}",
+                rel.display()
+            ))
+        })?;
+        if !canonical_src.starts_with(&canonical_worktree) || canonical_src == canonical_worktree {
+            return Err(LoomError::Internal(format!(
+                "untracked file escapes worktree: {}",
+                rel.display()
+            )));
+        }
+        let dst = target_workspace.join(rel);
+        validate_target_parent_within(target_workspace, &dst)?;
+        if fs::symlink_metadata(&dst).is_ok() {
+            return Err(LoomError::Internal(format!(
+                "target file already exists, refusing to overwrite: {}",
+                rel.display()
+            )));
+        }
+        copies.push((canonical_src, dst));
+    }
+    Ok(copies)
+}
+
+fn validate_target_parent_within(target_root: &Path, dst: &Path) -> Result<()> {
+    let canon_target_root = fs::canonicalize(target_root).map_err(|error| {
+        LoomError::Internal(format!(
+            "failed to canonicalize target workspace {}: {error}",
+            target_root.display()
+        ))
+    })?;
+    let mut current = dst.parent();
+    while let Some(dir) = current {
+        match fs::symlink_metadata(dir) {
+            Ok(meta) => {
+                let canon_ancestor = fs::canonicalize(dir).map_err(|error| {
+                    if meta.file_type().is_symlink() {
+                        LoomError::Internal(format!(
+                            "refusing to write through unresolvable symlink parent {}: {error}",
+                            dir.display()
+                        ))
+                    } else {
+                        LoomError::Internal(format!(
+                            "failed to canonicalize target parent {}: {error}",
+                            dir.display()
+                        ))
+                    }
+                })?;
+                if !canon_ancestor.starts_with(&canon_target_root) {
+                    return Err(LoomError::Internal(format!(
+                        "target parent escapes workspace: {}",
+                        dir.display()
+                    )));
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                current = dir.parent();
+            }
+            Err(error) => {
+                return Err(LoomError::Internal(format!(
+                    "failed to stat target parent {}: {error}",
+                    dir.display()
+                )));
+            }
+        }
+    }
+    Err(LoomError::Internal(format!(
+        "target parent has no existing ancestor within workspace: {}",
+        dst.display()
+    )))
+}
+
+fn run_git_apply(target_workspace: &Path, patch: &[u8], check_only: bool) -> Result<()> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(target_workspace).arg("apply");
+    if check_only {
+        cmd.arg("--check");
+    }
+    let mut child = cmd
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| LoomError::Internal(format!("git apply failed to start: {error}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(patch)
+            .map_err(|error| LoomError::Internal(format!("git apply stdin failed: {error}")))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| LoomError::Internal(format!("git apply wait failed: {error}")))?;
+    if !output.status.success() {
+        let mode = if check_only { " --check" } else { "" };
+        return Err(LoomError::Internal(format!(
+            "git apply{mode} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
+/// Removes a worktree and prunes stale metadata under `WORKTREE_CLEANUP_LOCK`.
+pub fn discard_worktree(repo_root: &Path, worktree: &Path) -> Result<()> {
+    let _guard = WORKTREE_CLEANUP_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let remove = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .arg("worktree")
+        .arg("remove")
+        .arg("--force")
+        .arg(worktree)
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git worktree remove failed: {error}")))?;
+    if !remove.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git worktree remove failed: {}",
+            String::from_utf8_lossy(&remove.stderr).trim()
+        )));
+    }
+    let prune = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .arg("worktree")
+        .arg("prune")
+        .output()
+        .map_err(|error| LoomError::Internal(format!("git worktree prune failed: {error}")))?;
+    if !prune.status.success() {
+        return Err(LoomError::Internal(format!(
+            "git worktree prune failed: {}",
+            String::from_utf8_lossy(&prune.stderr).trim()
+        )));
+    }
+    if worktree.exists() {
+        let _ = std::fs::remove_dir_all(worktree);
+    }
+    Ok(())
+}
+
 impl Drop for Worktree {
     fn drop(&mut self) {
         if self.keep {
             return;
+        }
+        let _guard = WORKTREE_CLEANUP_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(status) = dirty_worktree_status(&self.path) {
+            eprintln!(
+                "loom: removing subagent worktree {} with uncommitted changes:\n{status}",
+                self.path.display()
+            );
         }
         let _ = Command::new("git")
             .arg("-C")
@@ -252,6 +646,12 @@ impl Drop for Worktree {
             .arg("remove")
             .arg("--force")
             .arg(&self.path)
+            .status();
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&self.base)
+            .arg("worktree")
+            .arg("prune")
             .status();
         let _ = std::fs::remove_dir_all(&self.path);
     }
@@ -473,10 +873,12 @@ impl SubagentManager {
             return SubagentResult::failure(id, spec.description, session_id, error.to_string());
         }
 
-        let mut config = self.config.clone();
-        config.session_id = session_id.clone();
-        config.workspace_root = workspace_root.clone();
-        config.mode = spec.mode;
+        let config = subagent_config(
+            &self.config,
+            session_id.clone(),
+            workspace_root.clone(),
+            spec.mode,
+        );
 
         let runner = match AgentRunner::new(
             Arc::clone(&self.provider),
@@ -695,5 +1097,171 @@ impl SubagentManager {
             .into_iter()
             .map(TaskOutcome::from)
             .collect::<Vec<_>>())
+    }
+}
+
+fn subagent_config(
+    base: &AgentConfig,
+    session_id: String,
+    workspace_root: PathBuf,
+    mode: crate::modes::AgentMode,
+) -> AgentConfig {
+    let mut config = base.clone();
+    config.session_id = session_id;
+    config.workspace_root = workspace_root;
+    config.mode = mode;
+    config.decision_mode = watch::Sender::new(DecisionMode::Ask);
+    config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subagent_defaults_to_ask_mode_not_auto_approve_edits() {
+        let parent = AgentConfig::new(
+            "parent",
+            std::path::Path::new("."),
+            loom_models::ModelInfo::fallback("m"),
+        );
+        parent.decision_mode.send_replace(DecisionMode::AutoApproveEdits);
+
+        let child = subagent_config(
+            &parent,
+            "parent-subagent-1".into(),
+            PathBuf::from("."),
+            crate::modes::AgentMode::Build,
+        );
+        assert_eq!(*child.decision_mode.borrow(), DecisionMode::Ask);
+        assert_eq!(*parent.decision_mode.borrow(), DecisionMode::AutoApproveEdits);
+    }
+
+    #[test]
+    fn worktree_inspect_apply_and_discard_round_trip() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo =
+            std::env::temp_dir().join(format!("loom-wt-review-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init"]);
+        run_git(&["config", "user.name", "Loom Test"]);
+        run_git(&["config", "user.email", "test@loom.local"]);
+        std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "init"]);
+
+        let wt = create_worktree_sync(&repo, "review-test", true).unwrap();
+        assert!(inspect_worktree(&wt.path).unwrap().is_none());
+
+        std::fs::write(wt.path.join("file.txt"), "hello\nworld\n").unwrap();
+        let nested_rel = Path::new("nested").join("new_file.txt");
+        std::fs::create_dir_all(wt.path.join("nested")).unwrap();
+        std::fs::write(wt.path.join(&nested_rel), "fresh\n").unwrap();
+        let review = inspect_worktree(&wt.path).unwrap().expect("expected dirty worktree");
+        assert!(review.status.contains("file.txt"));
+        assert!(review.diff.contains("+world"));
+        assert_eq!(review.untracked, vec![nested_rel.clone()]);
+
+        apply_worktree_diff(&wt.path, &repo).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.join("file.txt")).unwrap(),
+            "hello\nworld\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join(&nested_rel)).unwrap(),
+            "fresh\n"
+        );
+
+        // Existing conflicting file in target_workspace must fail closed without overwriting.
+        std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
+        std::fs::write(repo.join(&nested_rel), "keep-me\n").unwrap();
+        let conflict_err = apply_worktree_diff(&wt.path, &repo).unwrap_err();
+        assert!(
+            conflict_err.to_string().contains("already exists"),
+            "unexpected conflict error: {conflict_err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("file.txt")).unwrap(),
+            "hello\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join(&nested_rel)).unwrap(),
+            "keep-me\n"
+        );
+
+        discard_worktree(&repo, &wt.path).unwrap();
+        assert!(!wt.path.exists());
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn untracked_path_validation_rejects_traversal_and_absolute() {
+        assert!(validate_untracked_rel_path(Path::new("nested/file.txt")).is_ok());
+        assert!(validate_untracked_rel_path(Path::new("")).is_err());
+        assert!(validate_untracked_rel_path(Path::new("../escape.txt")).is_err());
+        assert!(validate_untracked_rel_path(Path::new("nested/../escape.txt")).is_err());
+        assert!(validate_untracked_rel_path(Path::new("/abs/path.txt")).is_err());
+        assert!(validate_untracked_rel_path(Path::new("a\\b.txt")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_worktree_diff_rejects_symlinked_target_parent_outside_repo() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("loom-wt-symlink-{}-{unique}", std::process::id()));
+        let repo = base.join("repo");
+        let outside_dir = base.join("outside");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init"]);
+        run_git(&["config", "user.name", "Loom Test"]);
+        run_git(&["config", "user.email", "test@loom.local"]);
+        std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
+        run_git(&["add", "file.txt"]);
+        run_git(&["commit", "-m", "init"]);
+
+        std::os::unix::fs::symlink(&outside_dir, repo.join("linkdir")).unwrap();
+
+        let wt = create_worktree_sync(&repo, "symlink-test", true).unwrap();
+        std::fs::create_dir_all(wt.path.join("linkdir")).unwrap();
+        std::fs::write(wt.path.join("linkdir").join("escape.txt"), "nope\n").unwrap();
+
+        let err = apply_worktree_diff(&wt.path, &repo).unwrap_err();
+        assert!(
+            err.to_string().contains("escapes workspace"),
+            "unexpected error: {err}"
+        );
+        assert!(!outside_dir.join("escape.txt").exists());
+
+        discard_worktree(&repo, &wt.path).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

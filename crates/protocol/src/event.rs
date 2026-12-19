@@ -85,7 +85,7 @@ pub enum Event {
         call_id: String,
         ok: bool,
     },
-    /// Output tool yang dipanggil langsung dari slash command (bukan lewat model).
+    /// Output from a tool invoked directly by a slash command, outside the model turn.
     ToolOutput {
         turn_id: u64,
         call_id: String,
@@ -125,11 +125,11 @@ pub enum Event {
         turn_id: u64,
         reason: FinishReason,
     },
-    /// Hasil satu permintaan `Op::StartMcp`; bukan bagian dari turn model.
+    /// Result of one `Op::StartMcp` request; not part of a model turn.
     McpStartFinished {
         ok: bool,
     },
-    /// Hasil satu permintaan `Op::Compact`.
+    /// Result of one `Op::Compact` request.
     Compacted {
         before: usize,
         after: usize,

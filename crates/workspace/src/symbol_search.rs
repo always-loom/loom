@@ -1,4 +1,4 @@
-//! Cari deklarasi dan kemunculan identifier pada file sumber lintas repositori.
+//! Find identifier declarations and occurrences in source files across repositories.
 
 use crate::ignore::walk;
 use loom_protocol::{LoomError, Result};

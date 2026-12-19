@@ -16,5 +16,9 @@ pub fn run(builder: &CoreBuilder) -> bool {
         };
         println!("{marker} {}: {} — {}", check.name, label, check.detail);
     }
+    let workspace = std::env::current_dir().unwrap_or_default();
+    for line in crate::doctor_diag::security_diagnostics(builder.data_home(), &workspace) {
+        println!("{line}");
+    }
     !has_failures
 }

@@ -8,6 +8,8 @@ use quick_xml::{events::Event, Reader as XmlReader};
 use crate::{limits::AttachmentLimits, text, AttachmentError, Result};
 
 const MAX_DOCX_XML_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_OFFICE_UNCOMPRESSED_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_OFFICE_ZIP_ENTRIES: usize = 10_000;
 
 pub fn extract_word_text(data: &[u8], max_chars: usize) -> Result<String> {
     let mut archive = zip::ZipArchive::new(Cursor::new(data))
@@ -105,6 +107,9 @@ pub fn extract_spreadsheet_text_from_bytes(
     bytes: &[u8],
     limits: &AttachmentLimits,
 ) -> Result<String> {
+    if bytes.starts_with(b"PK") {
+        validate_zip_bounds(bytes, MAX_OFFICE_UNCOMPRESSED_BYTES, MAX_OFFICE_ZIP_ENTRIES)?;
+    }
     let mut workbook =
         open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map_err(|error| {
             AttachmentError::Invalid(format!("could not read spreadsheet: {error}"))
@@ -161,6 +166,33 @@ pub fn extract_csv_text(data: &[u8], max_chars: usize) -> Result<String> {
     Ok(text::truncate(&content, max_chars))
 }
 
+fn validate_zip_bounds(bytes: &[u8], max_uncompressed: u64, max_entries: usize) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| {
+        AttachmentError::Invalid(format!("invalid spreadsheet archive: {error}"))
+    })?;
+    let entry_count = archive.len();
+    if entry_count > max_entries {
+        return Err(AttachmentError::TooLarge {
+            size: entry_count as u64,
+            limit: max_entries as u64,
+        });
+    }
+    let mut total_uncompressed: u64 = 0;
+    for index in 0..entry_count {
+        let entry = archive.by_index_raw(index).map_err(|error| {
+            AttachmentError::Invalid(format!("invalid spreadsheet archive entry: {error}"))
+        })?;
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+        if total_uncompressed > max_uncompressed {
+            return Err(AttachmentError::TooLarge {
+                size: total_uncompressed,
+                limit: max_uncompressed,
+            });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +212,43 @@ mod tests {
             extract_csv_text(b"name,quote\nAda,\"hello, world\"\n", 100).unwrap(),
             "name\tquote\nAda\thello, world\n"
         );
+    }
+
+    #[test]
+    fn rejects_zip_bomb_spreadsheet_before_opening() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buf);
+            let options = SimpleFileOptions::default();
+            writer.start_file("xl/sheet1.xml", options).unwrap();
+            let chunk = vec![b'a'; 1024 * 1024];
+            for _ in 0..51 {
+                writer.write_all(&chunk).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let err = extract_spreadsheet_text_from_bytes(buf.get_ref(), &AttachmentLimits::default())
+            .unwrap_err();
+        assert!(matches!(err, AttachmentError::TooLarge { .. }));
+    }
+
+    #[test]
+    fn rejects_spreadsheet_zip_with_too_many_entries() {
+        use zip::write::SimpleFileOptions;
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buf);
+            let options = SimpleFileOptions::default();
+            for i in 0..5 {
+                writer.start_file(format!("e{i}.xml"), options).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let err = validate_zip_bounds(buf.get_ref(), MAX_OFFICE_UNCOMPRESSED_BYTES, 4).unwrap_err();
+        assert!(matches!(err, AttachmentError::TooLarge { .. }));
     }
 }

@@ -4,6 +4,7 @@ mod auth_cmd;
 mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
+mod doctor_diag;
 mod mcp_cmd;
 mod model_cmd;
 mod plugin_cmd;
@@ -12,6 +13,7 @@ mod resume_cmd;
 mod setup_cmd;
 mod skill_cmd;
 mod tools_cmd;
+mod trust_cmd;
 mod update_cmd;
 
 use clap::{Parser, Subcommand};
@@ -144,6 +146,14 @@ enum Command {
         #[command(subcommand)]
         command: plugin_cmd::PluginCommand,
     },
+    /// Trust the current workspace for project configuration.
+    Trust {
+        /// Show trust status and list trusted workspaces.
+        #[arg(long)]
+        status: bool,
+    },
+    /// Remove trust for the current workspace.
+    Untrust,
 }
 
 #[derive(Debug, Subcommand)]
@@ -393,6 +403,14 @@ async fn run() -> Result<ExitCode> {
             plugin_cmd::run(&builder, command)?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Trust { status }) => {
+            trust_cmd::run_trust(status)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Untrust) => {
+            trust_cmd::run_untrust()?;
+            Ok(ExitCode::SUCCESS)
+        }
         None => {
             loom_tui::run().await?;
             Ok(ExitCode::SUCCESS)
@@ -450,14 +468,8 @@ async fn run_session(
                 }
             }
             Ok(InputCommand::Tool { name, arguments }) => {
-                match output::run_tool(
-                    &session,
-                    &mut events,
-                    &name,
-                    &arguments,
-                    OutputFormat::Text,
-                )
-                .await
+                match output::run_tool(&session, &mut events, &name, &arguments, OutputFormat::Text)
+                    .await
                 {
                     Ok(outcome) if outcome.succeeded() => {}
                     Ok(_) => eprintln!("Tool invocation did not complete."),
@@ -465,9 +477,23 @@ async fn run_session(
                 }
                 continue;
             }
-            Ok(InputCommand::ShellCommand(command)) => Some(format!(
-                "Execute this exact shell command using the shell tool. Do not alter it or perform unrelated actions:\n\n{command}"
-            )),
+            Ok(InputCommand::ShellCommand(command)) => {
+                let arguments = serde_json::json!({ "command": command }).to_string();
+                match output::run_tool(
+                    &session,
+                    &mut events,
+                    "shell",
+                    &arguments,
+                    OutputFormat::Text,
+                )
+                .await
+                {
+                    Ok(outcome) if outcome.succeeded() => {}
+                    Ok(_) => eprintln!("Shell command did not complete."),
+                    Err(error) => eprintln!("{error}"),
+                }
+                continue;
+            }
             Ok(InputCommand::EmptyShellCommand) => {
                 eprintln!("Usage: !<shell command>");
                 continue;

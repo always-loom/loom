@@ -18,6 +18,12 @@ use crate::{
     spinner::Spinner,
     statusbar::{Activity, StatusBar},
     theme::Theme,
+    trust_dialog::{TrustDecision, TrustPrompt},
+    ui::{
+        composer::{self, BorderTone},
+        header::{self, HeaderInfo},
+        welcome,
+    },
 };
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -36,7 +42,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Clear, Paragraph, Wrap},
     Frame,
 };
 use std::{
@@ -135,10 +141,14 @@ pub enum AppAction {
         path: PathBuf,
         workspace: bool,
     },
+    WorkspaceTrustDecision {
+        workspace: PathBuf,
+        trusted: bool,
+    },
     Quit,
 }
 
-/// Command yang hanya ada di TUI dan tidak melewati `Core`.
+/// TUI-only commands that do not pass through `Core`.
 pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("attachments", "Review and remove draft attachments"),
     ("compact", "Summarize older conversation history"),
@@ -155,6 +165,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("fork", "Continue from a saved message in a new session"),
     ("import", "Open a session from a Loom JSON export"),
     ("export", "Export the current session to JSON"),
+    ("mode", "Cycle or set mode (build, plan, plan-only)"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
     ("mcp", "List configured MCP servers and tools"),
@@ -180,8 +191,8 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("workspace", "Switch to another workspace"),
 ];
 
-/// Nama command TUI yang harus menang atas builtin/tool/MCP/skill bernama sama.
-/// Custom command tetap di atasnya, jadi `None` bila nama itu custom.
+/// Return a TUI command when it takes precedence over a built-in, tool, MCP tool, or skill.
+/// Custom commands have higher precedence, so return `None` for their names.
 pub(crate) fn tui_command_name(input: &str, custom: &[String]) -> Option<&'static str> {
     let command = input.strip_prefix('/')?;
     let name = command.split_whitespace().next()?;
@@ -194,8 +205,8 @@ pub(crate) fn tui_command_name(input: &str, custom: &[String]) -> Option<&'stati
         .map(|(candidate, _)| *candidate)
 }
 
-/// Gabungkan invocable dari `Core` dengan command TUI. Custom command selalu
-/// menang; command TUI mengalahkan builtin/tool/MCP/skill bernama sama.
+/// Merge Core invocables with TUI commands. Custom commands take precedence;
+/// TUI commands take precedence over built-ins, tools, MCP tools, and skills.
 pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<PickerItem> {
     let mut merged: Vec<(String, String, Option<String>, bool)> = invocables
         .into_iter()
@@ -241,7 +252,7 @@ pub(crate) fn command_items(invocables: Vec<Invocable>, query: &str) -> Vec<Pick
     items
 }
 
-/// File workspace dan skill berbagi satu picker `@`.
+/// Workspace files and skills share the `@` picker.
 pub(crate) fn file_items(files: Vec<String>, skills: Vec<Invocable>) -> Vec<PickerItem> {
     let mut items: Vec<PickerItem> = files
         .into_iter()
@@ -301,6 +312,7 @@ pub struct App {
     session_picker: Option<SessionPickerState>,
     fork_picker: Option<(Vec<loom_core::ForkPoint>, dialogs::DialogState)>,
     provider_dialog: Option<ProviderDialog>,
+    trust_prompt: Option<TrustPrompt>,
     provider_request_id: u64,
     messages: Vec<ChatMessage>,
     status: StatusBar,
@@ -328,6 +340,12 @@ pub struct App {
     selection: Option<Selection>,
     selection_anchor: Option<TextPosition>,
     last_click: Option<(Instant, TextPosition, u8)>,
+    workspace_root: Option<PathBuf>,
+    git_branch: Option<String>,
+    model_name: Option<String>,
+    workspace_trusted: bool,
+    mode_label: String,
+    last_failed: bool,
     busy: bool,
     should_quit: bool,
 }
@@ -354,6 +372,7 @@ impl App {
             session_picker: None,
             fork_picker: None,
             provider_dialog: None,
+            trust_prompt: None,
             provider_request_id: 0,
             messages: Vec::new(),
             status: StatusBar::default(),
@@ -381,6 +400,12 @@ impl App {
             selection: None,
             selection_anchor: None,
             last_click: None,
+            workspace_root: None,
+            git_branch: None,
+            model_name: None,
+            workspace_trusted: true,
+            mode_label: "Build".into(),
+            last_failed: false,
             busy: false,
             should_quit: false,
         }
@@ -397,6 +422,26 @@ impl App {
     ) -> AppAction {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return AppAction::None;
+        }
+        if let Some(prompt) = self.trust_prompt.as_mut().filter(|p| p.active) {
+            let workspace = prompt.workspace.clone();
+            return match prompt.handle_key(key) {
+                Some(TrustDecision::Trust) => {
+                    self.trust_prompt = None;
+                    AppAction::WorkspaceTrustDecision {
+                        workspace,
+                        trusted: true,
+                    }
+                }
+                Some(TrustDecision::KeepUntrusted) => {
+                    self.trust_prompt = None;
+                    AppAction::WorkspaceTrustDecision {
+                        workspace,
+                        trusted: false,
+                    }
+                }
+                None => AppAction::None,
+            };
         }
         if self.provider_dialog.is_some() {
             let Some(action) = keymap::map_key(key, SubmitKey::default()) else {
@@ -1241,13 +1286,16 @@ impl App {
     }
 
     pub fn model_switched(&mut self, model: &str) {
+        self.model_name = Some(model.to_owned());
         self.push_notice(format!("Switched to model {model}."));
     }
 
     pub fn session_resumed(&mut self, model: &str, messages: Vec<Message>) {
+        self.model_name = Some(model.to_owned());
         self.messages.clear();
         self.tool_calls.clear();
         self.subagent_rows.clear();
+        self.status.set_subagent_count(0);
         self.pending_approval = None;
         self.pending_attachments.clear();
         self.pasted_files.clear();
@@ -1255,6 +1303,7 @@ impl App {
         self.fork_picker = None;
         self.selection = None;
         self.selection_anchor = None;
+        self.last_failed = false;
         self.busy = false;
         self.status.set_activity(Activity::Ready);
         self.load_history(messages);
@@ -1262,9 +1311,11 @@ impl App {
     }
 
     pub fn workspace_switched(&mut self, path: &std::path::Path) {
+        self.set_workspace_info(path, self.workspace_trusted);
         self.messages.clear();
         self.tool_calls.clear();
         self.subagent_rows.clear();
+        self.status.set_subagent_count(0);
         self.pending_approval = None;
         self.pending_question = None;
         self.pending_attachments.clear();
@@ -1272,9 +1323,71 @@ impl App {
         self.attachment_picker = None;
         self.selection = None;
         self.selection_anchor = None;
+        self.last_failed = false;
         self.busy = false;
         self.status.set_activity(Activity::Ready);
         self.push_notice(format!("Workspace: {}", path.display()));
+    }
+
+    pub fn set_workspace_info(&mut self, root: &std::path::Path, trusted: bool) {
+        self.workspace_root = Some(root.to_path_buf());
+        self.git_branch = header::read_git_branch(root);
+        self.workspace_trusted = trusted;
+    }
+
+    pub fn set_workspace_trusted(&mut self, trusted: bool) {
+        self.workspace_trusted = trusted;
+    }
+
+    pub fn set_model_name(&mut self, model: impl Into<String>) {
+        self.model_name = Some(model.into());
+    }
+
+    pub fn set_mode_label(&mut self, label: impl Into<String>) {
+        self.mode_label = label.into();
+    }
+
+    pub fn mode(&self) -> loom_core::AgentMode {
+        if self.mode_label.eq_ignore_ascii_case("plan-only") {
+            loom_core::AgentMode::PlanOnly
+        } else if self.mode_label.eq_ignore_ascii_case("plan") {
+            loom_core::AgentMode::Plan
+        } else {
+            loom_core::AgentMode::Build
+        }
+    }
+
+    pub fn apply_mode_command(&mut self, argument: &str) -> Result<String, String> {
+        let trimmed = argument.trim();
+        let next = if trimmed.is_empty() {
+            if self.mode_label.eq_ignore_ascii_case("build") {
+                "Plan"
+            } else if self.mode_label.eq_ignore_ascii_case("plan") {
+                "Plan-only"
+            } else {
+                "Build"
+            }
+        } else if trimmed.eq_ignore_ascii_case("build") {
+            "Build"
+        } else if trimmed.eq_ignore_ascii_case("plan") {
+            "Plan"
+        } else if trimmed.eq_ignore_ascii_case("plan-only") {
+            "Plan-only"
+        } else {
+            return Err("Usage: /mode [build|plan|plan-only]".into());
+        };
+        let label = next.to_owned();
+        self.set_mode_label(label.clone());
+        self.push_notice(format!("Mode: {label}"));
+        Ok(label)
+    }
+
+    pub fn set_session_cost(&mut self, cost: Option<f64>) {
+        self.status.set_cost_usd(cost);
+    }
+
+    pub fn set_mcp_count(&mut self, count: usize) {
+        self.status.set_mcp_count(count);
     }
 
     fn load_history(&mut self, messages: Vec<Message>) {
@@ -1367,6 +1480,7 @@ impl App {
 
     pub fn set_context_meter(&mut self, meter: loom_core::ContextMeter) {
         self.context_meter = Some(meter);
+        self.status.set_context_meter(Some(meter));
     }
 
     pub fn context_meter(&self) -> Option<loom_core::ContextMeter> {
@@ -1620,6 +1734,7 @@ impl App {
                 ) {
                     self.subagent_rows.remove(&id);
                 }
+                self.status.set_subagent_count(self.subagent_rows.len());
             }
             Event::ToolCallBegin { call_id, name, .. } => {
                 let message = self.messages.len();
@@ -1725,6 +1840,7 @@ impl App {
                 ));
             }
             Event::Error { message } => {
+                self.last_failed = true;
                 self.status.set_activity(Activity::Failed);
                 self.push_message(MessageRole::Error, format!("Error: {message}"));
             }
@@ -1733,9 +1849,18 @@ impl App {
                 self.pending_approval = None;
                 self.pending_question = None;
                 let activity = match reason {
-                    FinishReason::Completed => Activity::Completed,
-                    FinishReason::Interrupted => Activity::Interrupted,
-                    FinishReason::Failed => Activity::Failed,
+                    FinishReason::Completed => {
+                        self.last_failed = false;
+                        Activity::Completed
+                    }
+                    FinishReason::Interrupted => {
+                        self.last_failed = false;
+                        Activity::Interrupted
+                    }
+                    FinishReason::Failed => {
+                        self.last_failed = true;
+                        Activity::Failed
+                    }
                 };
                 self.status.set_activity(activity);
             }
@@ -1758,6 +1883,14 @@ impl App {
 
     pub fn should_quit(&self) -> bool {
         self.should_quit
+    }
+
+    pub fn set_trust_prompt(&mut self, prompt: TrustPrompt) {
+        self.trust_prompt = Some(prompt);
+    }
+
+    pub fn trust_prompt_active(&self) -> bool {
+        self.trust_prompt.as_ref().is_some_and(|p| p.active)
     }
 
     pub fn set_should_quit(&mut self) {
@@ -1796,66 +1929,101 @@ impl App {
             .split(frame.area());
         let theme = Theme::default();
 
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(" Loom ", theme.title),
-                Span::styled("terminal coding assistant", theme.muted),
-            ])),
-            areas[0],
-        );
+        let header_info = HeaderInfo {
+            workspace_name: self
+                .workspace_root
+                .as_deref()
+                .map(header::workspace_display_name)
+                .unwrap_or_else(|| ".".into()),
+            git_branch: self.git_branch.clone(),
+            mode_label: self.mode_label.clone(),
+            model_name: self.model_name.clone(),
+            trusted: self.workspace_trusted,
+        };
+        header::render_header(frame, areas[0], &header_info, &theme);
+
+        let modal_open = self.model_picker.is_some()
+            || self.directory_picker.is_some()
+            || self.fork_picker.is_some()
+            || self.session_picker.is_some()
+            || self.attachment_picker.is_some()
+            || self.permissions_picker.is_some()
+            || self.provider_dialog.is_some()
+            || self.trust_prompt_active();
+        let approval_active = self.pending_approval.is_some() || self.directory_approval.is_some();
+        let conversation_tone = if self.last_failed {
+            BorderTone::Error
+        } else if !self.workspace_trusted {
+            BorderTone::Plan
+        } else if !self.busy && !modal_open && !approval_active && !self.messages.is_empty() {
+            BorderTone::Ready
+        } else {
+            BorderTone::Unfocused
+        };
+        let composer_tone = if approval_active {
+            BorderTone::Error
+        } else if self.trust_prompt_active() || !self.mode_label.eq_ignore_ascii_case("Build") {
+            BorderTone::Plan
+        } else if self.last_failed {
+            BorderTone::Error
+        } else if self.busy || modal_open || self.pending_question.is_some() {
+            BorderTone::Unfocused
+        } else {
+            BorderTone::Focused
+        };
 
         let (transcript, activity_lines) = self.transcript(&theme);
         self.activity_lines = activity_lines;
-        let transcript_block = Block::default()
-            .title(" Conversation ")
-            .borders(Borders::ALL)
-            .border_style(theme.border);
+        let transcript_block = composer::conversation_block(conversation_tone, &theme);
         let transcript_inner = transcript_block.inner(areas[1]);
-        let transcript_lines = transcript
-            .lines
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>();
-        let transcript_map = ScreenMap::new(&transcript_lines, usize::from(transcript_inner.width));
-        self.scroll
-            .update_bounds(transcript_map.row_count(), transcript_inner.height);
-        self.transcript_area = Some(transcript_inner);
-        self.transcript_lines = transcript_lines;
-        self.transcript_map = Some(transcript_map);
-        self.transcript_scroll = usize::from(self.scroll.offset());
-        let transcript = self.highlight_selection(transcript);
-        frame.render_widget(
-            Paragraph::new(transcript)
-                .block(transcript_block)
-                .wrap(Wrap { trim: false })
-                .scroll((self.scroll.offset(), 0)),
-            areas[1],
-        );
+        if self.messages.is_empty() {
+            frame.render_widget(transcript_block, areas[1]);
+            welcome::render_welcome(
+                frame,
+                transcript_inner,
+                self.workspace_root.as_deref(),
+                &theme,
+            );
+            self.scroll.update_bounds(0, transcript_inner.height);
+            self.transcript_area = Some(transcript_inner);
+            self.transcript_lines = Vec::new();
+            self.transcript_map = Some(ScreenMap::new(&[], usize::from(transcript_inner.width)));
+            self.transcript_scroll = 0;
+        } else {
+            let transcript_lines = transcript
+                .lines
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>();
+            let transcript_map =
+                ScreenMap::new(&transcript_lines, usize::from(transcript_inner.width));
+            self.scroll
+                .update_bounds(transcript_map.row_count(), transcript_inner.height);
+            self.transcript_area = Some(transcript_inner);
+            self.transcript_lines = transcript_lines;
+            self.transcript_map = Some(transcript_map);
+            self.transcript_scroll = usize::from(self.scroll.offset());
+            let transcript = self.highlight_selection(transcript);
+            frame.render_widget(
+                Paragraph::new(transcript)
+                    .block(transcript_block)
+                    .wrap(Wrap { trim: false })
+                    .scroll((self.scroll.offset(), 0)),
+                areas[1],
+            );
+        }
 
         if let Some(picker) = &self.file_picker {
             self.render_file_picker(frame, areas[2], picker, &theme);
         } else if let Some(picker) = &self.command_picker {
             self.render_command_picker(frame, areas[2], picker, &theme);
         }
-        let input_title = if self.busy {
-            " Task ".to_owned()
-        } else {
-            format!(
-                " Task · {} submits · {} adds a line ",
-                self.submit_key,
-                self.newline_shortcut()
-            )
-        };
-        let input_title = Line::from(input_title);
-        let input_block = Block::default()
-            .title(input_title)
-            .borders(Borders::ALL)
-            .border_style(theme.border);
+        let input_block = composer::composer_block(composer_tone, &theme);
         let input_inner = input_block.inner(areas[3]);
         let input_scroll =
             self.input
@@ -1863,7 +2031,7 @@ impl App {
                 .saturating_sub(input_inner.height.saturating_sub(1) as usize) as u16;
         let input_text = if self.pending_question.is_some() {
             Text::from("Use ↑↓ and Enter to answer, or Esc to cancel.")
-        } else if self.pending_approval.is_some() || self.directory_approval.is_some() {
+        } else if approval_active {
             Text::from(Line::from(Span::styled(
                 "↑↓ select · Enter confirm · Esc deny",
                 theme.muted,
@@ -1873,23 +2041,19 @@ impl App {
         } else {
             self.render_input(&theme)
         };
-        frame.render_widget(
-            Paragraph::new(input_text)
-                .block(input_block)
-                .wrap(Wrap { trim: false })
-                .scroll((input_scroll, 0)),
+        composer::render_composer_frame(
+            frame,
             areas[3],
+            input_text,
+            input_scroll,
+            composer_tone,
+            &theme,
         );
-        let mut status = self.status.line(&theme, &self.spinner);
-        if let Some(meter) = self.context_meter {
-            status.spans.insert(
-                0,
-                Span::styled(
-                    format!("≈ {} context left │ ", meter.remaining()),
-                    theme.muted,
-                ),
-            );
-        }
+        self.status
+            .set_trust_modal_active(self.trust_prompt_active());
+        let status = self
+            .status
+            .line_for_width(usize::from(areas[4].width), &theme, &self.spinner);
         frame.render_widget(status, areas[4]);
 
         if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
@@ -2035,6 +2199,9 @@ impl App {
         }
         if let Some(dialog) = &self.provider_dialog {
             dialog.render(frame, frame.area(), &theme);
+        }
+        if let Some(prompt) = self.trust_prompt.as_ref().filter(|p| p.active) {
+            prompt.render_trust_prompt(frame);
         }
         if let Some((message, success, _)) = &self.toast {
             let area = frame.area();
@@ -2183,12 +2350,7 @@ impl App {
             }
         }
         frame.render_widget(
-            Paragraph::new(Text::from(lines)).block(
-                Block::default()
-                    .title(" Files & skills ")
-                    .borders(Borders::ALL)
-                    .border_style(theme.border),
-            ),
+            Paragraph::new(Text::from(lines)).block(composer::picker_block("Files & skills", theme)),
             area,
         );
     }
@@ -2228,12 +2390,7 @@ impl App {
             }
         }
         frame.render_widget(
-            Paragraph::new(Text::from(lines)).block(
-                Block::default()
-                    .title(" Commands ")
-                    .borders(Borders::ALL)
-                    .border_style(theme.border),
-            ),
+            Paragraph::new(Text::from(lines)).block(composer::picker_block("Commands", theme)),
             area,
         );
     }
@@ -2278,16 +2435,6 @@ impl App {
             lines.extend(body);
         }
 
-        if lines.is_empty() {
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "Type a task. {} submits. {} adds a line.",
-                    self.submit_key,
-                    self.newline_shortcut()
-                ),
-                theme.muted,
-            )));
-        }
         (Text::from(lines), activity_lines)
     }
 
@@ -3458,5 +3605,52 @@ mod tests {
         );
         assert_eq!(app.handle_key(key(KeyCode::Esc)), AppAction::None);
         assert!(!app.provider_dialog_active());
+    }
+
+    #[test]
+    fn mode_command_cycles_sets_and_updates_header() {
+        let mut app = App::new();
+        assert_eq!(app.mode_label, "Build");
+
+        // Empty argument cycles Build -> Plan -> Plan-only -> Build.
+        assert_eq!(app.apply_mode_command(""), Ok("Plan".into()));
+        assert_eq!(app.mode_label, "Plan");
+        assert_eq!(app.apply_mode_command("   "), Ok("Plan-only".into()));
+        assert_eq!(app.mode_label, "Plan-only");
+        assert_eq!(app.apply_mode_command(""), Ok("Build".into()));
+        assert_eq!(app.mode_label, "Build");
+
+        // Explicit arguments (case-insensitive).
+        assert_eq!(app.apply_mode_command("PLAN"), Ok("Plan".into()));
+        assert_eq!(app.mode_label, "Plan");
+        assert_eq!(app.apply_mode_command("Plan-only"), Ok("Plan-only".into()));
+        assert_eq!(app.mode_label, "Plan-only");
+        assert_eq!(app.apply_mode_command("build"), Ok("Build".into()));
+        assert_eq!(app.mode_label, "Build");
+
+        // Invalid argument returns error without changing mode.
+        assert_eq!(
+            app.apply_mode_command("invalid"),
+            Err("Usage: /mode [build|plan|plan-only]".into())
+        );
+        assert_eq!(app.mode_label, "Build");
+
+        // Rendered header reflects updated badge immediately.
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        let header_text =
+            |app: &mut App, terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            let buf = terminal.backend().buffer();
+            (0..buf.area.width)
+                .map(|x| buf[(x, 0)].symbol())
+                .collect::<String>()
+        };
+
+        assert!(header_text(&mut app, &mut terminal).contains("Build"));
+        assert_eq!(app.apply_mode_command("plan"), Ok("Plan".into()));
+        assert!(header_text(&mut app, &mut terminal).contains("Plan"));
+        assert_eq!(app.apply_mode_command("plan-only"), Ok("Plan-only".into()));
+        assert!(header_text(&mut app, &mut terminal).contains("Plan-only"));
     }
 }

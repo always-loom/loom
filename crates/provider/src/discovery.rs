@@ -1,24 +1,25 @@
-//! Deteksi daftar model dari endpoint provider.
+//! Discover models from a provider endpoint.
 //!
-//! Modul ini menormalkan base URL chat per protokol, membangun URL daftar
-//! model, dan mem-parsing responsnya. Hanya satu halaman yang diminta
-//! (`limit`/`pageSize` 1000); paginasi tidak diikuti karena katalog provider
-//! saat ini muat dalam satu halaman.
+//! This module normalizes the chat base URL for each protocol, builds the
+//! model-list URL, and parses its response. Only one page is requested
+//! (`limit`/`pageSize` 1000); pagination is not followed because provider
+//! catalogs currently fit on one page.
 
 use crate::http::require_success;
 use crate::map_reqwest_error;
 use loom_protocol::{LoomError, Result};
 use reqwest::Url;
 use serde_json::Value;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-/// Batas waktu total permintaan daftar model.
+/// Total timeout for a model-list request.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
-/// Batas halaman paginasi agar endpoint rusak tidak berputar tanpa henti.
+/// Pagination page limit to prevent a broken endpoint from looping forever.
 const MAX_DISCOVERY_PAGES: usize = 10;
 
-/// Metadata model yang terdeteksi dari endpoint provider.
+/// Model metadata discovered from a provider endpoint.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiscoveredModel {
     pub id: String,
@@ -29,7 +30,7 @@ pub struct DiscoveredModel {
     pub supports_tools: Option<bool>,
 }
 
-/// Protokol daftar model yang didukung.
+/// Supported model-list protocols.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flavor {
     OpenAi,
@@ -49,7 +50,7 @@ impl Flavor {
     }
 }
 
-/// Base URL chat bawaan untuk setiap protokol.
+/// Default chat base URL for each protocol.
 pub fn default_chat_root(flavor: Flavor) -> &'static str {
     match flavor {
         Flavor::OpenAi => "https://api.openai.com/v1",
@@ -59,13 +60,60 @@ pub fn default_chat_root(flavor: Flavor) -> &'static str {
     }
 }
 
-/// Menormalkan endpoint pengguna menjadi base URL chat yang disimpan sebagai
-/// `base_url`. `None` berarti endpoint bawaan dipakai.
+/// Allowlisted environment variable prefixes for provider credentials.
+const ALLOWED_KEY_ENV_PREFIXES: &[&str] = &[
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GEMINI_",
+    "GOOGLE_",
+    "LOOM_",
+    "OLLAMA_",
+    "MISTRAL_",
+    "GROQ_",
+    "DEEPSEEK_",
+    "OPENROUTER_",
+    "XAI_",
+    "COHERE_",
+    "TOGETHER_",
+    "FIREWORKS_",
+    "AZURE_OPENAI_",
+];
+
+/// Validate that a provider credential environment variable name uses an
+/// allowlisted provider prefix and ends with `_KEY` or `_TOKEN`.
+pub fn validate_key_env(name: &str) -> Result<()> {
+    let trimmed = name.trim();
+    let valid_chars = !trimmed.is_empty()
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_');
+    let allowed_prefix = ALLOWED_KEY_ENV_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix));
+    let allowed_suffix = trimmed.ends_with("_KEY") || trimmed.ends_with("_TOKEN");
+    if !valid_chars || !allowed_prefix || !allowed_suffix {
+        return Err(LoomError::Config(format!(
+            "invalid credential environment variable '{name}': must use an allowlisted provider prefix and end with _KEY or _TOKEN"
+        )));
+    }
+    Ok(())
+}
+
+/// Normalize a user endpoint to the chat base URL stored as `base_url`.
+/// `None` means the default endpoint is used.
 pub fn chat_root(flavor: Flavor, endpoint: Option<&str>) -> Result<Option<String>> {
+    chat_root_inner(flavor, endpoint, false)
+}
+
+fn chat_root_inner(
+    flavor: Flavor,
+    endpoint: Option<&str>,
+    allow_loopback: bool,
+) -> Result<Option<String>> {
     let Some(endpoint) = endpoint.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let url = validate_endpoint(endpoint)?;
+    let url = validate_endpoint_with_loopback(endpoint, allow_loopback)?;
     let trimmed = endpoint.trim_end_matches('/');
     let root = match flavor {
         Flavor::OpenAi | Flavor::Gemini => openai_root(trimmed, &url),
@@ -85,11 +133,19 @@ pub fn chat_root(flavor: Flavor, endpoint: Option<&str>) -> Result<Option<String
     Ok(Some(root))
 }
 
-/// URL daftar model untuk base URL chat (atau bawaan bila `None`).
+/// Model-list URL for the chat base URL, or the default when `None`.
 pub fn models_url(flavor: Flavor, chat_root: Option<&str>) -> Result<String> {
+    models_url_inner(flavor, chat_root, false)
+}
+
+fn models_url_inner(
+    flavor: Flavor,
+    chat_root: Option<&str>,
+    allow_loopback: bool,
+) -> Result<String> {
     let root = chat_root.map(|root| root.trim_end_matches('/'));
     if let Some(root) = root {
-        validate_endpoint(root)?;
+        validate_endpoint_with_loopback(root, allow_loopback)?;
     }
     Ok(match flavor {
         Flavor::OpenAi => format!("{}/models", root.unwrap_or(default_chat_root(flavor))),
@@ -108,7 +164,7 @@ pub fn models_url(flavor: Flavor, chat_root: Option<&str>) -> Result<String> {
     })
 }
 
-/// Header autentikasi untuk permintaan daftar model; kosong bila tanpa key.
+/// Authentication header for a model-list request; empty when no key is set.
 pub fn auth_headers(
     flavor: Flavor,
     chat_root: Option<&str>,
@@ -129,13 +185,13 @@ pub fn auth_headers(
     }
 }
 
-/// Mem-parsing body daftar model dan menyaring model non-chat.
+/// Parse the model-list body and filter out non-chat models.
 pub fn parse_models(flavor: Flavor, body: &str) -> Result<Vec<String>> {
     let (models, _) = parse_model_page(flavor, body)?;
     Ok(models.into_iter().map(|model| model.id).collect())
 }
 
-/// Mem-parsing satu halaman daftar model beserta metadata dan kursor halaman berikutnya.
+/// Parse one model-list page with metadata and the next-page cursor.
 pub fn parse_model_page(
     flavor: Flavor,
     body: &str,
@@ -234,7 +290,7 @@ pub fn parse_model_page(
     Ok((unique, next_cursor))
 }
 
-/// Meminta daftar model dari endpoint provider.
+/// Request the model list from a provider endpoint.
 pub async fn discover_models(
     flavor: Flavor,
     endpoint: Option<&str>,
@@ -247,16 +303,26 @@ pub async fn discover_models(
         .collect())
 }
 
-/// Meminta daftar model beserta metadata dan mengikuti paginasi bila tersedia.
+/// Request the model list with metadata and follow pagination when available.
 pub async fn discover_model_details(
     flavor: Flavor,
     endpoint: Option<&str>,
     key: Option<&str>,
 ) -> Result<Vec<DiscoveredModel>> {
-    let root = chat_root(flavor, endpoint)?;
-    let base_url = models_url(flavor, root.as_deref())?;
+    discover_model_details_inner(flavor, endpoint, key, false).await
+}
+
+async fn discover_model_details_inner(
+    flavor: Flavor,
+    endpoint: Option<&str>,
+    key: Option<&str>,
+    allow_loopback: bool,
+) -> Result<Vec<DiscoveredModel>> {
+    let root = chat_root_inner(flavor, endpoint, allow_loopback)?;
+    let base_url = models_url_inner(flavor, root.as_deref(), allow_loopback)?;
     let client = reqwest::Client::builder()
         .timeout(DISCOVERY_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(map_reqwest_error)?;
     let headers = auth_headers(flavor, root.as_deref(), key);
@@ -364,14 +430,19 @@ fn parse_openai_item(id: &str, item: &Value) -> DiscoveredModel {
     }
 }
 
+#[cfg(test)]
 fn validate_endpoint(endpoint: &str) -> Result<Url> {
+    validate_endpoint_with_loopback(endpoint, false)
+}
+
+fn validate_endpoint_with_loopback(endpoint: &str, _allow_loopback: bool) -> Result<Url> {
     let invalid = || {
         LoomError::Config(format!(
             "invalid endpoint '{endpoint}': expected an http(s) URL such as https://api.example.com/v1"
         ))
     };
     let url = Url::parse(endpoint).map_err(|_| invalid())?;
-    // `Url` menormalkan `https:///v1` menjadi host `v1`; tolak authority kosong.
+    // `Url` normalizes `https:///v1` to host `v1`; reject an empty authority.
     let authority_present = endpoint
         .split_once("://")
         .is_some_and(|(_, rest)| !rest.is_empty() && !rest.starts_with('/'));
@@ -383,7 +454,48 @@ fn validate_endpoint(endpoint: &str) -> Result<Url> {
     {
         return Err(invalid());
     }
+    let host = url.host_str().unwrap_or_default();
+    let trimmed_host = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host)
+        .trim_end_matches('.');
+    let reject_ip = |ip: IpAddr| -> Result<()> {
+        if is_blocked_ip(ip) {
+            return Err(LoomError::Config(format!(
+                "blocked endpoint address '{ip}': link-local, unspecified, multicast, and broadcast addresses are not allowed"
+            )));
+        }
+        Ok(())
+    };
+    if let Ok(ip) = trimmed_host.parse::<IpAddr>() {
+        reject_ip(ip)?;
+    } else if let Some(port) = url.port_or_known_default() {
+        if let Ok(addrs) = (trimmed_host, port).to_socket_addrs() {
+            for addr in addrs {
+                reject_ip(addr.ip())?;
+            }
+        }
+    }
     Ok(url)
+}
+
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(IpAddr::V4(mapped));
+            }
+            v6.is_unspecified() || v6.is_multicast() || v6.is_unicast_link_local()
+        }
+    }
 }
 
 fn openai_root(trimmed: &str, url: &Url) -> String {
@@ -461,8 +573,8 @@ mod tests {
     #[test]
     fn chat_root_adds_v1_for_ollama_and_gemini_custom_endpoints() {
         assert_eq!(
-            chat_root(Flavor::Ollama, Some("http://192.168.1.5:11434")).unwrap(),
-            Some("http://192.168.1.5:11434/v1".into())
+            chat_root(Flavor::Ollama, Some("http://ollama.example:11434")).unwrap(),
+            Some("http://ollama.example:11434/v1".into())
         );
         assert_eq!(chat_root(Flavor::Ollama, None).unwrap(), None);
         assert_eq!(
@@ -487,17 +599,59 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
         );
         assert_eq!(
-            models_url(Flavor::Ollama, Some("http://localhost:11434/v1")).unwrap(),
-            "http://localhost:11434/api/tags"
+            models_url(Flavor::Ollama, Some("http://ollama.example:11434/v1")).unwrap(),
+            "http://ollama.example:11434/api/tags"
         );
         assert_eq!(
             models_url(Flavor::Ollama, None).unwrap(),
             "http://localhost:11434/api/tags"
         );
         assert_eq!(
-            models_url(Flavor::OpenAi, Some("http://127.0.0.1:8080/v1/")).unwrap(),
-            "http://127.0.0.1:8080/v1/models"
+            models_url(Flavor::OpenAi, Some("http://openai.example:8080/v1/")).unwrap(),
+            "http://openai.example:8080/v1/models"
         );
+    }
+
+    #[test]
+    fn validate_endpoint_blocks_ssrf_addresses() {
+        for blocked in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://0.0.0.0:8080/v1",
+            "http://[::]/v1",
+            "http://[fe80::1]/v1",
+            "http://[::ffff:169.254.169.254]/v1",
+        ] {
+            assert!(
+                validate_endpoint(blocked).is_err(),
+                "expected blocked endpoint: {blocked}"
+            );
+        }
+        for allowed in [
+            "http://localhost:11434",
+            "http://127.0.0.1:11434",
+            "http://10.0.0.2:11434",
+            "http://192.168.1.10:8080",
+            "http://172.16.0.1/v1",
+            "http://[::1]:8080/v1",
+            "http://[fc00::1]/v1",
+            "http://[fd00::1]/v1",
+            "http://[::ffff:127.0.0.1]:8080/v1",
+        ] {
+            assert!(
+                validate_endpoint(allowed).is_ok(),
+                "expected allowed endpoint: {allowed}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_key_env_allows_only_provider_keys() {
+        assert!(validate_key_env("OPENAI_API_KEY").is_ok());
+        assert!(validate_key_env("ANTHROPIC_TOKEN").is_ok());
+        assert!(validate_key_env("AZURE_OPENAI_API_KEY").is_ok());
+        assert!(validate_key_env("AWS_SECRET_ACCESS_KEY").is_err());
+        assert!(validate_key_env("PATH").is_err());
+        assert!(validate_key_env("OPENAI_BASE_URL").is_err());
     }
 
     #[test]
@@ -603,9 +757,12 @@ mod tests {
         });
 
         let endpoint = format!("http://127.0.0.1:{port}/v1");
-        let models = discover_models(Flavor::OpenAi, Some(&endpoint), Some("test-key"))
+        let models = discover_model_details_inner(Flavor::OpenAi, Some(&endpoint), Some("test-key"), true)
             .await
-            .unwrap();
+            .unwrap()
+            .into_iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>();
         let request = server.join().unwrap();
 
         assert_eq!(models, ["tiny-model"]);
@@ -689,9 +846,12 @@ mod tests {
         });
 
         let endpoint = format!("http://127.0.0.1:{port}");
-        let models = discover_models(Flavor::Anthropic, Some(&endpoint), Some("ant-key"))
+        let models = discover_model_details_inner(Flavor::Anthropic, Some(&endpoint), Some("ant-key"), true)
             .await
-            .unwrap();
+            .unwrap()
+            .into_iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>();
         let paths = server.join().unwrap();
 
         assert_eq!(models, ["claude-1", "claude-2"]);

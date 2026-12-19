@@ -1,4 +1,4 @@
-//! Navigasi daftar direktori. Core memuat metadata direktori yang dipilih.
+//! Directory list navigation. Core loads metadata for the selected directory.
 
 use crate::{
     dialogs::{DialogAction, DialogState},

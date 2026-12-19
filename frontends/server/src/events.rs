@@ -1,6 +1,6 @@
 //! Bridge JSON messages to a single runtime session.
 use axum::extract::ws::{Message, WebSocket};
-use loom_core::{AddProviderRequest, Core, Credential, Preset};
+use loom_core::Core;
 use loom_protocol::{
     event::Event,
     op::{Approval, Op, UserInput},
@@ -26,6 +26,7 @@ enum ClientOp {
     SwitchModel {
         model: String,
     },
+    #[allow(dead_code)]
     AddProvider {
         preset: String,
         endpoint: Option<String>,
@@ -42,11 +43,20 @@ enum ClientOp {
 enum ControlEvent {
     Models { models: Vec<String> },
     ModelSwitched { model: String },
-    ProviderAdded { provider: String, model: String },
+}
+
+const ADD_PROVIDER_DISABLED: &str =
+    "dynamic provider creation is disabled on remote WebSocket; configure providers locally";
+
+fn rejected_client_op(op: &ClientOp) -> Option<&'static str> {
+    match op {
+        ClientOp::AddProvider { .. } => Some(ADD_PROVIDER_DISABLED),
+        _ => None,
+    }
 }
 
 pub async fn bridge(mut socket: WebSocket, core: Arc<RwLock<Core>>, stop: CancellationToken) {
-    let Ok(mut session) = core.read().await.new_session(None).await else {
+    let Ok(mut session) = core.read().await.new_plan_only_session().await else {
         send_error(&mut socket, "session unavailable").await;
         return;
     };
@@ -61,115 +71,65 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<RwLock<Core>>, stop: Cancel
             _ = &mut idle => break,
             incoming = socket.recv() => {
                 let op = match incoming {
-                    Some(Ok(Message::Text(raw))) => match serde_json::from_str(&raw) {
-                        Ok(ClientOp::UserInput { text }) if !active && !text.trim().is_empty() => {
-                            active = true;
-                            Op::UserInput(UserInput::text(text))
-                        }
-                        Ok(ClientOp::Interrupt) => Op::Interrupt,
-                        Ok(ClientOp::ApprovalDecision { call_id, decision: Approval::AllowForSession | Approval::TrustPath }) => {
-                            Op::ApprovalDecision { call_id, decision: Approval::Allow }
-                        }
-                        Ok(ClientOp::ApprovalDecision { call_id, decision }) => Op::ApprovalDecision { call_id, decision },
-                        Ok(ClientOp::Compact) if !active => Op::Compact,
-                        Ok(ClientOp::ListModels) => {
-                            let models = core.read().await.available_models();
-                            if !send(&mut socket, &ControlEvent::Models { models }).await {
-                                break;
+                    Some(Ok(Message::Text(raw))) => {
+                        idle.as_mut()
+                            .reset(tokio::time::Instant::now() + Duration::from_secs(1800));
+                        match serde_json::from_str(&raw) {
+                            Ok(ClientOp::UserInput { text }) if !active && !text.trim().is_empty() => {
+                                active = true;
+                                Op::UserInput(UserInput::text(text))
                             }
-                            continue;
-                        }
-                        Ok(ClientOp::SwitchModel { model }) if !active => {
-                            let session_id = session.session_id().to_owned();
-                            let switched = core.read().await.session_with_model(&session_id, &model).await;
-                            match switched {
-                                Ok(new_session) => {
-                                    let _ = timeout(Duration::from_secs(5), handle.submit(Op::Shutdown)).await;
-                                    session = new_session;
-                                    handle = session.handle().clone();
-                                    events = handle.subscribe();
-                                    if !send(&mut socket, &ControlEvent::ModelSwitched { model }).await {
-                                        break;
-                                    }
-                                }
-                                Err(error) => {
-                                    if !send_error(&mut socket, &error.to_string()).await {
-                                        break;
-                                    }
-                                }
+                            Ok(ClientOp::Interrupt) => Op::Interrupt,
+                            Ok(ClientOp::ApprovalDecision { call_id, decision: Approval::AllowForSession | Approval::TrustPath }) => {
+                                Op::ApprovalDecision { call_id, decision: Approval::Allow }
                             }
-                            continue;
-                        }
-                        Ok(ClientOp::AddProvider {
-                            preset,
-                            endpoint,
-                            id,
-                            key,
-                            key_env,
-                            model,
-                        }) if !active => {
-                            let parsed_preset = match Preset::parse(&preset) {
-                                Ok(preset) => preset,
-                                Err(error) => {
-                                    if !send_error(&mut socket, &error.to_string()).await {
-                                        break;
-                                    }
-                                    continue;
+                            Ok(ClientOp::ApprovalDecision { call_id, decision }) => Op::ApprovalDecision { call_id, decision },
+                            Ok(ClientOp::Compact) if !active => Op::Compact,
+                            Ok(ClientOp::ListModels) => {
+                                let models = core.read().await.available_models();
+                                if !send(&mut socket, &ControlEvent::Models { models }).await {
+                                    break;
                                 }
-                            };
-                            let credential = if let Some(var) = key_env {
-                                Credential::Env(var)
-                            } else if let Some(key) = key {
-                                Credential::Key(key)
-                            } else {
-                                Credential::Existing
-                            };
-                            let request = AddProviderRequest {
-                                preset: parsed_preset,
-                                endpoint,
-                                id,
-                                credential,
-                            };
-                            let added = core.write().await.add_provider(&request, &model);
-                            match added {
-                                Ok(outcome) => {
-                                    let session_id = session.session_id().to_owned();
-                                    if let Ok(new_session) =
-                                        core.read().await.session_with_model(&session_id, &model).await
-                                    {
+                                continue;
+                            }
+                            Ok(ClientOp::SwitchModel { model }) if !active => {
+                                let session_id = session.session_id().to_owned();
+                                let switched = core.read().await.session_with_model(&session_id, &model).await;
+                                match switched {
+                                    Ok(new_session) => {
                                         let _ = timeout(Duration::from_secs(5), handle.submit(Op::Shutdown)).await;
                                         session = new_session;
                                         handle = session.handle().clone();
                                         events = handle.subscribe();
+                                        if !send(&mut socket, &ControlEvent::ModelSwitched { model }).await {
+                                            break;
+                                        }
                                     }
-                                    if !send(
-                                        &mut socket,
-                                        &ControlEvent::ProviderAdded {
-                                            provider: outcome.provider_id,
-                                            model,
-                                        },
-                                    )
-                                    .await
-                                    {
+                                    Err(error) => {
+                                        if !send_error(&mut socket, &error.to_string()).await {
+                                            break;
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            Ok(op @ ClientOp::AddProvider { .. }) => {
+                                if let Some(message) = rejected_client_op(&op) {
+                                    if !send_error(&mut socket, message).await {
                                         break;
                                     }
                                 }
-                                Err(error) => {
-                                    if !send_error(&mut socket, &error.to_string()).await {
-                                        break;
-                                    }
+                                continue;
+                            }
+                            Ok(ClientOp::Shutdown) => break,
+                            _ => {
+                                if !send_error(&mut socket, "invalid operation or a turn is already active").await {
+                                    break;
                                 }
+                                continue;
                             }
-                            continue;
                         }
-                        Ok(ClientOp::Shutdown) => break,
-                        _ => {
-                            if !send_error(&mut socket, "invalid operation or a turn is already active").await {
-                                break;
-                            }
-                            continue;
-                        }
-                    },
+                    }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     _ => break,
                 };
@@ -193,8 +153,6 @@ pub async fn bridge(mut socket: WebSocket, core: Arc<RwLock<Core>>, stop: Cancel
                 }
             }
         }
-        idle.as_mut()
-            .reset(tokio::time::Instant::now() + Duration::from_secs(1800));
     }
     // Dropping the handle also closes the runtime channel when the client disconnects.
     let _ = timeout(Duration::from_secs(5), handle.submit(Op::Shutdown)).await;
@@ -243,9 +201,10 @@ mod tests {
         assert!(
             serde_json::from_str::<ClientOp>(r#"{"type":"switch_model","model":"gpt-4o"}"#).is_ok()
         );
-        assert!(serde_json::from_str::<ClientOp>(
-            r#"{"type":"add_provider","preset":"ollama","model":"llama3.2"}"#
+        let add: ClientOp = serde_json::from_str(
+            r#"{"type":"add_provider","preset":"ollama","model":"llama3.2"}"#,
         )
-        .is_ok());
+        .unwrap();
+        assert_eq!(rejected_client_op(&add), Some(ADD_PROVIDER_DISABLED));
     }
 }

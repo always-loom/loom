@@ -5,6 +5,12 @@ Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Perbaikan terbaru
 
+- Input bahasa alami tetap diputuskan model berdasarkan tujuan dan konteks; tidak ada routing
+  berdasarkan kata kunci. Hanya sintaks eksplisit `!<command>` dan `/tool` yang memanggil tool tanpa
+  model. Prompt meminta pemilihan tool proaktif berdasarkan schema, rangkaian tool untuk tugas
+  multi-langkah, dan verifikasi hasil. Tes routing prompt, fmt, serta Clippy lulus; tes workspace
+  belum selesai. `.bin/loom` masih binary lama.
+  Rebuild binary lokal juga dihentikan setelah linker menunggu tanpa progres; `.bin/loom` masih binary lama.
 - Prompt agent kini mewajibkan aksi workspace memakai tool yang sesuai, verifikasi file sebelum menyebut lokasinya,
   dan pelaporan hasil perintah. Loop tool yang mengulang input identik ditekan; pengulangan berulang menghentikan
   giliran dengan error eksplisit. Tes regresi `df -h` ter-sandbox selesai dan menghasilkan keluaran.

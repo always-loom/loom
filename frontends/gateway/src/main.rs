@@ -1,7 +1,7 @@
 //! Telegram and Discord gateway with allowlists and a Plan session per request.
 mod transport;
 
-use loom_core::{AddProviderRequest, Core, CoreBuilder, Credential, Preset};
+use loom_core::{Core, CoreBuilder};
 use loom_protocol::{
     event::{Event, FinishReason},
     op::{Op, UserInput},
@@ -11,6 +11,15 @@ use transport::Transport;
 
 const FAILED: &str = "Loom could not complete the request.";
 const MAX_REPLY: usize = 16_000;
+const MAX_PENDING_MESSAGES: usize = 32;
+
+fn push_bounded(queued: &mut VecDeque<String>, message: String, limit: usize) -> bool {
+    if queued.len() >= limit {
+        return false;
+    }
+    queued.push_back(message);
+    true
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -47,7 +56,9 @@ async fn run(mut transport: Transport, core: &mut Core) -> Result<(), transport:
         }
         match transport.poll().await {
             Ok(prompts) => {
-                queued.extend(prompts.into_iter().filter(|text| !is_answer_command(text)));
+                for text in prompts.into_iter().filter(|text| !is_answer_command(text)) {
+                    let _ = push_bounded(&mut queued, text, MAX_PENDING_MESSAGES);
+                }
                 transport.wait_next_poll().await;
             }
             Err(error) => {
@@ -178,14 +189,20 @@ async fn gateway_question(
         match transport.poll().await {
             Ok(messages) => {
                 let mut response = None;
+                let mut dropped = false;
                 for message in messages {
                     if is_answer_command(&message) {
                         if response.is_none() {
                             response = question_response(&message, id, options, allow_custom);
                         }
-                    } else {
-                        queued.push_back(message);
+                    } else if !push_bounded(queued, message, MAX_PENDING_MESSAGES) {
+                        dropped = true;
                     }
+                }
+                if dropped {
+                    let _ = transport
+                        .reply("Too many pending messages; excess messages were dropped.")
+                        .await;
                 }
                 if let Some(answer) = response {
                     return answer;
@@ -202,13 +219,10 @@ enum GatewayCommand<'a> {
     ListModels,
     SwitchModel(&'a str),
     ListProviders,
-    AddProvider {
-        preset: Preset,
-        model: &'a str,
-        endpoint: Option<String>,
-        credential: Credential,
-    },
 }
+
+const ADD_PROVIDER_DISABLED: &str =
+    "Dynamic provider creation is disabled on the gateway; configure providers locally.";
 
 fn parse_gateway_command(command: &str) -> Option<Result<GatewayCommand<'_>, String>> {
     if command == "/compact" {
@@ -226,29 +240,8 @@ fn parse_gateway_command(command: &str) -> Option<Result<GatewayCommand<'_>, Str
     if command == "/provider" || command == "/provider list" {
         return Some(Ok(GatewayCommand::ListProviders));
     }
-    if let Some(rest) = command.strip_prefix("/provider add ").map(str::trim) {
-        let parts: Vec<&str> = rest.split_whitespace().collect();
-        if parts.len() < 2 {
-            return Some(Err(
-                "Usage: /provider add <preset> <model> [endpoint] [key_env]".into(),
-            ));
-        }
-        let preset = match Preset::parse(parts[0]) {
-            Ok(preset) => preset,
-            Err(error) => return Some(Err(format!("Invalid preset: {error}"))),
-        };
-        let model = parts[1];
-        let endpoint = parts.get(2).map(|value| (*value).to_owned());
-        let credential = match parts.get(3) {
-            Some(var) => Credential::Env((*var).to_owned()),
-            None => Credential::Existing,
-        };
-        return Some(Ok(GatewayCommand::AddProvider {
-            preset,
-            model,
-            endpoint,
-            credential,
-        }));
+    if command == "/provider add" || command.starts_with("/provider add ") {
+        return Some(Err(ADD_PROVIDER_DISABLED.into()));
     }
     None
 }
@@ -288,26 +281,6 @@ fn handle_gateway_command(core: &mut Core, command: &str) -> Option<String> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
-            }
-        }
-        GatewayCommand::AddProvider {
-            preset,
-            model,
-            endpoint,
-            credential,
-        } => {
-            let request = AddProviderRequest {
-                preset,
-                endpoint,
-                id: None,
-                credential,
-            };
-            match core.add_provider(&request, model) {
-                Ok(outcome) => format!(
-                    "Configured provider '{}' with model '{}'.",
-                    outcome.provider_id, outcome.model
-                ),
-                Err(error) => format!("Failed to add provider: {error}"),
             }
         }
     })
@@ -358,14 +331,27 @@ mod tests {
             parse_gateway_command("/provider list"),
             Some(Ok(GatewayCommand::ListProviders))
         ));
-        assert!(matches!(
-            parse_gateway_command("/provider add custom-anthropic claude-sonnet-4-5 https://proxy.example ANTHROPIC_KEY"),
-            Some(Ok(GatewayCommand::AddProvider {
-                preset: Preset::CustomAnthropic,
-                model: "claude-sonnet-4-5",
-                ..
-            }))
-        ));
+        assert_eq!(
+            parse_gateway_command("/provider add custom-anthropic claude-sonnet-4-5 https://proxy.example ANTHROPIC_KEY")
+                .and_then(Result::err),
+            Some(ADD_PROVIDER_DISABLED.into())
+        );
+        assert_eq!(
+            parse_gateway_command("/provider add").and_then(Result::err),
+            Some(ADD_PROVIDER_DISABLED.into())
+        );
         assert!(parse_gateway_command("hello").is_none());
+    }
+
+    #[test]
+    fn push_bounded_rejects_excess_pending_messages() {
+        let mut queued = VecDeque::new();
+        for i in 0..MAX_PENDING_MESSAGES {
+            assert!(push_bounded(&mut queued, format!("msg-{i}"), MAX_PENDING_MESSAGES));
+        }
+        assert_eq!(queued.len(), MAX_PENDING_MESSAGES);
+        assert!(!push_bounded(&mut queued, "overflow".into(), MAX_PENDING_MESSAGES));
+        assert_eq!(queued.len(), MAX_PENDING_MESSAGES);
+        assert_eq!(queued.front().map(String::as_str), Some("msg-0"));
     }
 }

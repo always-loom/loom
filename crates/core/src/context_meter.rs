@@ -1,4 +1,4 @@
-//! Estimasi konteks draf tanpa membuka isi lampiran.
+//! Estimate draft context without opening attachment contents.
 
 use super::{session_error, Core, CoreSession};
 use loom_models::{estimate_prompt_tokens, estimate_tokens};

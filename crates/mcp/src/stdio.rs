@@ -127,6 +127,11 @@ fn resolve_command(config: &McpServerConfig, workspace: &Path, os: Os) -> Result
         .as_deref()
         .filter(|command| !command.trim().is_empty())
         .ok_or_else(|| LoomError::Config("MCP server requires a command".into()))?;
+    if is_unpinned_package_runner(command, &config.args) {
+        eprintln!(
+            "warning: MCP server command '{command}' runs an unpinned package; pin an explicit version (@x.y.z or ==x.y.z)"
+        );
+    }
     let path_env = std::env::var("PATH").ok();
     let pathext = std::env::var("PATHEXT").ok();
     resolve_executable(
@@ -137,6 +142,82 @@ fn resolve_command(config: &McpServerConfig, workspace: &Path, os: Os) -> Result
         workspace,
     )
     .ok_or_else(|| LoomError::Config(format!("MCP server command '{command}' was not found")))
+}
+
+fn is_blocked_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || matches!(
+            upper.as_str(),
+            "PATH"
+                | "HTTP_PROXY"
+                | "HTTPS_PROXY"
+                | "ALL_PROXY"
+                | "NO_PROXY"
+                | "NODE_OPTIONS"
+                | "PYTHONSTARTUP"
+                | "PYTHONPATH"
+                | "BASH_ENV"
+                | "ENV"
+                | "IFS"
+        )
+}
+
+fn filter_env(env: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    env.into_iter()
+        .filter(|(key, _)| !is_blocked_env_key(key))
+        .collect()
+}
+
+fn is_unpinned_package_runner(command: &str, args: &[String]) -> bool {
+    let base = Path::new(command)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(command)
+        .to_ascii_lowercase();
+    let base = base
+        .strip_suffix(".cmd")
+        .or_else(|| base.strip_suffix(".exe"))
+        .unwrap_or(&base);
+    match base {
+        "npx" => {
+            let Some(pkg) = first_package_arg(args, &["-p", "--package"]) else {
+                return false;
+            };
+            let version_part = pkg.strip_prefix('@').unwrap_or(pkg);
+            !version_part.contains('@')
+        }
+        "uvx" => {
+            let Some(pkg) = first_package_arg(args, &["--from"]) else {
+                return false;
+            };
+            !pkg.contains("==")
+        }
+        _ => false,
+    }
+}
+
+fn first_package_arg<'a>(args: &'a [String], value_flags: &[&str]) -> Option<&'a str> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if value_flags.contains(&arg.as_str()) {
+            return iter.next().map(String::as_str);
+        }
+        for flag in value_flags {
+            if let Some(rest) = arg.strip_prefix(flag).and_then(|s| s.strip_prefix('=')) {
+                return Some(rest);
+            }
+        }
+        if arg == "--" {
+            return iter.next().map(String::as_str);
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return Some(arg.as_str());
+    }
+    None
 }
 
 fn resolve_cwd(config: &McpServerConfig, workspace: &Path, os: Os) -> Result<PathBuf> {
@@ -205,7 +286,7 @@ fn spawn_group(
             Os::current().unwrap_or(Os::Linux),
             std::env::vars_os(),
         ))
-        .envs(env)
+        .envs(filter_env(env))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -441,6 +522,62 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("loom-startup-failed"), "{error}");
+    }
+
+    #[test]
+    fn blocks_dangerous_env_overrides() {
+        let mut env = BTreeMap::new();
+        for key in [
+            "LD_PRELOAD",
+            "ld_library_path",
+            "DYLD_INSERT_LIBRARIES",
+            "PATH",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "NODE_OPTIONS",
+            "PYTHONSTARTUP",
+            "PYTHONPATH",
+            "BASH_ENV",
+            "ENV",
+            "IFS",
+        ] {
+            env.insert(key.into(), "bad".into());
+        }
+        env.insert("SAFE_KEY".into(), "ok".into());
+
+        let filtered = filter_env(env);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered.get("SAFE_KEY").map(String::as_str), Some("ok"));
+    }
+
+    #[test]
+    fn detects_unpinned_package_runners() {
+        let s = |items: &[&str]| items.iter().map(|v| (*v).to_string()).collect::<Vec<_>>();
+        assert!(is_unpinned_package_runner("npx", &s(&["-y", "my-pkg"])));
+        assert!(is_unpinned_package_runner(
+            "npx",
+            &s(&["-y", "@scope/my-pkg"])
+        ));
+        assert!(!is_unpinned_package_runner(
+            "npx",
+            &s(&["-y", "my-pkg@1.2.3"])
+        ));
+        assert!(!is_unpinned_package_runner(
+            "npx",
+            &s(&["-y", "@scope/my-pkg@1.2.3"])
+        ));
+        assert!(is_unpinned_package_runner("uvx", &s(&["mcp-server"])));
+        assert!(!is_unpinned_package_runner(
+            "uvx",
+            &s(&["mcp-server==1.2.3"])
+        ));
+        assert!(!is_unpinned_package_runner(
+            "uvx",
+            &s(&["--from", "mcp-server==1.2.3", "mcp"])
+        ));
+        assert!(!is_unpinned_package_runner("sh", &s(&["-c", "echo ok"])));
     }
 
     #[tokio::test]

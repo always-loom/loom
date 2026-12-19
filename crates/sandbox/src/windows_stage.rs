@@ -1,4 +1,4 @@
-//! Salinan privat workspace untuk proses AppContainer.
+//! Private workspace copy for an AppContainer process.
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -90,10 +90,14 @@ impl StagedWorkspace {
 
         let backup = backup_changed_files(destination, &self.baseline, &staged)?;
 
-        // Terapkan penghapusan anak lebih dulu agar direktori yang masih berisi data tetap aman.
+        // Delete children first to preserve directories that still contain data.
+        // Windows `std::fs` lacks handle-relative unlink/replace syscalls, so
+        // re-check each entry immediately before mutating it to narrow TOCTOU
+        // under the advisory workspace lock.
         let result: io::Result<()> = (|| {
             for (path, entry) in self.baseline.iter().rev() {
                 if !staged.contains_key(path) {
+                    check_current(destination, path, Some(entry))?;
                     let target = destination.join(path);
                     match entry {
                         Entry::Directory => fs::remove_dir(target)?,
@@ -114,7 +118,8 @@ impl StagedWorkspace {
                             .ok_or_else(|| conflict(path, "missing parent"))?;
                         let mut output = tempfile::NamedTempFile::new_in(parent)?;
                         io::copy(&mut File::open(stage.join(path))?, &mut output)?;
-                        if self.baseline.contains_key(path) {
+                        if let Some(expected) = self.baseline.get(path) {
+                            check_current(destination, path, Some(expected))?;
                             output.persist(target).map_err(|error| error.error)?;
                         } else {
                             output
@@ -149,11 +154,44 @@ fn backup_changed_files(
     let directory = tempfile::tempdir_in(parent)?;
     let mut files = BTreeMap::new();
     for (index, (path, entry)) in baseline.iter().enumerate() {
-        if !matches!(entry, Entry::File(_)) || staged.get(path) == Some(entry) {
+        let Entry::File(expected) = entry else {
+            continue;
+        };
+        if staged.get(path) == Some(entry) {
             continue;
         }
+        let source_path = destination.join(path);
+        let meta = fs::symlink_metadata(&source_path)?;
+        if is_link(&meta) || !meta.is_file() {
+            return Err(conflict(path, "expected a regular workspace file"));
+        }
+        let mut source = File::open(&source_path)?;
+        let handle_meta = source.metadata()?;
+        if is_link(&handle_meta) || !handle_meta.is_file() {
+            return Err(conflict(path, "expected a regular workspace file"));
+        }
         let backup = directory.path().join(index.to_string());
-        fs::copy(destination.join(path), &backup)?;
+        let mut dest = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0; 16 * 1024];
+        loop {
+            let read = source.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            io::Write::write_all(&mut dest, &buffer[..read])?;
+        }
+        let actual: [u8; 32] = hasher.finalize().into();
+        if &actual != expected {
+            return Err(conflict(
+                path,
+                "workspace changed while backing up files",
+            ));
+        }
         files.insert(path.clone(), backup);
     }
     Ok(SnapshotBackup {
@@ -315,10 +353,24 @@ fn check_current(root: &Path, relative: &Path, expected: Option<&Entry>) -> io::
         }
     }
     let metadata = fs::symlink_metadata(&path)?;
+    if is_link(&metadata) {
+        return Err(conflict(
+            relative,
+            "workspace path is a reparse point or symlink",
+        ));
+    }
     let actual = if metadata.is_dir() {
         Entry::Directory
     } else if metadata.is_file() {
-        Entry::File(digest(&path)?)
+        let mut file = File::open(&path)?;
+        let handle_meta = file.metadata()?;
+        if is_link(&handle_meta) || !handle_meta.is_file() {
+            return Err(conflict(
+                relative,
+                "workspace path changed to a non-regular entry",
+            ));
+        }
+        Entry::File(digest_file(&mut file)?)
     } else {
         return Err(conflict(
             relative,
@@ -335,11 +387,16 @@ fn check_current(root: &Path, relative: &Path, expected: Option<&Entry>) -> io::
 }
 
 fn digest(path: &Path) -> io::Result<[u8; 32]> {
+    let mut file = File::open(path)?;
+    digest_file(&mut file)
+}
+
+fn digest_file(file: &mut File) -> io::Result<[u8; 32]> {
     let mut hasher = Sha256::new();
-    let mut file = io::BufReader::new(File::open(path)?);
+    let mut reader = io::BufReader::new(file);
     let mut buffer = [0; 16 * 1024];
     loop {
-        let read = file.read(&mut buffer)?;
+        let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
         }

@@ -2,7 +2,7 @@
 use crate::attachment::Attachment;
 use serde::{Deserialize, Serialize};
 
-/// Label untuk approval pembacaan satu file di luar workspace.
+/// Approval label for reading one file outside the workspace.
 pub const EXTERNAL_FILE_APPROVAL: &str = "External file";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ pub enum Approval {
     Allow,
     AllowForSession,
     TrustPath,
-    /// Indeks hunk berbasis nol pada diff yang ditampilkan untuk satu operasi.
+    /// Zero-based hunk indexes in the diff shown for one operation.
     AllowHunks(Vec<usize>),
     Deny,
 }
@@ -47,15 +47,15 @@ pub enum Op {
         call_id: String,
         answer: Option<String>,
     },
-    /// Jalankan satu tool secara langsung tanpa melewati model. `arguments`
-    /// adalah JSON object yang sudah di-encode agar `Op` tetap `Eq`.
+    /// Run one tool directly, without a model. `arguments` is an encoded JSON
+    /// object so `Op` can continue to derive `Eq`.
     RunTool {
         name: String,
         arguments: String,
     },
-    /// Nyalakan server MCP yang dikonfigurasi tanpa memulai turn model.
+    /// Start configured MCP servers without starting a model turn.
     StartMcp,
-    /// Ringkas riwayat percakapan secara manual dan simpan hasilnya ke store.
+    /// Manually summarize conversation history and save the result to the store.
     Compact,
     Shutdown,
 }

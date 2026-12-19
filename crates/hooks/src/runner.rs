@@ -61,6 +61,7 @@ pub struct HookRunner {
     os: Os,
     workspace: std::path::PathBuf,
     policy: SandboxPolicy,
+    trusted: bool,
 }
 
 impl HookRunner {
@@ -78,7 +79,14 @@ impl HookRunner {
             os,
             workspace: workspace.into(),
             policy,
+            trusted: true,
         })
+    }
+
+    /// Mark whether hooks from this runner are trusted to execute.
+    pub fn with_trust(mut self, trusted: bool) -> Self {
+        self.trusted = trusted;
+        self
     }
 
     /// True when no enabled hook is configured.
@@ -163,6 +171,11 @@ impl HookRunner {
         input: &HookInput,
         cancel: &CancellationToken,
     ) -> Result<HookRun> {
+        if !self.trusted {
+            return Err(LoomError::Config(
+                "refusing to execute untrusted hook; add workspace to trusted_workspaces.json or set LOOM_TRUST_PROJECT_CONFIG=1 to trust project config".into(),
+            ));
+        }
         let payload = serde_json::to_vec(input).map_err(|error| {
             LoomError::Internal(format!("could not serialize hook payload: {error}"))
         })?;
@@ -585,5 +598,19 @@ mod tests {
         assert_eq!(value["input"]["path"], "a.txt");
         assert!(value.get("result").is_none());
         assert!(value.get("message").is_none());
+    }
+
+    #[tokio::test]
+    async fn untrusted_runner_refuses_to_execute_hook() {
+        let runner = test_runner(vec![hook("before_tool", Some("write"), "exit 0")])
+            .with_trust(false);
+        let report = runner
+            .dispatch(&before_tool("write"), &CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(report
+            .denial
+            .as_deref()
+            .is_some_and(|msg| msg.contains("untrusted hook")));
     }
 }

@@ -112,11 +112,19 @@ impl MemoryStore {
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
         {
+            #[cfg(unix)]
+            let parent_existed = parent.exists();
             fs::create_dir_all(parent)
                 .map_err(|error| LoomError::Internal(format!("memory data directory: {error}")))?;
+            #[cfg(unix)]
+            if !parent_existed {
+                set_private_mode(parent, 0o700)?;
+            }
         }
         let mut connection =
             self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
+        #[cfg(unix)]
+        set_private_mode(&self.database, 0o600)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(database_error)?;
@@ -284,4 +292,28 @@ mod tests {
         assert!(store.save("one more", &cancel).unwrap() > id);
         assert_eq!(store.list().unwrap().len(), MAX_NOTES as usize);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_sets_private_permissions_on_dir_and_db() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = TestHome::new();
+        let nested = home.0.join("private");
+        let store = MemoryStore::new(&nested, &home.0).unwrap();
+        let cancel = CancellationToken::new();
+        store.save("secret note", &cancel).unwrap();
+
+        let dir_mode = fs::metadata(&nested).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        let db_mode = fs::metadata(&store.database).unwrap().permissions().mode() & 0o777;
+        assert_eq!(db_mode, 0o600);
+    }
+}
+
+#[cfg(unix)]
+fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|error| LoomError::Internal(format!("memory permissions: {error}")))
 }

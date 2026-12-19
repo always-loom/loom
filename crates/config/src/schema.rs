@@ -1,8 +1,8 @@
-//! JSON Schema untuk `config.toml` dan `loom.toml` (autocomplete/validasi editor).
+//! JSON Schema for `config.toml` and `loom.toml` (editor completion and validation).
 
 use serde_json::{json, Value};
 
-/// Hasilkan JSON Schema Draft-07 untuk berkas konfigurasi Loom.
+/// Generate a JSON Schema Draft 07 for Loom configuration files.
 pub fn json_schema() -> Value {
     json!({
         "$schema": "http://json-schema.org/draft-07/schema#",

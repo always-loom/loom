@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Render spesifikasi flowchart JSON menjadi file .drawio (mxGraph XML).
+"""Render a JSON flowchart specification as a .drawio (mxGraph XML) file.
 
-Dipakai oleh skill `code-to-drawio`. Tanpa dependency pihak ketiga.
+Used by the `code-to-drawio` skill. No third-party dependencies.
 
 Pemakaian:
     python3 drawio_gen.py spec.json output.drawio
     python3 drawio_gen.py spec.json            # tulis ke stdout
-    python3 drawio_gen.py --check spec.json    # hanya validasi spec
+    python3 drawio_gen.py --check spec.json    # validate the spec only
 
 Spec JSON: lihat references/mxgraph-format.md dan examples/faktorial.json.
 """
@@ -69,7 +69,7 @@ class SpecError(Exception):
 
 
 def indent_xml(elem, level=0):
-    """Indentasi manual agar output rapi di semua versi Python."""
+    """Indent manually to keep output consistent across Python versions."""
     pad = "\n" + level * "  "
     if len(elem):
         if not elem.text or not elem.text.strip():
@@ -102,42 +102,42 @@ def add_cell(parent, cell_id, value, style, vertex=None, edge=None,
 def validate_page(page, index):
     where = f"pages[{index}]"
     if not isinstance(page, dict):
-        raise SpecError(f"{where} harus berupa objek")
+        raise SpecError(f"{where} must be an object")
     nodes = page.get("nodes", [])
     edges = page.get("edges", [])
     if not isinstance(nodes, list) or not isinstance(edges, list):
-        raise SpecError(f"{where}: nodes dan edges harus array")
+        raise SpecError(f"{where}: nodes and edges must be arrays")
 
     ids = []
     for i, node in enumerate(nodes):
         if not isinstance(node, dict):
-            raise SpecError(f"{where}.nodes[{i}] harus objek")
+            raise SpecError(f"{where}.nodes[{i}] must be an object")
         nid = node.get("id")
         if not nid:
-            raise SpecError(f"{where}.nodes[{i}] belum punya 'id'")
+            raise SpecError(f"{where}.nodes[{i}] is missing 'id'")
         if nid in ids:
             raise SpecError(f"{where}: id node duplikat: {nid!r}")
         ids.append(nid)
         if node.get("shape", "process") not in SHAPES:
             raise SpecError(
-                f"{where}.nodes[{i}]: shape {node.get('shape')!r} tidak dikenal. "
+                f"{where}.nodes[{i}]: unknown shape {node.get('shape')!r}. "
                 f"Pilihan: {', '.join(sorted(SHAPES))}"
             )
         for key in ("x", "y", "w", "h"):
             if key not in node:
-                raise SpecError(f"{where}.nodes[{i}] belum punya '{key}'")
+                raise SpecError(f"{where}.nodes[{i}] is missing '{key}'")
 
     known = set(ids)
     for i, edge in enumerate(edges):
         if not isinstance(edge, dict):
-            raise SpecError(f"{where}.edges[{i}] harus objek")
+            raise SpecError(f"{where}.edges[{i}] must be an object")
         src, dst = edge.get("from"), edge.get("to")
         if not src or not dst:
             raise SpecError(f"{where}.edges[{i}] butuh 'from' dan 'to'")
         if src not in known:
-            raise SpecError(f"{where}.edges[{i}]: 'from' tidak dikenal: {src!r}")
+            raise SpecError(f"{where}.edges[{i}]: unknown 'from': {src!r}")
         if dst not in known:
-            raise SpecError(f"{where}.edges[{i}]: 'to' tidak dikenal: {dst!r}")
+            raise SpecError(f"{where}.edges[{i}]: unknown 'to': {dst!r}")
 
     return nodes, edges
 
@@ -206,7 +206,7 @@ def build_diagram(root, page, index, title):
             for pt in pts:
                 if not isinstance(pt, (list, tuple)) or len(pt) != 2:
                     raise SpecError(
-                        f"{name}.edges[{i}]: 'points' harus array of [x, y]"
+                        f"{name}.edges[{i}]: 'points' must be an array of [x, y]"
                     )
                 ET.SubElement(arr, "mxPoint", {"x": str(pt[0]), "y": str(pt[1])})
 
@@ -215,7 +215,7 @@ def build_diagram(root, page, index, title):
 
 def build(spec):
     if not isinstance(spec, dict):
-        raise SpecError("Spec root harus berupa objek JSON")
+        raise SpecError("Spec root must be a JSON object")
 
     pages = spec.get("pages")
     if pages is None:
@@ -223,7 +223,7 @@ def build(spec):
                   "nodes": spec.get("nodes", []),
                   "edges": spec.get("edges", [])}]
     if not isinstance(pages, list) or not pages:
-        raise SpecError("Spec butuh 'pages' array minimal satu halaman")
+        raise SpecError("Spec requires a 'pages' array with at least one page")
 
     modified = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     mxfile = ET.Element("mxfile", {
@@ -247,7 +247,7 @@ def main():
     parser = argparse.ArgumentParser(description="JSON spec -> file .drawio")
     parser.add_argument("spec", help="path ke file spec JSON")
     parser.add_argument("output", nargs="?", help="path output .drawio (default: stdout)")
-    parser.add_argument("--check", action="store_true", help="hanya validasi, tidak menulis")
+    parser.add_argument("--check", action="store_true", help="validate only; do not write")
     args = parser.parse_args()
 
     try:
@@ -262,7 +262,7 @@ def main():
     total_edges = sum(c[1] for c in counts)
 
     if args.check:
-        print(f"OK: {len(counts)} halaman, {total_nodes} node, {total_edges} edge")
+        print(f"OK: {len(counts)} pages, {total_nodes} nodes, {total_edges} edges")
         return 0
 
     if args.output:
@@ -270,14 +270,14 @@ def main():
             fh.write('<?xml version="1.0" encoding="UTF-8"?>\n')
             fh.write(xml)
             fh.write("\n")
-        # Verifikasi akhir: XML harus bisa di-parse sebelum dinyatakan sukses.
+        # Final check: parse the XML before reporting success.
         try:
             ET.parse(args.output)
         except ET.ParseError as exc:
-            print(f"ERROR: output gagal di-parse: {exc}", file=sys.stderr)
+            print(f"ERROR: failed to parse output: {exc}", file=sys.stderr)
             return 1
         print(
-            f"OK: {args.output} — {len(counts)} halaman, "
+            f"OK: {args.output} — {len(counts)} pages, "
             f"{total_nodes} node, {total_edges} edge"
         )
     else:

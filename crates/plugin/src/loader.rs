@@ -159,23 +159,52 @@ fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf> {
             relative.display()
         )));
     }
-    if relative
-        .components()
-        .any(|component| matches!(component, std::path::Component::ParentDir))
-    {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(part) => {
+                current.push(part);
+                let meta = fs::symlink_metadata(&current).map_err(|source| {
+                    LoomError::Config(format!(
+                        "plugin asset {} does not exist or cannot be inspected: {source}",
+                        current.display()
+                    ))
+                })?;
+                if meta.file_type().is_symlink() {
+                    return Err(LoomError::Config(format!(
+                        "plugin asset {} must not traverse symlinks",
+                        relative.display()
+                    )));
+                }
+            }
+            std::path::Component::CurDir => {}
+            _ => {
+                return Err(LoomError::Config(format!(
+                    "plugin path {} must not contain '..'",
+                    relative.display()
+                )));
+            }
+        }
+    }
+    let canon_root = fs::canonicalize(root).map_err(|source| {
+        LoomError::Config(format!(
+            "could not canonicalize plugin root {}: {source}",
+            root.display()
+        ))
+    })?;
+    let canon_target = fs::canonicalize(&current).map_err(|source| {
+        LoomError::Config(format!(
+            "plugin asset {} does not exist: {source}",
+            current.display()
+        ))
+    })?;
+    if !canon_target.starts_with(&canon_root) {
         return Err(LoomError::Config(format!(
-            "plugin path {} must not contain '..'",
+            "plugin asset {} escapes plugin root",
             relative.display()
         )));
     }
-    let path = root.join(relative);
-    if !path.exists() {
-        return Err(LoomError::Config(format!(
-            "plugin asset {} does not exist",
-            path.display()
-        )));
-    }
-    Ok(path)
+    Ok(canon_target)
 }
 
 #[derive(Deserialize)]
@@ -286,5 +315,22 @@ mod tests {
         )
         .unwrap();
         assert!(Plugin::load(&temp.0).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_escaping_plugin_root() {
+        let temp = TempDir::new();
+        let outside = temp.0.join("outside");
+        let plugin_dir = temp.0.join("plugin");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&plugin_dir).unwrap();
+        std::os::unix::fs::symlink(&outside, plugin_dir.join("skills")).unwrap();
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{"name":"demo","version":"1.0.0","skills":"skills"}"#,
+        )
+        .unwrap();
+        assert!(Plugin::load(&plugin_dir).is_err());
     }
 }

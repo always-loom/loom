@@ -35,6 +35,9 @@ impl Tool for ReadMediaTool {
         let args: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &args.path, NAME).await?;
         let file = context.open_resolved_file(&path, NAME).await?;
+        let fallback_file = file
+            .try_clone()
+            .map_err(|error| tool_error(NAME, format!("could not clone file handle: {error}")))?;
         let worker = tokio::task::spawn_blocking(move || {
             prepare_verified_file_from_handle(path, file, &AttachmentLimits::default())
         });
@@ -53,8 +56,23 @@ impl Tool for ReadMediaTool {
                 ))
             }
             PreparedAttachment::Reference { path } => {
-                let bytes = std::fs::read(&path)
-                    .map_err(|error| tool_error(NAME, format!("could not read file: {error}")))?;
+                let bytes = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+                    use std::io::{Read, Seek, SeekFrom};
+                    let mut file = fallback_file;
+                    if !file.metadata()?.is_file() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "path is not a regular file",
+                        ));
+                    }
+                    file.seek(SeekFrom::Start(0))?;
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                })
+                .await
+                .map_err(|_| tool_error(NAME, "file read stopped"))?
+                .map_err(|error| tool_error(NAME, format!("could not read file: {error}")))?;
                 let sample = bytes
                     .iter()
                     .take(4096)

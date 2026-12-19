@@ -57,10 +57,12 @@ pub struct AgentRunner {
     tools: Arc<ToolRegistry>,
     store: SharedSessionStore,
     config: AgentConfig,
+    active_mode: watch::Sender<AgentMode>,
     guard: Arc<dyn OutboundRequestGuard>,
     workspace_root: PathBuf,
     project_context: ProjectContext,
     skills: Arc<SkillIndex>,
+    plugins: Vec<String>,
     permissions: PermissionManager,
     mcp: Option<Arc<dyn McpProvider>>,
     hooks: Option<Arc<dyn HookObserver>>,
@@ -73,6 +75,14 @@ pub struct AgentRunner {
 impl AgentRunner {
     pub fn decision_mode(&self) -> &watch::Sender<DecisionMode> {
         &self.config.decision_mode
+    }
+
+    pub fn mode(&self) -> &watch::Sender<AgentMode> {
+        &self.active_mode
+    }
+
+    fn current_mode(&self) -> AgentMode {
+        *self.active_mode.borrow()
     }
 
     pub fn new(
@@ -98,16 +108,20 @@ impl AgentRunner {
             SubagentConfig::new(),
         )?);
 
+        let active_mode = watch::Sender::new(config.mode);
+
         Ok(Self {
             provider,
             plan_questions: false,
             tools,
             store,
             config,
+            active_mode,
             guard,
             workspace_root,
             project_context,
             skills: Arc::new(SkillIndex::default()),
+            plugins: Vec::new(),
             permissions,
             mcp: None,
             hooks: None,
@@ -167,12 +181,17 @@ impl AgentRunner {
         self
     }
 
+    pub fn with_plugins(mut self, plugins: Vec<String>) -> Self {
+        self.plugins = plugins;
+        self
+    }
+
     pub fn with_memory(mut self, memory: Option<MemoryStore>) -> Self {
         self.memory = memory;
         self
     }
 
-    /// Aktifkan klarifikasi di PlanOnly untuk frontend yang menjawab pertanyaan.
+    /// Enable clarification in PlanOnly for frontends that answer questions.
     pub fn with_plan_questions(mut self) -> Self {
         self.plan_questions = true;
         self.with_hooks(None)
@@ -180,7 +199,7 @@ impl AgentRunner {
 
     async fn run_plan(&self, context: &TurnContext, history: &mut Vec<Message>) -> Result<()> {
         let definitions = if self.plan_questions
-            && self.config.mode == AgentMode::PlanOnly
+            && self.current_mode() == AgentMode::PlanOnly
             && self.config.model.supports_tools
             && self.provider.capabilities().tools
         {
@@ -249,7 +268,7 @@ impl AgentRunner {
             return Err(LoomError::Cancelled);
         }
 
-        if self.config.mode == AgentMode::PlanOnly {
+        if self.current_mode() == AgentMode::PlanOnly {
             return Ok(());
         }
 
@@ -340,8 +359,8 @@ impl AgentRunner {
         }
     }
 
-    /// Nyalakan server MCP yang dikonfigurasi. `Ok(false)` berarti ada server
-    /// yang gagal; kegagalannya sudah dilaporkan sebagai `Event::Error`.
+    /// Start configured MCP servers. `Ok(false)` means a server failed; its
+    /// failure has already been reported as `Event::Error`.
     async fn ensure_mcp(&self, context: &TurnContext) -> Result<bool> {
         let Some(mcp) = &self.mcp else {
             return Ok(true);
@@ -600,7 +619,7 @@ impl AgentRunner {
 
         let tool_context = self.tool_context(context)?;
         let result = if self.plan_questions
-            && self.config.mode == AgentMode::PlanOnly
+            && self.current_mode() == AgentMode::PlanOnly
             && call.name == "ask_question"
         {
             loom_tools::ask_question::AskQuestionTool
@@ -666,6 +685,11 @@ impl AgentRunner {
         if plan.messages_to_summarize.is_empty() {
             return Ok(());
         }
+        let omitted_attachments = plan
+            .messages_to_summarize
+            .iter()
+            .any(has_binary_attachment);
+        fit_summary_to_context(&mut plan, &self.config.model)?;
 
         let mut request = ChatRequest::new(self.config.model.id.clone(), plan.summary_request()?);
         request.max_tokens = Some(self.config.model.max_output);
@@ -681,10 +705,11 @@ impl AgentRunner {
             ));
         }
 
-        let mut replacement = vec![Message::new(
-            Role::Assistant,
-            format!("Previous conversation summary:\n{}", response.text.trim()),
-        )];
+        let mut summary = format!("Previous conversation summary:\n{}", response.text.trim());
+        if omitted_attachments {
+            summary.push_str("\n\n[omitted: binary attachment]");
+        }
+        let mut replacement = vec![Message::new(Role::Assistant, summary)];
         replacement.extend(plan.recent_messages);
         let session_id = self.config.session_id.clone();
         let stored = self
@@ -700,7 +725,11 @@ impl AgentRunner {
         request: ChatRequest,
         display_text: bool,
     ) -> Result<ProviderResponse> {
-        let reservation = Mutex::new(None);
+        let reservation = Mutex::new(ReservationGuard::new(
+            Arc::clone(&self.store),
+            self.config.session_id.clone(),
+            self.config.model.id.clone(),
+        ));
         let StartedStream {
             model_id,
             mut stream,
@@ -734,9 +763,27 @@ impl AgentRunner {
                                     )
                                 })
                                 .await?;
-                            *reservation.lock().map_err(|_| {
-                                LoomError::Internal("budget reservation lock is unavailable".into())
-                            })? = Some(charge);
+                            let previous = reservation
+                                .lock()
+                                .map_err(|_| {
+                                    LoomError::Internal(
+                                        "budget reservation lock is unavailable".into(),
+                                    )
+                                })?
+                                .replace(charge);
+                            if let Some(previous) = previous {
+                                let session_id = self.config.session_id.clone();
+                                let model_id = self.config.model.id.clone();
+                                self.store_call(move |store| {
+                                    store.record_usage_with_reservation(
+                                        &session_id,
+                                        Some(&model_id),
+                                        TokenUsage::default(),
+                                        Some((previous, 0.0)),
+                                    )
+                                })
+                                .await?;
+                            }
                         }
                         Ok(())
                     }
@@ -753,7 +800,8 @@ impl AgentRunner {
         }
         let reservation = reservation
             .into_inner()
-            .map_err(|_| LoomError::Internal("budget reservation lock is unavailable".into()))?;
+            .map_err(|_| LoomError::Internal("budget reservation lock is unavailable".into()))?
+            .take();
         self.collect_response(context, &mut stream, &model_id, display_text, reservation)
             .await
     }
@@ -895,6 +943,7 @@ impl AgentRunner {
         reservation: Option<(CostReservation, f64)>,
     ) -> Result<()> {
         if !response.has_usage {
+            // Retain estimated cost reservation when a completed response omits usage data.
             return Ok(());
         }
         let session_id = self.config.session_id.clone();
@@ -983,6 +1032,7 @@ impl AgentRunner {
             .with_project_context(self.project_context.clone())
             .with_tools(tools.to_vec())
             .with_runtime_context(runtime_context)
+            .with_plugins(self.plugins.clone())
             .with_output_style(self.config.output_style);
         if mode == AgentMode::Build {
             builder = builder.with_skills(&self.skills);
@@ -1592,14 +1642,14 @@ impl TurnRunner for AgentRunner {
             ));
         }
         let mut history = self.load_history_with_input(message).await?;
-        match self.config.mode {
+        match self.current_mode() {
             AgentMode::Build => self.run_build(&context, &mut history).await,
             AgentMode::Plan | AgentMode::PlanOnly => self.run_plan(&context, &mut history).await,
         }
     }
 
     async fn run_tool(&self, context: TurnContext, name: String, arguments: String) -> Result<()> {
-        if self.config.mode != AgentMode::Build {
+        if self.current_mode() != AgentMode::Build {
             return Err(LoomError::Config(
                 "direct tool invocation requires Build mode".into(),
             ));
@@ -1632,7 +1682,7 @@ impl TurnRunner for AgentRunner {
     }
 
     async fn start_mcp(&self, context: TurnContext) -> Result<bool> {
-        if self.config.mode == AgentMode::Build {
+        if self.current_mode() == AgentMode::Build {
             self.ensure_mcp(&context).await
         } else {
             Ok(true)
@@ -1756,6 +1806,7 @@ impl ToolApprovalHandler for RuntimeToolApproval {
     ) -> Result<Approval> {
         if *self.decision_mode.borrow() == DecisionMode::AutoApproveEdits
             && request.action == PermissionAction::Write
+            && !is_sensitive_loom_path(&request.resource)
         {
             return Ok(Approval::Allow);
         }
@@ -1782,6 +1833,20 @@ impl ToolApprovalHandler for RuntimeToolApproval {
             )
             .await)
     }
+}
+
+fn is_sensitive_loom_path(resource: &str) -> bool {
+    let normalized = resource.replace('\\', "/");
+    let components: Vec<&str> = normalized
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    if components.last() == Some(&"loom.toml") {
+        return true;
+    }
+    components
+        .windows(2)
+        .any(|pair| pair[0] == ".loom" && (pair[1] == "cron" || pair[1] == "config.toml"))
 }
 
 struct RuntimeMcpApproval {
@@ -1955,15 +2020,162 @@ fn message_text(message: &Message) -> String {
         .join("\n")
 }
 
+struct ReservationGuard {
+    store: SharedSessionStore,
+    session_id: String,
+    model_id: String,
+    charge: Option<CostReservation>,
+}
+
+impl ReservationGuard {
+    fn new(store: SharedSessionStore, session_id: String, model_id: String) -> Self {
+        Self {
+            store,
+            session_id,
+            model_id,
+            charge: None,
+        }
+    }
+
+    fn replace(&mut self, charge: CostReservation) -> Option<CostReservation> {
+        self.charge.replace(charge)
+    }
+
+    fn take(&mut self) -> Option<CostReservation> {
+        self.charge.take()
+    }
+}
+
+impl Drop for ReservationGuard {
+    fn drop(&mut self) {
+        if let Some(charge) = self.charge.take() {
+            if let Ok(mut store) = self.store.lock() {
+                let _ = store.record_usage_with_reservation(
+                    &self.session_id,
+                    Some(&self.model_id),
+                    TokenUsage::default(),
+                    Some((charge, 0.0)),
+                );
+            }
+        }
+    }
+}
+
+fn has_binary_attachment(message: &Message) -> bool {
+    message.content.iter().any(|block| {
+        matches!(
+            block,
+            ContentBlock::Image { .. } | ContentBlock::Document { .. }
+        )
+    })
+}
+
+const COMPACTION_TRUNCATION_SUFFIX: &str = "\n[truncated]";
+
+fn fit_summary_to_context(
+    plan: &mut CompactionPlan,
+    model: &loom_models::ModelInfo,
+) -> Result<()> {
+    let budget = model.context_window.saturating_sub(model.max_output).max(1);
+    let single_msg_chars = (budget as usize).max(64);
+    let mut omitted_count = 0usize;
+    let mut omitted_attachments = false;
+    loop {
+        let candidate = plan.summary_request()?;
+        let estimated = loom_prompt::compaction::estimate_prompt_tokens("", &[], &candidate);
+        if estimated <= budget {
+            break;
+        }
+        let min_chars = if plan.messages_to_summarize.len() > 1 {
+            single_msg_chars
+        } else {
+            64
+        };
+        let longest = plan
+            .messages_to_summarize
+            .iter()
+            .enumerate()
+            .flat_map(|(msg_idx, msg)| {
+                msg.content
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(block_idx, block)| {
+                        let text = match block {
+                            ContentBlock::Text { text } => text.as_str(),
+                            ContentBlock::ToolResult { content, .. } => content.as_str(),
+                            _ => return None,
+                        };
+                        let base = text
+                            .strip_suffix(COMPACTION_TRUNCATION_SUFFIX)
+                            .unwrap_or(text);
+                        Some((msg_idx, block_idx, base.chars().count()))
+                    })
+            })
+            .max_by_key(|&(_, _, len)| len);
+        if let Some((msg_idx, block_idx, len)) = longest.filter(|&(_, _, len)| len > min_chars) {
+            let target = (len / 2).max(32);
+            let block = &mut plan.messages_to_summarize[msg_idx].content[block_idx];
+            match block {
+                ContentBlock::Text { text } => truncate_text_in_place(text, target),
+                ContentBlock::ToolResult { content, .. } => truncate_text_in_place(content, target),
+                _ => {}
+            }
+            continue;
+        }
+        if plan.messages_to_summarize.len() <= 1 {
+            break;
+        }
+        let dropped = plan.messages_to_summarize.remove(0);
+        if has_binary_attachment(&dropped) {
+            omitted_attachments = true;
+        }
+        omitted_count += 1;
+    }
+    if omitted_count > 0 {
+        let note = if omitted_attachments {
+            format!(
+                "[{omitted_count} older messages truncated to fit compaction context limit; [omitted: binary attachment]]"
+            )
+        } else {
+            format!("[{omitted_count} older messages truncated to fit compaction context limit]")
+        };
+        plan.messages_to_summarize
+            .insert(0, Message::new(Role::User, note));
+    }
+    Ok(())
+}
+
+fn truncate_text_in_place(text: &mut String, max_chars: usize) {
+    let base = text
+        .strip_suffix(COMPACTION_TRUNCATION_SUFFIX)
+        .unwrap_or(text.as_str());
+    if let Some((byte_idx, _)) = base.char_indices().nth(max_chars) {
+        let mut out = String::with_capacity(byte_idx + COMPACTION_TRUNCATION_SUFFIX.len());
+        out.push_str(&base[..byte_idx]);
+        out.push_str(COMPACTION_TRUNCATION_SUFFIX);
+        *text = out;
+    }
+}
+
 fn preserve_tool_call_pairs(plan: &mut CompactionPlan, history: &[Message]) {
     let mut split_at = plan.messages_to_summarize.len();
     loop {
+        let mut results_after = HashSet::<&str>::new();
+        for message in &history[split_at..] {
+            for block in &message.content {
+                if let ContentBlock::ToolResult { tool_call_id, .. } = block {
+                    results_after.insert(tool_call_id.as_str());
+                }
+            }
+        }
         let mut open_calls = BTreeMap::<String, usize>::new();
         for (index, message) in history[..split_at].iter().enumerate() {
             for block in &message.content {
                 match block {
                     ContentBlock::ToolUse { id, .. } => {
-                        open_calls.insert(id.clone(), index);
+                        if results_after.contains(id.as_str()) {
+                            open_calls.insert(id.clone(), index);
+                        }
                     }
                     ContentBlock::ToolResult { tool_call_id, .. } => {
                         open_calls.remove(tool_call_id);
@@ -1977,6 +2189,9 @@ fn preserve_tool_call_pairs(plan: &mut CompactionPlan, history: &[Message]) {
         let Some(earliest_open_call) = open_calls.values().copied().min() else {
             break;
         };
+        if earliest_open_call == split_at {
+            break;
+        }
         split_at = earliest_open_call;
     }
     plan.messages_to_summarize = history[..split_at].to_vec();
@@ -2185,5 +2400,47 @@ mod tests {
                 ]
             )
         );
+    }
+
+    #[test]
+    fn unmatched_tool_use_at_zero_does_not_skip_compaction_silently() {
+        let history = vec![
+            Message::with_content(
+                Role::Assistant,
+                vec![ContentBlock::ToolUse {
+                    id: "orphan-call".into(),
+                    name: "read".into(),
+                    input: serde_json::json!({"path": "missing.rs"}),
+                }],
+            ),
+            Message::new(Role::User, "follow-up"),
+            Message::new(Role::Assistant, "response"),
+            Message::new(Role::User, "latest"),
+        ];
+        let mut plan = CompactionPlan {
+            estimated_tokens: 10_000,
+            messages_to_summarize: history[..3].to_vec(),
+            recent_messages: history[3..].to_vec(),
+        };
+
+        preserve_tool_call_pairs(&mut plan, &history);
+
+        assert_eq!(plan.messages_to_summarize, history[..3].to_vec());
+        assert_eq!(plan.recent_messages, history[3..].to_vec());
+    }
+
+    #[test]
+    fn auto_approve_edits_skips_sensitive_loom_paths() {
+        assert!(is_sensitive_loom_path(".loom/cron/jobs.json"));
+        assert!(is_sensitive_loom_path("/workspace/.loom/cron/jobs.json"));
+        assert!(is_sensitive_loom_path(r".loom\cron\jobs.json"));
+        assert!(is_sensitive_loom_path(".loom/config.toml"));
+        assert!(is_sensitive_loom_path("./.loom/config.toml"));
+        assert!(is_sensitive_loom_path("/workspace/.loom/config.toml"));
+        assert!(is_sensitive_loom_path("loom.toml"));
+        assert!(is_sensitive_loom_path("/workspace/loom.toml"));
+        assert!(!is_sensitive_loom_path("src/main.rs"));
+        assert!(!is_sensitive_loom_path("src/cron.rs"));
+        assert!(!is_sensitive_loom_path(".loom/notes.md"));
     }
 }
