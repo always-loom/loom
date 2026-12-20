@@ -5,6 +5,7 @@ mod commands_cmd;
 mod config_cmd;
 mod doctor_cmd;
 mod doctor_diag;
+mod exec_watch;
 mod mcp_cmd;
 mod model_cmd;
 mod plugin_cmd;

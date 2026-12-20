@@ -43,6 +43,7 @@ pub struct StatusBar {
     subagent_count: usize,
     trust_modal_active: bool,
     retry: Option<RetryState>,
+    fallback_model: Option<String>,
 }
 
 /// Renders a compact unicode block progress bar (`█` filled, `░` empty).
@@ -155,6 +156,11 @@ impl StatusBar {
         self.subagent_count = count;
     }
 
+    #[allow(dead_code)]
+    pub fn set_fallback_model(&mut self, model: Option<String>) {
+        self.fallback_model = model;
+    }
+
     pub fn set_trust_modal_active(&mut self, active: bool) {
         self.trust_modal_active = active;
     }
@@ -238,6 +244,9 @@ impl StatusBar {
             full_label
         };
         spans.push(Span::styled(label, style));
+        if let Some(model) = &self.fallback_model {
+            spans.push(Span::styled(format!("  ↪ {model}"), theme.notice));
+        }
     }
 
     fn push_context(
@@ -650,5 +659,21 @@ mod tests {
         }));
         status.clear_retry();
         assert_eq!(status.retry_label(), None);
+    }
+
+    #[test]
+    fn shows_fallback_model_indicator_when_set() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+
+        assert!(!status.line(&theme, &spinner).to_string().contains('↪'));
+
+        status.set_fallback_model(Some("gpt-4o-mini".to_string()));
+        let rendered = status.line(&theme, &spinner).to_string();
+        assert!(rendered.contains("↪ gpt-4o-mini"));
+
+        status.set_fallback_model(None);
+        assert!(!status.line(&theme, &spinner).to_string().contains('↪'));
     }
 }
