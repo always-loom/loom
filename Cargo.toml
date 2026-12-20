@@ -22,6 +22,15 @@ unused_dependencies = "allow"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+[profile.dev]
+debug = 0
+incremental = true
+codegen-units = 2
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = 0
+
 [workspace.dependencies]
 # --- eksternal (fitur diaktifkan per crate) ---
 tokio = { version = "1", default-features = false }

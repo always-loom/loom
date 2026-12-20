@@ -20,9 +20,11 @@ use crate::{
     theme::Theme,
     trust_dialog::{TrustDecision, TrustPrompt},
     ui::{
+        command_view,
         composer::{self, BorderTone},
         header::{self, HeaderInfo},
-        welcome,
+        links::{self, ClickableRegion, LinkTarget},
+        markdown, welcome,
     },
 };
 use crossterm::event::{
@@ -335,6 +337,7 @@ pub struct App {
     transcript_area: Option<Rect>,
     transcript_lines: Vec<String>,
     transcript_map: Option<ScreenMap>,
+    clickable_regions: Vec<ClickableRegion>,
     activity_lines: HashMap<usize, usize>,
     transcript_scroll: usize,
     selection: Option<Selection>,
@@ -395,6 +398,7 @@ impl App {
             transcript_area: None,
             transcript_lines: Vec::new(),
             transcript_map: None,
+            clickable_regions: Vec::new(),
             activity_lines: HashMap::new(),
             transcript_scroll: 0,
             selection: None,
@@ -932,11 +936,19 @@ impl App {
                 AppAction::None
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                let single_click = self.selection_anchor.is_some_and(|anchor| anchor == position);
                 if let Some(anchor) = self.selection_anchor.take() {
                     self.selection = Some(Selection {
                         anchor,
                         focus: position,
                     });
+                }
+                if single_click {
+                    if let Some(target) = links::hit_test(&self.clickable_regions, position).cloned()
+                    {
+                        self.selection = None;
+                        return self.activate_link(target);
+                    }
                 }
                 if self.copy_on_select {
                     return self
@@ -948,6 +960,32 @@ impl App {
             }
             _ => AppAction::None,
         }
+    }
+
+    fn activate_link(&mut self, target: LinkTarget) -> AppAction {
+        match target {
+            LinkTarget::Url(url) => match links::open_url_safely(&url) {
+                Ok(()) => self.show_toast(format!("Opened {url}"), true),
+                Err(error) => self.show_toast(error, false),
+            },
+            LinkTarget::FilePath { raw, path, .. } => {
+                let home = std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(PathBuf::from);
+                if links::validate_safe_path(&raw, self.workspace_root.as_deref(), home.as_deref())
+                    .is_some()
+                {
+                    self.insert_file_mention(&path);
+                    self.show_toast(format!("Inserted @{path}"), true);
+                } else {
+                    self.show_toast(format!("Blocked path outside workspace: {path}"), false);
+                }
+            }
+            LinkTarget::Command(cmd) => {
+                return AppAction::Submit(format!("/{cmd}"));
+            }
+        }
+        AppAction::None
     }
 
     fn mouse_position(&self, x: u16, y: u16) -> Option<TextPosition> {
@@ -1104,17 +1142,19 @@ impl App {
 
     pub fn apply_builtin_command(&mut self, command: BuiltinCommand) -> AppAction {
         match command {
-            BuiltinCommand::Help => self.push_notice(
-                format!("Commands: /help, /clear, /exit, /undo, /rewind, /copy, /save-copy, /paste-image, /attachments, /fork, /import, /doctor, /model, /models, /provider, /resume, /permissions. {} submits. {} adds a line.{} Ctrl+V pastes clipboard content; Alt+V pastes an image. Shift+drag keeps native terminal selection. Type @ to pick a workspace file or !command to ask the agent to run a shell command. Custom slash commands (/name args) live in ~/.loom/commands or .loom/commands; see `loom commands list`.",
-                    self.submit_key,
+            BuiltinCommand::Help => {
+                let width = self
+                    .transcript_area
+                    .map(|area| usize::from(area.width))
+                    .unwrap_or(80);
+                let text = command_view::format_help(
+                    &self.submit_key.to_string(),
                     self.newline_shortcut(),
-                    if self.submit_key == SubmitKey::Enter {
-                        " Alt+Enter also adds a line."
-                    } else {
-                        ""
-                    },
-                ),
-            ),
+                    self.submit_key == SubmitKey::Enter,
+                    width,
+                );
+                self.push_notice(text);
+            }
             BuiltinCommand::Clear => {
                 self.messages.clear();
                 self.scroll = ScrollState::new();
@@ -1546,12 +1586,11 @@ impl App {
     }
 
     pub fn show_doctor_report(&mut self, checks: Vec<loom_core::DoctorCheck>) {
-        for check in checks {
-            self.push_notice(format!(
-                "{} ({:?}): {}",
-                check.name, check.status, check.detail
-            ));
-        }
+        let entries: Vec<(String, String, String)> = checks
+            .into_iter()
+            .map(|check| (check.name, format!("{:?}", check.status), check.detail))
+            .collect();
+        self.push_notice(command_view::format_doctor_report(&entries));
     }
 
     fn add_history(&mut self, task: String) {
@@ -1987,6 +2026,7 @@ impl App {
             self.scroll.update_bounds(0, transcript_inner.height);
             self.transcript_area = Some(transcript_inner);
             self.transcript_lines = Vec::new();
+            self.clickable_regions.clear();
             self.transcript_map = Some(ScreenMap::new(&[], usize::from(transcript_inner.width)));
             self.transcript_scroll = 0;
         } else {
@@ -2000,6 +2040,7 @@ impl App {
                         .collect::<String>()
                 })
                 .collect::<Vec<_>>();
+            self.clickable_regions = links::extract_regions_from_lines(&transcript_lines);
             let transcript_map =
                 ScreenMap::new(&transcript_lines, usize::from(transcript_inner.width));
             self.scroll
@@ -2416,16 +2457,16 @@ impl App {
                 }
                 continue;
             }
-            let (label, label_style, body_style): (&str, Style, Style) = match message.role {
-                MessageRole::User => ("You", theme.muted, theme.assistant),
-                MessageRole::Assistant => ("Loom", theme.muted, theme.assistant),
-                MessageRole::Notice => ("Info", theme.muted, theme.muted),
+            let (label, body_style): (&str, Style) = match message.role {
+                MessageRole::User => ("You", theme.assistant),
+                MessageRole::Assistant => ("Loom", theme.assistant),
+                MessageRole::Notice => ("Info", theme.notice),
                 MessageRole::Activity => unreachable!("activity messages rendered above"),
-                MessageRole::Error => ("Error", theme.error, theme.error),
+                MessageRole::Error => ("Error", theme.error),
             };
             let mut body = render_markdown(&message.content, body_style, theme).into_iter();
             let mut first_line = vec![
-                Span::styled(label, label_style),
+                markdown::status_badge(label, theme),
                 Span::styled("  ", theme.muted),
             ];
             if let Some(line) = body.next() {

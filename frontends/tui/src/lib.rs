@@ -868,6 +868,14 @@ async fn run_tui_command(
                 .filter(|item| item.kind == kind)
                 .collect();
             items.sort_by(|left, right| left.name.cmp(&right.name));
+            if command == "tools" {
+                let tool_items: Vec<(String, Option<String>)> = items
+                    .into_iter()
+                    .map(|item| (item.name, item.argument_hint))
+                    .collect();
+                app.push_notice(ui::command_view::format_tools(&tool_items, 80));
+                return Ok(());
+            }
             let mut lines: Vec<String> = items
                 .into_iter()
                 .map(|item| {
