@@ -1,9 +1,18 @@
 # Status proyek
 
-Terakhir diperbarui: 20 Des 2026 (`v0.6.2`). Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 20 Des 2026 (`v0.7.0`). Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Perbaikan terbaru
+
+- **Rilis `v0.7.0` (hardening context/routing/CLI/UX, startup fix, & polish picker)**:
+  - **Context hardening**: relevance ranking + mtime cache (`repo_map_cache.rs`), reconnect/timeout/filter diagnostik LSP (`lsp_resilience.rs`), error/timeout MCP standar + status `/doctor` + guard izin tool destruktif (`mcp_health.rs`).
+  - **Routing & CLI**: `FallbackRouter` + indikator statusbar `↪ {model}`, `SessionStatsTracker` (`routing_stats.rs`), skema JSON stabil + exit code deterministik `loom exec --json` dan `WatchGuard` debounce/cap (`exec_watch.rs`).
+  - **UX & Config**: toggle & deteksi konflik `/skills` (`skills_view.rs`), `~/.loom/keybindings.toml` preset `default`/`vim` + deteksi konflik (`keybindings.rs`).
+  - **Stabilitas startup**: broad-root guard (`/`, `/home`, ancestor `$HOME`), `Invalidation::watch` dipindah ke background `warm()`, batas `MAX_WALK_ENTRIES` dan skip folder berat di luar repo git.
+  - **Conversation & Plan UX**: spacing 1 baris antar giliran, baris `Info` muted/collapsible tanpa duplikasi teks, gating `[Plan]` mode agar Q&A biasa tidak memicu modal approval (`looks_like_actionable_plan`).
+  - **Unified picker polish**: picker `ChoicePickerState` untuk `/mode`, `/theme`, `/export`; divider `─` dan highlight baris terpilih (`NO_COLOR`-safe) diseragamkan di `dialogs.rs` dan `ui/onboarding.rs`.
+  - Verifikasi lokal: `cargo check --workspace` **0 warning**, **195/195 tes `loom-tui` lulus**, **13/13 `loom-workspace` lulus**, **10/10 tes terarah `loom-core` lulus**, **3/3 `exec_watch` lulus**; binary `.bin/loom` dibangun ulang.
 
 - **Rilis `v0.6.2` (seluruh modul TUI & Core terhubung)**:
   - Modal `/sessions` (resume, rename, delete, fork), `/worktrees`, wizard onboarding `/init`, dan kartu diagnostik post-edit (`diagnostics.rs`).

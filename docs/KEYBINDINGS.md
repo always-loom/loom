@@ -271,3 +271,5 @@ Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan
 - [ ] `/cd`, `/dir`, dan `/workspace` bisa menjelajah folder dan meminta izin untuk tujuan yang dipilih atau diketik
 - [ ] opsi **Allow once** meminta izin lagi, **Deny** membatalkan aksi, dan **Trust this path** berlaku setelah Loom dibuka kembali
 - [ ] `/model` mengganti model sesi aktif; `/resume` memuat riwayat dan model tercatat
+- [ ] `/mode`, `/theme`, dan `/export` tanpa argumen membuka `ChoicePickerState` modal; argumen langsung tetap jalan sebagai shortcut
+- [ ] `~/.loom/keybindings.toml` memuat preset `default` atau `vim` dan memberi peringatan non-fatal bila ada konflik key combo

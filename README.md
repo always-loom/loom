@@ -1,6 +1,6 @@
 # Loom
 
-Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.6.2`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
+Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.7.0`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
 
 **Status:** beta, aktif dikembangkan. API dan perilaku dapat berubah. Baca [status proyek](docs/STATUS.md), [roadmap](docs/ROADMAP.md), dan [batasan yang diketahui](docs/PLATFORMS.md) sebelum mengandalkan fitur tertentu.
 
@@ -35,10 +35,10 @@ Modul yang aktif di TUI (`frontends/tui/src/app.rs`):
 - Auto-checkpoint sebelum edit multi-file/perintah shell berisiko (`Core::maybe_auto_checkpoint`), autocomplete perintah kustom (`.loom/commands/`, `~/.loom/commands/`).
 - Countdown retry streaming, dukungan `NO_COLOR` / mode ASCII (`TERM=dumb`, `LOOM_ASCII=1`), scrollbar + indikator `↓ New messages`, serta viewport clipping untuk scrollback panjang (2.000+ baris).
 - Inline diff viewer (`diff_view.rs`), kartu tool collapsible (`tool_card.rs`), panel subagent (`subagent_panel.rs`), dan fuzzy `@file` picker dengan side preview (`file_picker.rs`).
-- `tool_card.rs` (kartu tool yang dapat dilipat)
-- `subagent_panel.rs` (panel subagent)
-- `worktree_modal.rs` (modal review `/worktrees`)
-- `file_picker.rs` (fuzzy `@file` picker)
+- Picker seragam (`choice_picker.rs` untuk `/mode`, `/theme`, `/export`) serta divider `─` dan highlight baris terpilih yang aman untuk `NO_COLOR` di semua picker native (`/model`, `/permissions`, `/attachments`, `/cd`/`/dir`/`/workspace`, `/fork`, `/resume`/`/sessions`, `/provider`, `/worktrees`, `/init`).
+- Spacing antar giliran (`You`/`Loom`/`Info`), baris `Info` redup & collapsible, dan gating approval mode `[Plan]` agar obrolan Q&A biasa tidak memicu modal persetujuan.
+- Guard root luas (`/`, `/home`, ancestor `$HOME`) dengan file watcher non-blocking dan batas `WalkBuilder` (`crates/workspace/src/ignore.rs`).
+- Hardening `v0.7.0`: cache/ranking repo map (`repo_map_cache.rs`), ketahanan LSP (`lsp_resilience.rs`), kesehatan/guard MCP (`mcp_health.rs`), fallback router + tracking cache (`routing_stats.rs`, indikator `↪ {model}`), skema `loom exec --json` & guard debounce Watch Mode (`exec_watch.rs`), manajemen konflik `/skills` (`skills_view.rs`), serta preset `~/.loom/keybindings.toml` (`default`/`vim`).
 
 ## Keybindings dan Slash Commands
 

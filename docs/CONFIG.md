@@ -1,6 +1,7 @@
 # Lokasi config & data
 - Global: ~/.loom/config.toml, ~/.loom/.env
 - Tema TUI: ~/.loom/theme.toml (`preset = "dark" | "light" | "catppuccin" | "gruvbox" | "tokyo-night"`)
+- Keybindings TUI: ~/.loom/keybindings.toml (`preset = "default" | "vim"`, override `action = "key"`)
 - Proyek: ./loom.toml, ./AGENTS.md
 - Skills: ~/.loom/skills/, ./.loom/skills/
 - Commands: ~/.loom/commands/*.md
