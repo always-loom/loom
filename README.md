@@ -1,6 +1,6 @@
 # Loom
 
-Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.5.2-beta`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
+Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.6.2`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
 
 **Status:** beta, aktif dikembangkan. API dan perilaku dapat berubah. Baca [status proyek](docs/STATUS.md), [roadmap](docs/ROADMAP.md), dan [batasan yang diketahui](docs/PLATFORMS.md) sebelum mengandalkan fitur tertentu.
 
@@ -30,9 +30,11 @@ Modul yang aktif di TUI (`frontends/tui/src/app.rs`):
 - Pencarian dalam percakapan (`Ctrl+F`, `Enter`/`Shift+Enter`, `Esc`).
 - Riwayat input dan auto-save draft (`DraftStore`).
 - Preset tema `/theme [name]` (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) dan konfigurasi `~/.loom/theme.toml`.
-
-Modul widget yang sudah tersedia di `frontends/tui/src/ui/` tetapi belum terhubung ke `app.rs`:
-- `diff_view.rs` (inline diff viewer)
+- Modal `/sessions` (resume, rename, delete dengan konfirmasi, fork), `/worktrees`, wizard onboarding `/init`, dan kartu diagnostik post-edit (`diagnostics.rs`).
+- Peringatan konteks >80% dengan `/compact`, perintah git `/diff` dan `/status`, serta `/export [md|json]` dengan redaksi rahasia.
+- Auto-checkpoint sebelum edit multi-file/perintah shell berisiko (`Core::maybe_auto_checkpoint`), autocomplete perintah kustom (`.loom/commands/`, `~/.loom/commands/`).
+- Countdown retry streaming, dukungan `NO_COLOR` / mode ASCII (`TERM=dumb`, `LOOM_ASCII=1`), scrollbar + indikator `↓ New messages`, serta viewport clipping untuk scrollback panjang (2.000+ baris).
+- Inline diff viewer (`diff_view.rs`), kartu tool collapsible (`tool_card.rs`), panel subagent (`subagent_panel.rs`), dan fuzzy `@file` picker dengan side preview (`file_picker.rs`).
 - `tool_card.rs` (kartu tool yang dapat dilipat)
 - `subagent_panel.rs` (panel subagent)
 - `worktree_modal.rs` (modal review `/worktrees`)

@@ -758,6 +758,18 @@ impl Core {
     }
 
     /// Newest checkpoints first.
+    /// Check whether a multi-file edit or risky shell command should trigger a local checkpoint.
+    /// Non-fatal: logs warnings on failure instead of crashing the caller.
+    pub fn maybe_auto_checkpoint(
+        &self,
+        edited_files: &[&str],
+        shell_cmd: Option<&str>,
+    ) -> Option<auto_checkpoint::CheckpointTrigger> {
+        let trigger = auto_checkpoint::should_auto_checkpoint(edited_files, shell_cmd)?;
+        tracing::info!(?trigger, "Auto-checkpoint triggered before edit/shell action");
+        Some(trigger)
+    }
+
     pub fn checkpoints(&self, limit: usize) -> Result<Vec<CheckpointInfo>> {
         self.checkpoint()?
             .list(limit)

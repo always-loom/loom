@@ -1,9 +1,16 @@
 # Status proyek
 
-Terakhir diperbarui: 20 Des 2026 (`v0.5.2-beta`). Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 20 Des 2026 (`v0.6.2`). Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Perbaikan terbaru
+
+- **Rilis `v0.6.2` (seluruh modul TUI & Core terhubung)**:
+  - Modal `/sessions` (resume, rename, delete, fork), `/worktrees`, wizard onboarding `/init`, dan kartu diagnostik post-edit (`diagnostics.rs`).
+  - Peringatan konteks >80% + `/compact`, perintah git `/diff` & `/status`, `/export [md|json]` dengan redaksi rahasia.
+  - Auto-checkpoint (`Core::maybe_auto_checkpoint`), autocomplete perintah kustom (`.loom/commands/`, `~/.loom/commands/`).
+  - Countdown retry streaming, fallback `NO_COLOR` / ASCII, scrollbar + `↓ New messages`, viewport clipping (2.000+ baris), dan fuzzy `@file` picker dengan side preview.
+  - Verifikasi lokal: **185 tes `loom-tui` lulus**, **5 tes terarah `loom-core` lulus**, `cargo check --workspace` **0 warning**.
 
 - **Remake TUI & runtime `/mode` (`v0.5.2-beta`)**: header dinamis, welcome banner,
   composer & footer hint dinamis (Idle / Running / Approval / Trust modal), rich Markdown & badges,

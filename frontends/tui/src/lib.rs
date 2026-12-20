@@ -984,21 +984,39 @@ async fn run_tui_command(
                 }
             }
         }
-        "export" => match core.export_session(session.session_id()).await {
-            Ok(json) => {
-                let short: String = session.session_id().chars().take(8).collect();
-                let path = core
-                    .workspace_root()
-                    .join(format!("loom-export-{short}.json"));
-                match std::fs::write(&path, json) {
-                    Ok(()) => app.push_notice(format!("Exported session to {}.", path.display())),
-                    Err(error) => {
-                        app.input_error(format!("Could not write {}: {error}", path.display()))
-                    }
-                }
+        "worktrees" => app.open_worktree_modal(),
+        "init" => app.open_onboarding_wizard(),
+        "export" => {
+            let args: Vec<&str> = input
+                .split_whitespace()
+                .skip(1)
+                .collect();
+            let (format, custom_path) = match args.first().copied() {
+                Some("md") | Some("markdown") => (ui::export::ExportFormat::Markdown, args.get(1).copied()),
+                Some("json") => (ui::export::ExportFormat::Json, args.get(1).copied()),
+                Some(p) => (ui::export::ExportFormat::Markdown, Some(p)),
+                None => (ui::export::ExportFormat::Markdown, None),
+            };
+            let short: String = session.session_id().chars().take(8).collect();
+            let ext = match format {
+                ui::export::ExportFormat::Markdown => "md",
+                ui::export::ExportFormat::Json => "json",
+            };
+            let raw_path = custom_path
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("loom-export-{short}.{ext}"));
+            match ui::export::write_export(
+                Path::new(&raw_path),
+                core.workspace_root(),
+                format,
+                &format!("Loom Session {short}"),
+                &[],
+                &[],
+            ) {
+                Ok(saved) => app.push_notice(format!("Exported session to {}.", saved.display())),
+                Err(error) => app.input_error(format!("Could not export session: {error}")),
             }
-            Err(error) => app.input_error(format!("Could not export session: {error}")),
-        },
+        }
         "model" | "models" => {
             let mut models = core.model_choices();
             models.push(model_picker::ADD_MODEL_ENTRY.into());

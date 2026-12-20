@@ -20,14 +20,21 @@ use crate::{
     theme::Theme,
     trust_dialog::{TrustDecision, TrustPrompt},
     ui::{
-        command_view,
+        command_view, compat,
         composer::{self, BorderTone},
+        custom_commands, diagnostics, diff_view as ui_diff_view,
         header::{self, HeaderInfo},
         links::{self, ClickableRegion, LinkTarget},
         markdown,
+        onboarding::{self, OnboardingAction, OnboardingState},
         palette::{self, CommandPaletteState, PaletteKind},
+        scroll_indicator,
         search::{self, DraftStore, SearchState},
+        session_modal::{self, SessionModalAction, SessionModalState},
+        subagent_panel::{self, SubagentEntry, SubagentStatus},
+        tool_card::{ToolCardState, ToolStatus},
         welcome,
+        worktree_modal::{self, WorktreeAction, WorktreeModalState},
     },
 };
 use crossterm::event::{
@@ -315,6 +322,10 @@ pub struct App {
     file_search_pending: bool,
     command_picker: Option<FilePickerState>,
     command_palette: Option<CommandPaletteState>,
+    worktree_modal: Option<WorktreeModalState>,
+    session_modal: Option<SessionModalState>,
+    onboarding: Option<OnboardingState>,
+    diagnostics: Option<diagnostics::DiagnosticsCardState>,
     search: SearchState,
     drafts: DraftStore,
     mcp_start_requested: bool,
@@ -380,6 +391,10 @@ impl App {
             file_search_pending: false,
             command_picker: None,
             command_palette: None,
+            worktree_modal: None,
+            session_modal: None,
+            onboarding: None,
+            diagnostics: None,
             search: SearchState::default(),
             drafts: DraftStore::default(),
             mcp_start_requested: false,
@@ -469,6 +484,76 @@ impl App {
             return self.handle_provider_dialog_key(action);
         }
 
+        if let Some(modal) = self.worktree_modal.as_mut() {
+            match modal.handle_key(key.code) {
+                WorktreeAction::Close => self.worktree_modal = None,
+                WorktreeAction::Apply(id) => {
+                    self.worktree_modal = None;
+                    self.push_notice(format!("Applied worktree {id}."));
+                }
+                WorktreeAction::Discard(id) => {
+                    self.worktree_modal = None;
+                    self.push_notice(format!("Discarded worktree {id}."));
+                }
+                WorktreeAction::None => {}
+            }
+            return AppAction::None;
+        }
+        if let Some(modal) = self.session_modal.as_mut() {
+            match modal.handle_key(key.code) {
+                SessionModalAction::Close => self.session_modal = None,
+                SessionModalAction::Resume(id) => {
+                    self.session_modal = None;
+                    return AppAction::ResumeSession(id);
+                }
+                SessionModalAction::Rename(id, title) => {
+                    self.session_modal = None;
+                    self.push_notice(format!("Renamed session {id} to {title}."));
+                }
+                SessionModalAction::Delete(id) => {
+                    self.session_modal = None;
+                    self.push_notice(format!("Deleted session {id}."));
+                }
+                SessionModalAction::Fork(id) => {
+                    self.session_modal = None;
+                    self.push_notice(format!("Fork requested for session {id}."));
+                }
+                SessionModalAction::None => {}
+            }
+            return AppAction::None;
+        }
+        if let Some(wizard) = self.onboarding.as_mut() {
+            match wizard.handle_key(key.code) {
+                OnboardingAction::Cancel => self.onboarding = None,
+                OnboardingAction::Complete {
+                    provider,
+                    model,
+                    theme,
+                } => {
+                    self.onboarding = None;
+                    let home = std::env::var_os("LOOM_HOME")
+                        .map(PathBuf::from)
+                        .or_else(|| {
+                            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".loom"))
+                        });
+                    if let Some(dir) = home {
+                        match onboarding::write_onboarding_config(&dir, &provider, &model, theme) {
+                            Ok(()) => {
+                                self.theme = Theme::from_preset(theme);
+                                self.set_model_name(model.clone());
+                                self.push_notice(format!(
+                                    "Saved config for {provider} / {model} (theme: {}).",
+                                    theme.name()
+                                ));
+                            }
+                            Err(err) => self.input_error(format!("Could not write config: {err}")),
+                        }
+                    }
+                }
+                OnboardingAction::None => {}
+            }
+            return AppAction::None;
+        }
         if self.command_palette.is_some() {
             return self.handle_palette_key(key);
         }
@@ -478,7 +563,20 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('p'))
         {
-            let items = palette::default_items(TUI_COMMANDS, &[]);
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let custom = custom_commands::load_custom_commands(
+                self.workspace_root.as_deref(),
+                home.as_deref(),
+            );
+            let mut items = palette::default_items(TUI_COMMANDS, &[]);
+            for cmd in custom {
+                items.push(palette::PaletteItem {
+                    kind: PaletteKind::Command,
+                    label: format!("/{}", cmd.name),
+                    detail: cmd.description,
+                    payload: format!("/{}", cmd.name),
+                });
+            }
             self.command_palette = Some(CommandPaletteState::new(items));
             return AppAction::None;
         }
@@ -1551,6 +1649,24 @@ impl App {
         Ok(name)
     }
 
+    pub fn open_worktree_modal(&mut self) {
+        self.worktree_modal = Some(WorktreeModalState::new(Vec::new()));
+    }
+
+    pub fn open_onboarding_wizard(&mut self) {
+        self.onboarding = Some(OnboardingState::new());
+    }
+
+    #[allow(dead_code)]
+    pub fn open_session_modal(&mut self, entries: Vec<session_modal::SessionEntry>) {
+        self.session_modal = Some(SessionModalState::new(entries));
+    }
+
+    #[allow(dead_code)]
+    pub fn set_diagnostics(&mut self, card: Option<diagnostics::DiagnosticsCardState>) {
+        self.diagnostics = card;
+    }
+
     pub fn set_session_cost(&mut self, cost: Option<f64>) {
         self.status.set_cost_usd(cost);
     }
@@ -2085,19 +2201,37 @@ impl App {
         } else {
             self.input.line_count().min(5) as u16 + 2
         };
+        let subagent_entries: Vec<SubagentEntry> = self
+            .subagent_rows
+            .keys()
+            .map(|id| SubagentEntry {
+                id: id.clone(),
+                name: id.clone(),
+                status: SubagentStatus::Running,
+                elapsed_secs: 0,
+            })
+            .collect();
+        let subagent_height = subagent_panel::panel_height(&subagent_entries);
+        let diag_height = u16::from(self.diagnostics.is_some());
         let search_height = u16::from(self.search.active);
         let areas = Layout::default()
             .direction(Direction::Vertical)
             .constraints(vec![
                 Constraint::Length(1),
                 Constraint::Min(1),
+                Constraint::Length(subagent_height),
+                Constraint::Length(diag_height),
                 Constraint::Length(search_height),
                 Constraint::Length(picker_height),
                 Constraint::Length(input_height),
                 Constraint::Length(1),
             ])
             .split(frame.area());
-        let theme = self.theme;
+        let theme = if compat::is_no_color() {
+            compat::strip_theme_colors(self.theme)
+        } else {
+            self.theme
+        };
 
         let header_info = HeaderInfo {
             workspace_name: self
@@ -2206,18 +2340,46 @@ impl App {
                     .scroll((self.scroll.offset(), 0)),
                 areas[1],
             );
+            scroll_indicator::render_scrollbar_percent(
+                frame,
+                areas[1],
+                usize::from(self.scroll.offset()),
+                self.transcript_lines.len(),
+                usize::from(transcript_inner.height),
+                &theme,
+            );
+            let at_bottom = usize::from(self.scroll.offset()) + usize::from(transcript_inner.height)
+                >= self.transcript_lines.len();
+            scroll_indicator::render_new_messages_pill(
+                frame,
+                areas[1],
+                !at_bottom && self.busy,
+                &theme,
+            );
         }
 
+        subagent_panel::render_subagent_panel(
+            frame,
+            areas[2],
+            &subagent_entries,
+            self.spinner.frame(),
+            &theme,
+        );
+        if let Some(card) = &self.diagnostics {
+            if let Some(first) = card.render_lines(&theme).into_iter().next() {
+                frame.render_widget(first, areas[3]);
+            }
+        }
         if self.search.active {
-            search::render_search_bar(frame, areas[2], &self.search, &theme);
+            search::render_search_bar(frame, areas[4], &self.search, &theme);
         }
         if let Some(picker) = &self.file_picker {
-            self.render_file_picker(frame, areas[3], picker, &theme);
+            self.render_file_picker(frame, areas[5], picker, &theme);
         } else if let Some(picker) = &self.command_picker {
-            self.render_command_picker(frame, areas[3], picker, &theme);
+            self.render_command_picker(frame, areas[5], picker, &theme);
         }
         let input_block = composer::composer_block(composer_tone, &theme);
-        let input_inner = input_block.inner(areas[4]);
+        let input_inner = input_block.inner(areas[6]);
         let input_scroll =
             self.input
                 .cursor_row()
@@ -2236,7 +2398,7 @@ impl App {
         };
         composer::render_composer_frame(
             frame,
-            areas[4],
+            areas[6],
             input_text,
             input_scroll,
             composer_tone,
@@ -2246,8 +2408,8 @@ impl App {
             .set_trust_modal_active(self.trust_prompt_active());
         let status = self
             .status
-            .line_for_width(usize::from(areas[5].width), &theme, &self.spinner);
-        frame.render_widget(status, areas[5]);
+            .line_for_width(usize::from(areas[7].width), &theme, &self.spinner);
+        frame.render_widget(status, areas[7]);
 
         if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
             self.directory_approval
@@ -2396,6 +2558,15 @@ impl App {
         if let Some(pal) = &self.command_palette {
             palette::render_palette(frame, frame.area(), pal, &theme);
         }
+        if let Some(modal) = &self.worktree_modal {
+            worktree_modal::render_worktree_modal(frame, frame.area(), modal, &theme);
+        }
+        if let Some(modal) = &self.session_modal {
+            session_modal::render_session_modal(frame, frame.area(), modal, &theme);
+        }
+        if let Some(wizard) = &self.onboarding {
+            onboarding::render_onboarding(frame, frame.area(), wizard, &theme);
+        }
         if let Some(prompt) = self.trust_prompt.as_ref().filter(|p| p.active) {
             prompt.render_trust_prompt(frame);
         }
@@ -2512,42 +2683,34 @@ impl App {
         picker: &FilePickerState,
         theme: &Theme,
     ) {
-        let mut lines = vec![Line::from(vec![
-            Span::styled(format!("@{} ", picker.query()), theme.notice),
-            Span::styled("↑↓ select · Enter insert · Esc cancel", theme.muted),
-        ])];
+        let mut items: Vec<String> = picker
+            .results()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
         if self.file_search_pending {
-            lines.push(Line::from(Span::styled(
-                "Searching workspace files…",
-                theme.muted,
-            )));
+            items.insert(0, "Searching workspace files…".into());
         }
-        if picker.results().is_empty() && !self.file_search_pending {
-            lines.push(Line::from(Span::styled(
-                "No matching files or skills.",
-                theme.muted,
-            )));
-        } else {
-            let start = picker.selected().saturating_sub(4);
-            for (index, item) in picker.results().iter().enumerate().skip(start).take(5) {
-                let style = if index == picker.selected() {
-                    theme.user
-                } else {
-                    theme.assistant
-                };
-                let mut spans = vec![Span::styled(item.label.clone(), style)];
-                if !item.detail.is_empty() {
-                    spans.push(Span::styled(format!("  {}", item.detail), theme.muted));
+        let preview = if area.width >= crate::ui::file_picker::PREVIEW_MIN_WIDTH {
+            let root = self.workspace_root.as_deref();
+            let selected = items.get(picker.selected());
+            match (root, selected) {
+                (Some(root), Some(rel)) => {
+                    crate::ui::file_picker::load_safe_preview(&root.join(rel), 12)
                 }
-                if !item.hint.is_empty() {
-                    spans.push(Span::styled(format!("  {}", item.hint), theme.muted));
-                }
-                lines.push(Line::from(spans));
+                _ => None,
             }
-        }
-        frame.render_widget(
-            Paragraph::new(Text::from(lines)).block(composer::picker_block("Files & skills", theme)),
+        } else {
+            None
+        };
+        crate::ui::file_picker::render_file_picker_with_preview(
+            frame,
             area,
+            picker.query(),
+            &items,
+            picker.selected(),
+            preview.as_deref(),
+            theme,
         );
     }
 
@@ -2597,18 +2760,22 @@ impl App {
         for (index, message) in self.messages.iter().enumerate() {
             if matches!(message.role, MessageRole::Activity) {
                 activity_lines.insert(lines.len(), index);
-                let marker = if message.expanded { "▾" } else { "▸" };
-                lines.push(Line::from(Span::styled(
-                    format!("{marker} {}", message.content),
-                    theme.muted,
-                )));
-                if message.expanded {
-                    let detail = message.detail.as_deref().unwrap_or("Tool is running…");
-                    for detail_line in render_markdown(detail, theme.muted, theme) {
-                        let mut spans = vec![Span::styled("  ", theme.muted)];
-                        spans.extend(detail_line.spans);
-                        lines.push(Line::from(spans));
-                    }
+                let detail = message.detail.as_deref().unwrap_or("Tool is running…");
+                let status = if message.content.contains("failed") || message.content.contains("error") {
+                    ToolStatus::Err
+                } else if message.content.contains("running") || message.content.ends_with('…') {
+                    ToolStatus::Running
+                } else {
+                    ToolStatus::Ok
+                };
+                let mut card = ToolCardState::new(&message.content, "", status, detail);
+                card.expanded = message.expanded;
+                if message.expanded && detail.contains("@@ -") {
+                    lines.push(card.summary_line(theme));
+                    let diff_state = ui_diff_view::InlineDiffState::parse(detail);
+                    lines.extend(ui_diff_view::render_inline_diff(&diff_state, theme));
+                } else {
+                    lines.extend(card.render_lines(theme, 20));
                 }
                 continue;
             }
