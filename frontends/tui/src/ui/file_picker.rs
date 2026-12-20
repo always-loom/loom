@@ -244,6 +244,25 @@ mod tests {
     }
 
     #[test]
+    fn fuzzy_ranking_handles_spaces_and_unicode_paths() {
+        let paths = vec![
+            "docs/readme.md".to_owned(),
+            "dir with spaces/café résumé.rs".to_owned(),
+        ];
+        let ranked = rank_files(&paths, "café", 5);
+        assert_eq!(ranked, vec!["dir with spaces/café résumé.rs".to_owned()]);
+
+        let dir = std::env::temp_dir().join(format!("loom-fp-unicode-{}", std::process::id()));
+        let nested = dir.join("dir with spaces");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("café résumé.rs");
+        std::fs::write(&file, "fn café() {}\n").unwrap();
+        let preview = load_safe_preview(&file, 10).unwrap();
+        assert!(preview.contains("fn café()"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn fuzzy_ranking_boosts_filename_matches() {
         let paths = vec![
             "config/nested/other.rs".to_string(),

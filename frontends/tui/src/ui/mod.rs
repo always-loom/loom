@@ -1,14 +1,22 @@
 //! Reusable TUI layout and chrome widgets.
 
 pub mod command_view;
+pub mod compat;
 pub mod composer;
+pub mod custom_commands;
+pub mod diagnostics;
 pub mod diff_view;
+pub mod export;
 pub mod file_picker;
+pub mod git_view;
 pub mod header;
 pub mod links;
 pub mod markdown;
+pub mod onboarding;
 pub mod palette;
+pub mod scroll_indicator;
 pub mod search;
+pub mod session_modal;
 pub mod subagent_panel;
 pub mod tool_card;
 pub mod welcome;

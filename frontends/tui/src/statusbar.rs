@@ -26,6 +26,13 @@ pub enum Activity {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryState {
+    pub attempt: u8,
+    pub max_attempts: u8,
+    pub seconds_left: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct StatusBar {
     activity: Activity,
@@ -35,6 +42,7 @@ pub struct StatusBar {
     mcp_count: usize,
     subagent_count: usize,
     trust_modal_active: bool,
+    retry: Option<RetryState>,
 }
 
 /// Renders a compact unicode block progress bar (`█` filled, `░` empty).
@@ -98,7 +106,33 @@ fn spans_width(spans: &[Span<'static>]) -> usize {
 
 impl StatusBar {
     pub fn set_activity(&mut self, activity: Activity) {
+        if matches!(
+            activity,
+            Activity::Completed | Activity::Failed | Activity::Interrupted
+        ) {
+            self.retry = None;
+        }
         self.activity = activity;
+    }
+
+    #[allow(dead_code)]
+    pub fn set_retry(&mut self, retry: Option<RetryState>) {
+        self.retry = retry;
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_retry(&mut self) {
+        self.retry = None;
+    }
+
+    #[allow(dead_code)]
+    pub fn retry_label(&self) -> Option<String> {
+        self.retry.map(|r| {
+            format!(
+                "Retrying in {}s ({}/{})...",
+                r.seconds_left, r.attempt, r.max_attempts
+            )
+        })
     }
 
     pub fn add_usage(&mut self, usage: &TokenUsage) {
@@ -184,6 +218,15 @@ impl StatusBar {
         theme: &Theme,
         spinner: &Spinner,
     ) {
+        if let Some(retry_label) = self.retry_label() {
+            let style = theme.notice;
+            if self.activity == Activity::Running {
+                spans.push(Span::styled(spinner.frame(), style));
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(retry_label, style));
+            return;
+        }
         let (full_label, style) = self.activity_parts(theme);
         if self.activity == Activity::Running {
             spans.push(Span::styled(spinner.frame(), style));
@@ -217,6 +260,20 @@ impl StatusBar {
                 format!(" {} left", meter.remaining())
             };
             spans.push(Span::styled(label, theme.muted));
+            if meter.capacity > 0 {
+                let pct = (u64::from(used) * 100) / u64::from(meter.capacity);
+                if pct > 80 {
+                    let warn_style = if pct >= 90 {
+                        Style::default().fg(Color::Red)
+                    } else {
+                        Style::default().fg(Color::Yellow)
+                    };
+                    spans.push(Span::styled(
+                        format!("  ⚠ ctx {pct}% /compact"),
+                        warn_style,
+                    ));
+                }
+            }
         }
     }
 
@@ -405,6 +462,28 @@ mod tests {
     }
 
     #[test]
+    fn warns_when_context_usage_exceeds_80_percent() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+
+        status.set_context_meter(Some(ContextMeter {
+            capacity: 100,
+            history: 80,
+            ..ContextMeter::default()
+        }));
+        assert!(!status.line(&theme, &spinner).to_string().contains("/compact"));
+
+        status.set_context_meter(Some(ContextMeter {
+            capacity: 100,
+            history: 85,
+            ..ContextMeter::default()
+        }));
+        let line = status.line(&theme, &spinner).to_string();
+        assert!(line.contains("⚠ ctx 85% /compact"));
+    }
+
+    #[test]
     fn context_bar_handles_ratios_and_zero_capacity() {
         assert_eq!(context_bar(0, 100, 8), "░░░░░░░░");
         assert_eq!(context_bar(50, 100, 8), "████░░░░");
@@ -522,5 +601,54 @@ mod tests {
         assert!(narrow.contains("Enter send · ↑/↓ scroll · Ctrl+C quit"));
         assert!(!narrow.contains("cache"));
         assert!(!narrow.contains("mcp:"));
+    }
+
+    #[test]
+    fn retry_countdown_formats_and_resets_on_finish() {
+        let mut status = StatusBar::default();
+        let theme = Theme::default();
+        let spinner = Spinner::default();
+        status.add_usage(&TokenUsage {
+            input_tokens: 42,
+            output_tokens: 17,
+            ..TokenUsage::default()
+        });
+        assert_eq!(status.retry_label(), None);
+
+        status.set_activity(Activity::Running);
+        status.set_retry(Some(RetryState {
+            attempt: 2,
+            max_attempts: 4,
+            seconds_left: 5,
+        }));
+        assert_eq!(
+            status.retry_label().as_deref(),
+            Some("Retrying in 5s (2/4)...")
+        );
+        let rendered = status.line(&theme, &spinner).to_string();
+        assert!(rendered.contains("Retrying in 5s (2/4)..."));
+        assert!(rendered.contains("in 42 / out 17 tokens"));
+
+        status.set_activity(Activity::Completed);
+        assert_eq!(status.retry_label(), None);
+        assert!(status.line(&theme, &spinner).to_string().contains("Completed"));
+
+        for terminal in [Activity::Failed, Activity::Interrupted] {
+            status.set_retry(Some(RetryState {
+                attempt: 1,
+                max_attempts: 3,
+                seconds_left: 2,
+            }));
+            status.set_activity(terminal);
+            assert_eq!(status.retry_label(), None);
+        }
+
+        status.set_retry(Some(RetryState {
+            attempt: 1,
+            max_attempts: 2,
+            seconds_left: 3,
+        }));
+        status.clear_retry();
+        assert_eq!(status.retry_label(), None);
     }
 }

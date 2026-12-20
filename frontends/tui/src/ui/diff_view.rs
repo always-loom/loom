@@ -1,6 +1,6 @@
 //! Reusable inline/unified diff viewer with hunk parsing, line numbers, and per-hunk approval.
 
-#![cfg_attr(not(test), allow(dead_code))]
+#![allow(dead_code)]
 
 use crossterm::event::KeyCode;
 use ratatui::text::{Line, Span};

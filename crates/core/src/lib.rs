@@ -47,6 +47,7 @@ use loom_workspace::file_index::FileIndex;
 mod context_meter;
 pub use context_meter::ContextMeter;
 mod input;
+pub mod auto_checkpoint;
 mod invocables;
 pub mod provider_setup;
 mod session_transfer;

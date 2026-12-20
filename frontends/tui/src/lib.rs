@@ -826,29 +826,14 @@ async fn run_tui_command(
         "copy" => clipboard_bridge::copy_last(app, core),
         "save-copy" => clipboard_bridge::save(app, core),
         "paste-image" => clipboard_bridge::paste(true, app, core, session),
-        "diff" => {
-            let root = core.workspace_root();
-            match (
-                loom_core::git::status(root).await,
-                loom_core::git::diff(root).await,
-            ) {
-                (Ok(status), Ok(diff)) => {
-                    let body = if diff.trim().is_empty() {
-                        status
-                    } else {
-                        format!("{status}\n{diff}")
-                    };
-                    if body.trim().is_empty() {
-                        app.push_notice("Working tree is clean.".into());
-                    } else {
-                        app.push_notice(body);
-                    }
-                }
-                (Err(error), _) | (_, Err(error)) => {
-                    app.input_error(format!("Could not read git diff: {error}"))
-                }
-            }
-        }
+        "status" => match ui::git_view::run_git_status(core.workspace_root()) {
+            Ok(status) => app.push_notice(status),
+            Err(error) => app.input_error(format!("Could not read git status: {error}")),
+        },
+        "diff" => match ui::git_view::run_git_diff(core.workspace_root()) {
+            Ok(diff) => app.push_notice(diff),
+            Err(error) => app.input_error(format!("Could not read git diff: {error}")),
+        },
         "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),
         "commands" => {
             let names = core.all_command_names();

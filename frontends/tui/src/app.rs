@@ -160,7 +160,9 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("copy", "Copy the last assistant response"),
     ("cd", "Change directory inside the current workspace"),
     ("cost", "Show session token usage and estimated cost"),
+    ("init", "Run onboarding setup wizard"),
     ("diff", "Show uncommitted git changes in the workspace"),
+    ("status", "Show git status summary"),
     ("doctor", "Show workspace and configuration diagnostics"),
     ("context", "Show the current context estimate"),
     (
@@ -2169,7 +2171,20 @@ impl App {
                         .collect::<String>()
                 })
                 .collect::<Vec<_>>();
-            self.clickable_regions = links::extract_regions_from_lines(&transcript_lines);
+            let scroll_start = usize::from(self.scroll.offset()).saturating_sub(20);
+            let scroll_end = (usize::from(self.scroll.offset())
+                + usize::from(transcript_inner.height)
+                + 20)
+                .min(transcript_lines.len());
+            let mut regions = if scroll_start < scroll_end {
+                links::extract_regions_from_lines(&transcript_lines[scroll_start..scroll_end])
+            } else {
+                Vec::new()
+            };
+            for region in &mut regions {
+                region.line += scroll_start;
+            }
+            self.clickable_regions = regions;
             let transcript_map =
                 ScreenMap::new(&transcript_lines, usize::from(transcript_inner.width));
             self.scroll
@@ -3833,5 +3848,38 @@ mod tests {
         assert!(header_text(&mut app, &mut terminal).contains("Plan"));
         assert_eq!(app.apply_mode_command("plan-only"), Ok("Plan-only".into()));
         assert!(header_text(&mut app, &mut terminal).contains("Plan-only"));
+    }
+
+    #[test]
+    fn renders_2000_line_scrollback_with_clipped_regions_without_panic() {
+        let mut app = App::new();
+        for i in 0..2_050 {
+            app.push_notice(format!("Line {i} https://example.com/{i} src/main.rs"));
+        }
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        assert!(app.clickable_regions.len() < 500);
+    }
+
+    #[test]
+    fn resumes_cleanly_after_compacted_event_and_updates_context_meter() {
+        let mut app = App::new();
+        app.apply_event(Event::Compacted {
+            before: 1200,
+            after: 300,
+        });
+        assert!(app.transcript_contains("Compacted"));
+        app.session_resumed(
+            "test-model",
+            vec![Message::new(Role::Assistant, "Compacted summary.")],
+        );
+        app.set_context_meter(loom_core::ContextMeter {
+            capacity: 4000,
+            history: 300,
+            ..loom_core::ContextMeter::default()
+        });
+        assert_eq!(app.context_meter().unwrap().remaining(), 3700);
+        assert!(app.transcript_contains("Compacted summary."));
     }
 }
