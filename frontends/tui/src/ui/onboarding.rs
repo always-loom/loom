@@ -164,12 +164,19 @@ pub fn render_onboarding(
         .padding(Padding::horizontal(1));
 
     let mut lines = Vec::new();
+    let divider = "─".repeat(width.saturating_sub(4) as usize);
+    let row_bg = if theme.title.fg.is_some() {
+        ratatui::style::Color::Rgb(34, 46, 62)
+    } else {
+        ratatui::style::Color::Reset
+    };
+    lines.push(Line::from(Span::styled(divider.clone(), theme.muted)));
     match state.step {
         OnboardingStep::Provider => {
             lines.push(Line::from(Span::styled("Step 1/4: Select provider", theme.heading)));
             for (i, p) in PROVIDERS.iter().enumerate() {
                 let style = if i == state.provider_idx {
-                    theme.border_focused.add_modifier(Modifier::BOLD)
+                    theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
                 } else {
                     theme.assistant
                 };
@@ -188,7 +195,7 @@ pub fn render_onboarding(
             lines.push(Line::from(Span::styled("Step 3/4: Select theme", theme.heading)));
             for (i, preset) in ThemePreset::ALL.iter().enumerate() {
                 let style = if i == state.theme_idx {
-                    theme.border_focused.add_modifier(Modifier::BOLD)
+                    theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
                 } else {
                     theme.assistant
                 };
@@ -215,7 +222,7 @@ pub fn render_onboarding(
             )));
         }
     }
-    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(divider, theme.muted)));
     lines.push(Line::from(Span::styled(
         "↑↓ choose · Enter next/save · Esc cancel",
         theme.muted,

@@ -85,18 +85,24 @@ pub fn render_list_with_error(
 ) {
     let visible = items.len().clamp(1, MAX_VISIBLE_ITEMS);
     let error_lines = u16::from(error.is_some());
-    let height = (visible as u16 + 3 + error_lines).min(area.height);
+    let height = (visible as u16 + 5 + error_lines).min(area.height);
     let rect = centered(area, 72, height);
     frame.render_widget(Clear, rect);
 
-    let mut lines = vec![Line::from(Span::styled(hint.to_owned(), theme.muted))];
+    let divider = "─".repeat(rect.width.saturating_sub(4) as usize);
+    let row_bg = if theme.title.fg.is_some() {
+        Color::Rgb(34, 46, 62)
+    } else {
+        Color::Reset
+    };
+    let mut lines = vec![Line::from(Span::styled(divider.clone(), theme.muted))];
     if items.is_empty() {
         lines.push(Line::from(Span::styled("Nothing to show.", theme.muted)));
     } else {
         let start = selected.saturating_add(1).saturating_sub(MAX_VISIBLE_ITEMS);
         for (index, item) in items.iter().enumerate().skip(start).take(MAX_VISIBLE_ITEMS) {
             let (prefix, style) = if index == selected {
-                ("› ", theme.user)
+                ("› ", theme.border_focused.bg(row_bg))
             } else {
                 ("  ", theme.assistant)
             };
@@ -106,6 +112,8 @@ pub fn render_list_with_error(
     if let Some(error) = error {
         lines.push(Line::from(Span::styled(error.to_owned(), theme.notice)));
     }
+    lines.push(Line::from(Span::styled(divider, theme.muted)));
+    lines.push(Line::from(Span::styled(hint.to_owned(), theme.muted)));
     frame.render_widget(Paragraph::new(lines).block(modal_block(title, theme)), rect);
 }
 
