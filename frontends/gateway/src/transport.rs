@@ -106,7 +106,7 @@ impl Transport {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(35))
             .user_agent(concat!(
-                "Loom (https://github.com/pandhu-rendra/loom, ",
+                "Loom (https://github.com/always-loom/loom, ",
                 env!("CARGO_PKG_VERSION"),
                 ")"
             ))

@@ -771,6 +771,15 @@ async fn run_tui_command(
     match command {
         "attachments" => app.open_attachment_picker(core.draft_file_mentions(&app.draft_text())),
         "permissions" => app.open_permissions_picker(session.decision_mode()),
+        "theme" => {
+            let argument = input
+                .split_once(char::is_whitespace)
+                .map(|(_, argument)| argument.trim())
+                .unwrap_or_default();
+            if let Err(error) = app.apply_theme_command(argument) {
+                app.input_error(error);
+            }
+        }
         "mode" => {
             let argument = input
                 .split_once(char::is_whitespace)

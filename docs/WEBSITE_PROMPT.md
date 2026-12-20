@@ -23,7 +23,7 @@ bertag setelah aset tersedia.
 ```sh
 python3 scripts/sync_website_installers.py /path/to/loom-web
 
-gh release download vX.Y.Z --repo pandhu-rendra/loom --dir release-assets \
+gh release download vX.Y.Z --repo always-loom/loom --dir release-assets \
   --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
 python3 scripts/sync_website_installers.py /path/to/loom-web --release-assets release-assets
 ```

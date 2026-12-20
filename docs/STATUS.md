@@ -1,9 +1,18 @@
 # Status proyek
 
-Terakhir diperbarui: 14 Des 2026. Perbarui file ini di akhir setiap sesi kerja.
+Terakhir diperbarui: 20 Des 2026 (`v0.5.2-beta`). Perbarui file ini di akhir setiap sesi kerja.
 Ringkasan otomatis per crate: `./scripts/status.sh`.
 
 ## Perbaikan terbaru
+
+- **Remake TUI & runtime `/mode` (`v0.5.2-beta`)**: header dinamis, welcome banner,
+  composer & footer hint dinamis (Idle / Running / Approval / Trust modal), rich Markdown & badges,
+  clickable URLs/paths/commands, desain ulang `/help`/`/tools`/`/doctor`, theme presets
+  (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) via `~/.loom/theme.toml` dan `/theme`,
+  command palette (`Ctrl+K`/`Ctrl+P`), pencarian percakapan (`Ctrl+F`), modal `/worktrees`,
+  serta widget Phase 1–3 di `frontends/tui/src/ui/`. Pergantian mode runtime terhubung lewat
+  `CoreSession::set_mode` dan `/mode`. Verifikasi lokal: **157 tes `loom-tui` lulus** dan
+  **52 tes lib `loom-core` lulus**.
 
 - Input bahasa alami tetap diputuskan model berdasarkan tujuan dan konteks; tidak ada routing
   berdasarkan kata kunci. Hanya sintaks eksplisit `!<command>` dan `/tool` yang memanggil tool tanpa
@@ -133,7 +142,7 @@ produksi mengembalikan 200 untuk GET dan HEAD, dengan byte yang cocok dengan
 checksum pada halaman Download. One-liner POSIX melaporkan belum ada rilis
 stabil dan keluar dengan kode 4. Kode Loom dan installer berlisensi
 [Apache 2.0](../LICENSE). Arsip rilis menyertakan salinan lisensi Loom.
-[Panduan instalasi](INSTALL.md) · [Verifikasi GitHub Actions](https://github.com/pandhu-rendra/loom/actions/runs/47969761456)
+[Panduan instalasi](INSTALL.md) · [Verifikasi GitHub Actions](https://github.com/always-loom/loom/actions/runs/47969761456)
 
 ## Sudah diimplementasi (dengan tes)
 

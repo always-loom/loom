@@ -1,9 +1,12 @@
 //! Structured formatters and renderers for built-in TUI slash commands.
 
+#[cfg(test)]
 use ratatui::style::{Color, Modifier, Style};
+#[cfg(test)]
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+#[cfg(test)]
 use crate::theme::Theme;
 
 /// Width threshold at or above which `/help` renders sections in a 2-column grid.
@@ -268,6 +271,7 @@ pub fn format_help(
 
 /// Renders `/help` as styled `ratatui` lines with headings, colored commands,
 /// muted descriptions, and a dimmed shortcut strip.
+#[cfg(test)]
 pub fn render_help(
     submit_key: &str,
     newline_key: &str,
@@ -533,6 +537,7 @@ pub fn format_tools(items: &[(String, Option<String>)], width: usize) -> String 
 }
 
 /// Renders tools grouped by category with colored tool names and dimmed `<arg>` hints.
+#[cfg(test)]
 pub fn render_tools(
     items: &[(String, Option<String>)],
     width: usize,
@@ -616,6 +621,7 @@ pub fn format_doctor_report(checks: &[(String, String, String)]) -> String {
 }
 
 /// Formats a titled key/detail list for built-in slash command outputs.
+#[cfg(test)]
 pub fn format_command_list(title: &str, items: &[(String, String)], empty_message: &str) -> String {
     if items.is_empty() {
         return format!("## {title}\n{empty_message}");
@@ -666,6 +672,7 @@ fn format_help_entry(entry: &HelpEntry, cmd_width: usize, max_width: usize) -> S
     truncate_display(&raw, max_width)
 }
 
+#[cfg(test)]
 fn push_styled_help_entry(
     spans: &mut Vec<Span<'static>>,
     entry: &HelpEntry,

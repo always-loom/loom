@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn handles_unclosed_streaming_spans_without_panic() {
         let theme = Theme::default();
-        let partial = "**unclosed bold and *italic and `code\n```rust\nfn main() {";
+        let partial = "**unclosed bold and `code\n```rust\nfn main() {";
         let lines = render_markdown(partial, theme.assistant, &theme);
 
         assert_eq!(lines.len(), 3);

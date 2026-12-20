@@ -72,6 +72,12 @@ build workspace terbaru. Rincian ada di [status proyek](STATUS.md#snapshot-terve
   - `loom setup` menyertakan opsi TOML sebagai komentar dan contoh environment kosong. Menunggu verifikasi native tiga OS.
 
 ## Fase 2 — TUI
+- [x] **Remake TUI & widget Phase 1–3 (`v0.5.2-beta`)**: header dinamis & welcome banner (`header.rs`, `welcome.rs`),
+      composer & footer hint dinamis, rich Markdown & clickable links (`markdown.rs`, `links.rs`), desain ulang
+      `/help`/`/tools`/`/doctor` (`command_view.rs`), command palette (`Ctrl+K`/`Ctrl+P`), pencarian percakapan
+      (`Ctrl+F`), modal `/worktrees`, theme presets (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`)
+      melalui `~/.loom/theme.toml` dan `/theme`, serta pergantian mode runtime lewat `CoreSession::set_mode` (`/mode`).
+      Verifikasi lokal: 157 tes `loom-tui` dan 52 tes lib `loom-core` lulus.
 - [x] **2.1 tui dasar** *(implementasi lokal selesai; menunggu CI native 3 OS)*: ratatui; render `Event` streaming;
       `markdown_render`; `theme`; `statusbar`; `scroll`; `spinner`; input satu baris dan pilihan approval tool.
   - `loom` tanpa subcommand membuka TUI. Subcommand seperti `loom config` tetap tersedia dari binary yang sama.

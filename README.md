@@ -1,6 +1,6 @@
 # Loom
 
-Loom adalah agen AI open source berbasis Rust untuk terminal. Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
+Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.5.2-beta`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
 
 **Status:** beta, aktif dikembangkan. API dan perilaku dapat berubah. Baca [status proyek](docs/STATUS.md), [roadmap](docs/ROADMAP.md), dan [batasan yang diketahui](docs/PLATFORMS.md) sebelum mengandalkan fitur tertentu.
 
@@ -9,13 +9,57 @@ Loom adalah agen AI open source berbasis Rust untuk terminal. Gunakan TUI intera
 ## Fitur
 
 - Provider OpenAI-compatible, Anthropic, Gemini, Ollama, dan endpoint kustom; pilihan model, fallback, serta pencatatan token.
-- TUI dan `loom exec`, sesi tersimpan, pencarian sesi, memory, skills, subagent, dan prompt yang membaca konteks proyek.
+- TUI interaktif dan `loom exec`, sesi tersimpan, pencarian sesi, memory, skills, subagent, dan prompt yang membaca konteks proyek.
 - Tool workspace untuk membaca, menulis, mengedit, dan menerapkan patch; tool shell berjalan melalui approval dan sandbox platform.
 - Tool web `web_fetch`; `web_search` tersedia dengan API key. Browser dan media dapat ditambahkan melalui MCP.
 - MCP, gateway Telegram/Discord, dan pengelolaan job cron selama proses Loom aktif.
+- Trust workspace interaktif via modal TUI (`trust_dialog.rs`) dengan live reload konfigurasi (`Core::trust_and_reload_workspace`), plus perintah CLI `loom trust [--status]` dan `loom untrust`.
+- Verifikasi plugin (`loom plugin verify`), diagnostik platform (`loom doctor`), dan redaksi rahasia otomatis pada `audit.jsonl` serta ekspor sesi.
 - Installer POSIX dan PowerShell dengan verifikasi SHA-256 serta paket rilis untuk enam target CPU/OS.
 
 Tool khusus memerlukan konfigurasi tambahan. Browser membutuhkan server Playwright MCP; media membutuhkan server/provider MCP. Computer use desktop, Kanban persisten, komentar inline pada artifact, nodes/perangkat, dan cron daemon di luar proses Loom belum tersedia. Rincian ada di [status](docs/STATUS.md).
+
+## Fitur TUI
+
+Modul yang aktif di TUI (`frontends/tui/src/app.rs`):
+- Header dinamis (versi `CARGO_PKG_VERSION`, nama workspace, branch git, badge mode dan trust) serta welcome banner di tengah layar.
+- Toggle runtime `/mode` (`build` / `plan` / `plan-only`) yang tersinkron dengan `CoreSession::set_mode`.
+- Render Markdown berwarna: heading, inline code, blok kode berbingkai, tabel, blockquote, dan badge status.
+- Tautan yang dapat diklik untuk URL (`http`/`https` saja), path file, dan perintah, serta tampilan output baru untuk `/help`, `/tools`, dan `/doctor`.
+- Command palette (`Ctrl+K` / `Ctrl+P`).
+- Pencarian dalam percakapan (`Ctrl+F`, `Enter`/`Shift+Enter`, `Esc`).
+- Riwayat input dan auto-save draft (`DraftStore`).
+- Preset tema `/theme [name]` (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) dan konfigurasi `~/.loom/theme.toml`.
+
+Modul widget yang sudah tersedia di `frontends/tui/src/ui/` tetapi belum terhubung ke `app.rs`:
+- `diff_view.rs` (inline diff viewer)
+- `tool_card.rs` (kartu tool yang dapat dilipat)
+- `subagent_panel.rs` (panel subagent)
+- `worktree_modal.rs` (modal review `/worktrees`)
+- `file_picker.rs` (fuzzy `@file` picker)
+
+## Keybindings dan Slash Commands
+
+### Keybindings Utama TUI
+
+| Tombol | Fungsi |
+|---|---|
+| `Ctrl+K` / `Ctrl+P` | Buka command palette |
+| `Ctrl+F` | Cari teks dalam percakapan |
+| `Enter` / `Shift+Enter` | Pindah hasil pencarian berikutnya / sebelumnya |
+| `Esc` | Tutup palette, pencarian, atau dialog aktif |
+
+### Slash Commands
+
+| Perintah | Fungsi |
+|---|---|
+| `/help` | Tampilkan daftar perintah dan ringkasan bantuan |
+| `/tools` | Tampilkan daftar tool yang tersedia |
+| `/doctor` | Jalankan diagnostik runtime dan platform |
+| `/mode [build\|plan\|plan-only]` | Ubah mode kerja sesi secara runtime |
+| `/theme [name]` | Ganti tema (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) |
+
+Referensi lengkap tersedia di [panduan keybindings](docs/KEYBINDINGS.md).
 
 ## Instalasi
 
@@ -64,9 +108,12 @@ loom setup
 loom doctor
 ```
 
-Atau mulai Loom, kirim satu tugas, atau lihat perintah:
+Atau kelola trust workspace, verifikasi plugin, dan mulai Loom:
 
 ```sh
+loom trust [--status]
+loom untrust
+loom plugin verify
 loom
 loom exec "Ringkas file README.md" --output-format stream-json
 loom --help
@@ -80,7 +127,7 @@ Web search membutuhkan API key pencarian. Web fetch hanya mengambil halaman publ
 
 Loom meminta approval untuk tool yang mengubah workspace, menjalankan shell, atau mengakses jaringan. Sandbox bergantung pada OS: Landlock di Linux, Seatbelt di macOS, dan AppContainer di Windows. `loom doctor` melaporkan kemampuan platform. Mode sandbox `full` menjalankan tool tanpa pembatasan sandbox OS; gunakan hanya untuk lingkungan yang Anda percayai.
 
-Konten dari model, web, dan MCP adalah data tidak tepercaya. Jangan berikan kredensial yang tidak diperlukan. Baca [konfigurasi keamanan](docs/CONFIGURATION.md) dan [dukungan platform](docs/PLATFORMS.md).
+Konten dari model, web, dan MCP adalah data tidak tepercaya. Rahasia disamarkan secara otomatis pada `audit.jsonl` dan ekspor sesi. Jangan berikan kredensial yang tidak diperlukan. Baca [konfigurasi keamanan](docs/CONFIGURATION.md) dan [dukungan platform](docs/PLATFORMS.md).
 
 ## Pengembangan
 

@@ -154,6 +154,8 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 |---|---|---|
 | Kirim prompt | `Enter` | dapat diubah melalui `tui.submit_key` |
 | Tambah baris | `Shift+Enter` atau `Alt+Enter` | berlaku jika `tui.submit_key = "enter"` |
+| Command palette | `Ctrl+K` atau `Ctrl+P` | buka palette untuk aksi cepat dan navigasi perintah |
+| Cari percakapan | `Ctrl+F` | buka pencarian di riwayat chat; `Enter`/`Shift+Enter` berikutnya/sebelumnya, `Esc` tutup |
 | Interupsi / salin | `Ctrl+C` | salin bila ada seleksi; 2x untuk keluar |
 | Paste | `Ctrl+V` + paste bawaan terminal | lihat §4 |
 | Paste gambar | `Alt+V`, `/paste-image` | |
@@ -161,9 +163,13 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Batal seleksi / tutup dialog | `Esc` | |
 | Salin balasan terakhir | `/copy` | |
 | Pilih kata / baris | klik 2x / 3x | |
+| Klik link di chat | klik mouse | membuka atau menyalin URL, path file, dan perintah yang dapat diklik |
 | Approval tool | `y` / `s` / `n` | izinkan / izinkan sesi ini / tolak |
 | Review diff per hunk | `h`, `↑`/`↓`, `Space`, `Enter`, `Esc` | pilih hunk perubahan file. `PageUp`/`PageDown` menggulir. `Esc` kembali ke dialog izin |
 | Izin file eksternal atau navigasi | `y` / `s` / `n` | izinkan sekali / percayai path / tolak |
+| Mode agent runtime | `/mode [build\|plan\|plan-only]` | ganti mode eksekusi sesi aktif saat runtime lewat `CoreSession::set_mode` |
+| Tema TUI | `/theme [nama]` | ganti preset tema (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) |
+| Daftar worktree | `/worktrees` | buka modal manajemen git worktree |
 | Mode keputusan | `/permissions`, `↑`/`↓`, `Enter`, `Esc` | pilih kapan agent menunggu keputusan pengguna |
 | Picker model | `/model` atau `/models`, ketik ID/provider untuk filter, `↑`/`↓`, `Enter`, `Esc` | model dikelompokkan menurut provider; `Add model…` membuka provider tersimpan, `Add provider…` membuka setup provider |
 | Direktori | `/cd <path>` atau `/dir <path>` | pilih subdirektori workspace aktif, lalu verifikasi tujuan |
@@ -218,6 +224,14 @@ Picker memakai `Enter` untuk memilih.
 TUI mengaktifkan pelaporan modifier Kitty jika terminal mendukungnya.
 Jika terminal mengirim `Shift+Enter` sebagai `Enter` biasa, gunakan `Alt+Enter`
 untuk menambah baris pada pengaturan bawaan.
+
+### Footer dinamis
+
+Baris hint di footer berubah sesuai status TUI:
+- **Idle**: pintasan kirim, palette (`Ctrl+K`/`Ctrl+P`), cari (`Ctrl+F`), dan perintah umum.
+- **Running**: pintasan interupsi (`Ctrl+C`) selama agent atau tool berjalan.
+- **Approval**: opsi `y` (izinkan), `s` (izinkan sesi ini), `n` (tolak), dan `h` bila diff memiliki beberapa hunk.
+- **Trust modal**: opsi `y` (izinkan sekali), `s` (percayai path), `n`/`Esc` (tolak).
 
 ### Mode keputusan sesi
 

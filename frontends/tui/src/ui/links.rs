@@ -91,6 +91,7 @@ pub fn is_safe_url(url: &str) -> bool {
 
 /// Formats an OSC 8 terminal hyperlink escape sequence for safe URLs and
 /// control-free labels.
+#[cfg(test)]
 pub fn osc8_hyperlink(url: &str, label: &str) -> Option<String> {
     if !is_safe_url(url) || label.chars().any(char::is_control) {
         return None;

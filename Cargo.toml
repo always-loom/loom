@@ -7,7 +7,7 @@ version = "0.5.2-beta"
 edition = "2021"
 rust-version = "1.90"
 license = "Apache-2.0"
-repository = "https://github.com/pandhu-rendra/loom"
+repository = "https://github.com/always-loom/loom"
 
 [workspace.metadata.release]
 website = "https://useloom.my.id"

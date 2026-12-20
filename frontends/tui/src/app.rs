@@ -24,7 +24,10 @@ use crate::{
         composer::{self, BorderTone},
         header::{self, HeaderInfo},
         links::{self, ClickableRegion, LinkTarget},
-        markdown, welcome,
+        markdown,
+        palette::{self, CommandPaletteState, PaletteKind},
+        search::{self, DraftStore, SearchState},
+        welcome,
     },
 };
 use crossterm::event::{
@@ -168,6 +171,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("import", "Open a session from a Loom JSON export"),
     ("export", "Export the current session to JSON"),
     ("mode", "Cycle or set mode (build, plan, plan-only)"),
+    ("theme", "Switch theme preset (dark, light, catppuccin, gruvbox, tokyo-night)"),
     ("model", "Choose the active model"),
     ("models", "List available models"),
     ("mcp", "List configured MCP servers and tools"),
@@ -191,6 +195,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
         "Show or change directory inside the current workspace",
     ),
     ("workspace", "Switch to another workspace"),
+    ("worktrees", "Review pending subagent worktrees"),
 ];
 
 /// Return a TUI command when it takes precedence over a built-in, tool, MCP tool, or skill.
@@ -307,6 +312,9 @@ pub struct App {
     file_picker: Option<FilePickerState>,
     file_search_pending: bool,
     command_picker: Option<FilePickerState>,
+    command_palette: Option<CommandPaletteState>,
+    search: SearchState,
+    drafts: DraftStore,
     mcp_start_requested: bool,
     model_picker: Option<ModelPickerState>,
     permissions_picker: Option<dialogs::DialogState>,
@@ -348,6 +356,7 @@ pub struct App {
     model_name: Option<String>,
     workspace_trusted: bool,
     mode_label: String,
+    theme: Theme,
     last_failed: bool,
     busy: bool,
     should_quit: bool,
@@ -368,6 +377,9 @@ impl App {
             file_picker: None,
             file_search_pending: false,
             command_picker: None,
+            command_palette: None,
+            search: SearchState::default(),
+            drafts: DraftStore::default(),
             mcp_start_requested: false,
             model_picker: None,
             permissions_picker: None,
@@ -409,6 +421,7 @@ impl App {
             model_name: None,
             workspace_trusted: true,
             mode_label: "Build".into(),
+            theme: Theme::default(),
             last_failed: false,
             busy: false,
             should_quit: false,
@@ -452,6 +465,25 @@ impl App {
                 return AppAction::None;
             };
             return self.handle_provider_dialog_key(action);
+        }
+
+        if self.command_palette.is_some() {
+            return self.handle_palette_key(key);
+        }
+        if self.search.active {
+            return self.handle_search_key(key);
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('p'))
+        {
+            let items = palette::default_items(TUI_COMMANDS, &[]);
+            self.command_palette = Some(CommandPaletteState::new(items));
+            return AppAction::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('f') {
+            self.search.open();
+            self.search.refresh(&self.transcript_lines);
+            return AppAction::None;
         }
 
         let is_ctrl_c =
@@ -1330,6 +1362,72 @@ impl App {
         self.push_notice(format!("Switched to model {model}."));
     }
 
+    fn handle_palette_key(&mut self, key: KeyEvent) -> AppAction {
+        let Some(pal) = self.command_palette.as_mut() else {
+            return AppAction::None;
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.command_palette = None;
+            }
+            KeyCode::Up => pal.move_up(),
+            KeyCode::Down => pal.move_down(),
+            KeyCode::Backspace => pal.backspace(),
+            KeyCode::Enter => {
+                let selected = pal.selected_item().cloned();
+                self.command_palette = None;
+                if let Some(item) = selected {
+                    return match item.kind {
+                        PaletteKind::Command => AppAction::Submit(item.payload),
+                        PaletteKind::Session => AppAction::ResumeSession(item.payload),
+                        PaletteKind::Action => match item.payload.as_str() {
+                            "cycle_mode" => {
+                                if let Err(err) = self.apply_mode_command("") {
+                                    self.input_error(err);
+                                }
+                                AppAction::None
+                            }
+                            "toggle_search" => {
+                                self.search.open();
+                                self.search.refresh(&self.transcript_lines);
+                                AppAction::None
+                            }
+                            "clear" => {
+                                self.messages.clear();
+                                self.scroll = ScrollState::new();
+                                AppAction::None
+                            }
+                            _ => AppAction::None,
+                        },
+                    };
+                }
+            }
+            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                pal.insert_char(ch);
+            }
+            _ => {}
+        }
+        AppAction::None
+    }
+
+    fn handle_search_key(&mut self, key: KeyEvent) -> AppAction {
+        match key.code {
+            KeyCode::Esc => self.search.close(),
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.search.prev_match();
+            }
+            KeyCode::Enter => {
+                self.search.next_match();
+            }
+            KeyCode::Backspace => self.search.backspace(&self.transcript_lines),
+            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.search.insert_char(ch, &self.transcript_lines);
+            }
+            _ => {}
+        }
+        AppAction::None
+    }
+
     pub fn session_resumed(&mut self, model: &str, messages: Vec<Message>) {
         self.model_name = Some(model.to_owned());
         self.messages.clear();
@@ -1351,7 +1449,16 @@ impl App {
     }
 
     pub fn workspace_switched(&mut self, path: &std::path::Path) {
+        if let Some(prev) = self.workspace_root.as_ref() {
+            self.drafts
+                .save(prev.display().to_string(), self.input.text());
+        }
         self.set_workspace_info(path, self.workspace_trusted);
+        if let Some(restored) = self.drafts.take(&path.display().to_string()) {
+            self.input.set_text(&restored);
+        } else {
+            self.input.clear();
+        }
         self.messages.clear();
         self.tool_calls.clear();
         self.subagent_rows.clear();
@@ -1420,6 +1527,26 @@ impl App {
         self.set_mode_label(label.clone());
         self.push_notice(format!("Mode: {label}"));
         Ok(label)
+    }
+
+    pub fn apply_theme_command(&mut self, argument: &str) -> Result<String, String> {
+        let trimmed = argument.trim();
+        if trimmed.is_empty() {
+            let names: Vec<&str> = crate::theme::ThemePreset::ALL
+                .iter()
+                .map(|preset| preset.name())
+                .collect();
+            let list = names.join(", ");
+            self.push_notice(format!("Themes: {list}. Usage: /theme <name>"));
+            return Ok(list);
+        }
+        let Some(preset) = crate::theme::ThemePreset::from_name(trimmed) else {
+            return Err("Unknown theme. Options: dark, light, catppuccin, gruvbox, tokyo-night".into());
+        };
+        self.theme = Theme::from_preset(preset);
+        let name = preset.name().to_owned();
+        self.push_notice(format!("Theme: {name}"));
+        Ok(name)
     }
 
     pub fn set_session_cost(&mut self, cost: Option<f64>) {
@@ -1956,17 +2083,19 @@ impl App {
         } else {
             self.input.line_count().min(5) as u16 + 2
         };
+        let search_height = u16::from(self.search.active);
         let areas = Layout::default()
             .direction(Direction::Vertical)
             .constraints(vec![
                 Constraint::Length(1),
                 Constraint::Min(1),
+                Constraint::Length(search_height),
                 Constraint::Length(picker_height),
                 Constraint::Length(input_height),
                 Constraint::Length(1),
             ])
             .split(frame.area());
-        let theme = Theme::default();
+        let theme = self.theme;
 
         let header_info = HeaderInfo {
             workspace_name: self
@@ -2050,6 +2179,11 @@ impl App {
             self.transcript_map = Some(transcript_map);
             self.transcript_scroll = usize::from(self.scroll.offset());
             let transcript = self.highlight_selection(transcript);
+            let transcript = if self.search.active {
+                search::highlight_matches(transcript, &self.search)
+            } else {
+                transcript
+            };
             frame.render_widget(
                 Paragraph::new(transcript)
                     .block(transcript_block)
@@ -2059,13 +2193,16 @@ impl App {
             );
         }
 
+        if self.search.active {
+            search::render_search_bar(frame, areas[2], &self.search, &theme);
+        }
         if let Some(picker) = &self.file_picker {
-            self.render_file_picker(frame, areas[2], picker, &theme);
+            self.render_file_picker(frame, areas[3], picker, &theme);
         } else if let Some(picker) = &self.command_picker {
-            self.render_command_picker(frame, areas[2], picker, &theme);
+            self.render_command_picker(frame, areas[3], picker, &theme);
         }
         let input_block = composer::composer_block(composer_tone, &theme);
-        let input_inner = input_block.inner(areas[3]);
+        let input_inner = input_block.inner(areas[4]);
         let input_scroll =
             self.input
                 .cursor_row()
@@ -2084,7 +2221,7 @@ impl App {
         };
         composer::render_composer_frame(
             frame,
-            areas[3],
+            areas[4],
             input_text,
             input_scroll,
             composer_tone,
@@ -2094,8 +2231,8 @@ impl App {
             .set_trust_modal_active(self.trust_prompt_active());
         let status = self
             .status
-            .line_for_width(usize::from(areas[4].width), &theme, &self.spinner);
-        frame.render_widget(status, areas[4]);
+            .line_for_width(usize::from(areas[5].width), &theme, &self.spinner);
+        frame.render_widget(status, areas[5]);
 
         if let Some(approval) = self.pending_approval.as_mut().or_else(|| {
             self.directory_approval
@@ -2240,6 +2377,9 @@ impl App {
         }
         if let Some(dialog) = &self.provider_dialog {
             dialog.render(frame, frame.area(), &theme);
+        }
+        if let Some(pal) = &self.command_palette {
+            palette::render_palette(frame, frame.area(), pal, &theme);
         }
         if let Some(prompt) = self.trust_prompt.as_ref().filter(|p| p.active) {
             prompt.render_trust_prompt(frame);

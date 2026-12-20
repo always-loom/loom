@@ -52,7 +52,15 @@ serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-te
 - Log & redaksi: crates/logging
 - `loom doctor` memeriksa konfigurasi, `loom setup` membuat konfigurasi Ollama, dan
   `loom update` memeriksa rilis stabil GitHub. Kodenya di `frontends/cli/src`
-- Tema & markdown di TUI: frontends/tui/{theme,markdown_render}.rs
+- Tema & markdown di TUI: `frontends/tui/src/{theme,markdown_render}.rs` dengan preset `dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night` serta kustomisasi lewat `~/.loom/theme.toml` dan `/theme`.
+- Remake TUI (`frontends/tui/src/ui/`):
+  - Header dinamis & welcome banner: `header.rs`, `welcome.rs`
+  - Composer & footer hint dinamis: `composer.rs`, `statusbar.rs`
+  - Rich Markdown, badges, & clickable links (URL/path/command): `markdown.rs`, `links.rs`
+  - Tampilan perintah `/help`, `/tools`, `/doctor` yang didesain ulang: `command_view.rs`
+  - Command palette (`Ctrl+K`/`Ctrl+P`) & pencarian percakapan (`Ctrl+F`): `palette.rs`, `search.rs`
+  - Diff view, file picker, tool card, subagent panel, & worktree modal (`/worktrees`): `diff_view.rs`, `file_picker.rs`, `tool_card.rs`, `subagent_panel.rs`, `worktree_modal.rs`
+- Pergantian mode runtime (`/mode`): `CoreSession::set_mode` di `crates/core` terhubung ke perintah `/mode` di TUI.
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
