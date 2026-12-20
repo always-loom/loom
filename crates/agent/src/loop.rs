@@ -272,6 +272,10 @@ impl AgentRunner {
             return Ok(());
         }
 
+        if !looks_like_actionable_plan(&response.text) {
+            return Ok(());
+        }
+
         match request_plan_approval(context, &response.text).await {
             Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
             Approval::Deny | Approval::TrustPath | Approval::AllowHunks(_) => {
@@ -2251,8 +2255,47 @@ impl AgentRunner {
     }
 }
 
+/// Return `true` only when a Plan-mode reply proposes an actionable edit/build plan
+/// rather than plain conversational Q&A.
+fn looks_like_actionable_plan(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let has_plan_heading = lower.contains("## plan")
+        || lower.contains("## steps")
+        || lower.contains("implementation plan")
+        || lower.contains("proposed changes")
+        || lower.contains("files to edit");
+    let has_checklist = text.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("- [ ]") || t.starts_with("* [ ]")
+    });
+    let numbered_steps = text
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+            digits > 0 && t[digits..].starts_with(". ")
+        })
+        .count();
+    has_plan_heading || has_checklist || numbered_steps >= 2
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_qa_does_not_trigger_actionable_plan_approval() {
+        assert!(!super::looks_like_actionable_plan(
+            "Hello! How can I help you today?"
+        ));
+        assert!(!super::looks_like_actionable_plan(
+            "Rust ownership prevents data races at compile time."
+        ));
+        assert!(super::looks_like_actionable_plan(
+            "## Plan\n1. Edit src/lib.rs\n2. Run tests"
+        ));
+        assert!(super::looks_like_actionable_plan(
+            "- [ ] Update Cargo.toml\n- [ ] Rebuild"
+        ));
+    }
     use super::*;
 
     #[test]

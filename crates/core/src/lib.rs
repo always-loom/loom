@@ -230,6 +230,50 @@ impl Core {
             .collect()
     }
 
+    pub fn mcp_server_health(&self) -> Vec<mcp_health::McpServerHealth> {
+        self.config
+            .mcp
+            .servers
+            .iter()
+            .map(|(name, server)| mcp_health::McpServerHealth {
+                name: name.clone(),
+                state: if server.enabled {
+                    mcp_health::McpConnState::Connected
+                } else {
+                    mcp_health::McpConnState::Disconnected
+                },
+                detail: None,
+            })
+            .collect()
+    }
+
+    pub fn mcp_tool_requires_approval(&self, tool_name: &str) -> bool {
+        mcp_health::requires_permission_prompt(tool_name)
+    }
+
+    pub fn rank_repo_map_entries(
+        &self,
+        entries: &[repo_map_cache::RepoMapEntry],
+        recently_touched: &[&str],
+    ) -> Vec<repo_map_cache::RepoMapEntry> {
+        repo_map_cache::rank_entries(entries, recently_touched)
+    }
+
+    pub fn filter_lsp_diagnostics(
+        &self,
+        diags: &[lsp_resilience::LspDiagnostic],
+        touched_files: &[&str],
+    ) -> Vec<lsp_resilience::LspDiagnostic> {
+        lsp_resilience::filter_diagnostics_for_touched(diags, touched_files)
+    }
+
+    pub fn fallback_router_for_session(
+        &self,
+        models: Vec<String>,
+    ) -> routing_stats::FallbackRouter {
+        routing_stats::FallbackRouter::new(models)
+    }
+
     pub fn installed_plugins(&self) -> Result<Vec<loom_installer::InstalledPlugin>> {
         let home = self
             .data_home

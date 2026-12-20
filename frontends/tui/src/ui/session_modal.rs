@@ -162,6 +162,13 @@ pub fn render_session_modal(
         .padding(Padding::horizontal(1));
 
     let mut lines = Vec::new();
+    let divider = "─".repeat(width.saturating_sub(4) as usize);
+    lines.push(Line::from(Span::styled(divider.clone(), theme.muted)));
+    let row_bg = if theme.title.fg.is_some() {
+        ratatui::style::Color::Rgb(34, 46, 62)
+    } else {
+        ratatui::style::Color::Reset
+    };
     if state.entries.is_empty() {
         lines.push(Line::from(Span::styled("No saved sessions.", theme.muted)));
     } else {
@@ -169,14 +176,22 @@ pub fn render_session_modal(
             let selected = idx == state.selected;
             let prefix = if selected { "› " } else { "  " };
             let title_style = if selected {
-                theme.border_focused.add_modifier(Modifier::BOLD)
+                theme
+                    .border_focused
+                    .bg(row_bg)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 theme.assistant
+            };
+            let ts_style = if selected {
+                theme.muted.bg(row_bg)
+            } else {
+                theme.muted
             };
             lines.push(Line::from(vec![
                 Span::styled(prefix, title_style),
                 Span::styled(entry.title.clone(), title_style),
-                Span::styled(format!("  {}", entry.timestamp), theme.muted),
+                Span::styled(format!("  {}", entry.timestamp), ts_style),
             ]));
             if !entry.summary.is_empty() {
                 lines.push(Line::from(Span::styled(
@@ -187,7 +202,7 @@ pub fn render_session_modal(
         }
     }
 
-    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(divider, theme.muted)));
     if let Some(buffer) = &state.renaming {
         lines.push(Line::from(vec![
             Span::styled("Rename: ", theme.border_plan.add_modifier(Modifier::BOLD)),

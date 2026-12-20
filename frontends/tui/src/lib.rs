@@ -81,6 +81,14 @@ pub async fn run() -> Result<()> {
     let bracketed_paste = core.bracketed_paste_supported();
     let mut terminal = TerminalGuard::enter(bracketed_paste)?;
     let mut app = App::with_config(core.tui_config());
+    if let Some(data_home) = core.data_home() {
+        let keybindings_path = data_home.join("keybindings.toml");
+        let (_keybindings, keybinding_warnings) =
+            ui::keybindings::load_keybindings_with_override(&keybindings_path);
+        for warning in keybinding_warnings {
+            app.push_notice(warning);
+        }
+    }
     let workspace = core.workspace_root().to_path_buf();
     let needs_trust_prompt =
         trust_dialog::should_prompt_workspace_trust(core.data_home(), &workspace);
@@ -776,7 +784,9 @@ async fn run_tui_command(
                 .split_once(char::is_whitespace)
                 .map(|(_, argument)| argument.trim())
                 .unwrap_or_default();
-            if let Err(error) = app.apply_theme_command(argument) {
+            if argument.is_empty() {
+                app.open_theme_picker();
+            } else if let Err(error) = app.apply_theme_command(argument) {
                 app.input_error(error);
             }
         }
@@ -785,9 +795,13 @@ async fn run_tui_command(
                 .split_once(char::is_whitespace)
                 .map(|(_, argument)| argument.trim())
                 .unwrap_or_default();
-            match app.apply_mode_command(argument) {
-                Ok(_) => session.set_mode(app.mode()),
-                Err(error) => app.input_error(error),
+            if argument.is_empty() {
+                app.open_mode_picker();
+            } else {
+                match app.apply_mode_command(argument) {
+                    Ok(_) => session.set_mode(app.mode()),
+                    Err(error) => app.input_error(error),
+                }
             }
         }
         "cd" | "dir" | "workspace" => {
@@ -868,6 +882,19 @@ async fn run_tui_command(
                     .map(|item| (item.name, item.argument_hint))
                     .collect();
                 app.push_notice(ui::command_view::format_tools(&tool_items, 80));
+                return Ok(());
+            }
+            if command == "skills" {
+                let entries: Vec<ui::skills_view::SkillEntry> = items
+                    .into_iter()
+                    .map(|item| ui::skills_view::SkillEntry {
+                        name: item.name,
+                        scope: ui::skills_view::SkillScope::Project,
+                        enabled: true,
+                        description: item.description,
+                    })
+                    .collect();
+                app.push_notice(ui::skills_view::format_skills_report(&entries));
                 return Ok(());
             }
             let mut lines: Vec<String> = items
@@ -991,6 +1018,10 @@ async fn run_tui_command(
                 .split_whitespace()
                 .skip(1)
                 .collect();
+            if args.is_empty() {
+                app.open_export_picker();
+                return Ok(());
+            }
             let (format, custom_path) = match args.first().copied() {
                 Some("md") | Some("markdown") => (ui::export::ExportFormat::Markdown, args.get(1).copied()),
                 Some("json") => (ui::export::ExportFormat::Json, args.get(1).copied()),

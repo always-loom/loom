@@ -613,6 +613,36 @@ async fn run_session(
     Ok(ExitCode::SUCCESS)
 }
 
+#[allow(dead_code)]
+fn format_exec_json_summary(
+    ok: bool,
+    timed_out: bool,
+    denied: bool,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    modified_files: Vec<String>,
+) -> String {
+    let report = exec_watch::ExecJsonReport {
+        schema_version: 1,
+        ok,
+        exit_code: exec_watch::exit_code_for_outcome(ok, timed_out, denied),
+        events: Vec::new(),
+        modified_files,
+        tokens: exec_watch::ExecTokenSummary {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cache_read,
+        },
+    };
+    report.to_json()
+}
+
+#[allow(dead_code)]
+fn new_watch_guard(debounce_ms: u64, max_iterations: usize) -> exec_watch::WatchGuard {
+    exec_watch::WatchGuard::new(std::time::Duration::from_millis(debounce_ms), max_iterations)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,6 +20,7 @@ use crate::{
     theme::Theme,
     trust_dialog::{TrustDecision, TrustPrompt},
     ui::{
+        choice_picker::{self, ChoiceAction, ChoiceKind, ChoicePickerState},
         command_view, compat,
         composer::{self, BorderTone},
         custom_commands, diagnostics, diff_view as ui_diff_view,
@@ -322,6 +323,7 @@ pub struct App {
     file_search_pending: bool,
     command_picker: Option<FilePickerState>,
     command_palette: Option<CommandPaletteState>,
+    choice_picker: Option<ChoicePickerState>,
     worktree_modal: Option<WorktreeModalState>,
     session_modal: Option<SessionModalState>,
     onboarding: Option<OnboardingState>,
@@ -391,6 +393,7 @@ impl App {
             file_search_pending: false,
             command_picker: None,
             command_palette: None,
+            choice_picker: None,
             worktree_modal: None,
             session_modal: None,
             onboarding: None,
@@ -484,6 +487,29 @@ impl App {
             return self.handle_provider_dialog_key(action);
         }
 
+        if let Some(picker) = self.choice_picker.as_mut() {
+            match picker.handle_key(key.code) {
+                ChoiceAction::Cancel => self.choice_picker = None,
+                ChoiceAction::Select(ChoiceKind::Mode, value) => {
+                    self.choice_picker = None;
+                    if let Err(err) = self.apply_mode_command(&value) {
+                        self.input_error(err);
+                    }
+                }
+                ChoiceAction::Select(ChoiceKind::Theme, value) => {
+                    self.choice_picker = None;
+                    if let Err(err) = self.apply_theme_command(&value) {
+                        self.input_error(err);
+                    }
+                }
+                ChoiceAction::Select(ChoiceKind::Export, value) => {
+                    self.choice_picker = None;
+                    return AppAction::Submit(format!("/export {value}"));
+                }
+                ChoiceAction::None => {}
+            }
+            return AppAction::None;
+        }
         if let Some(modal) = self.worktree_modal.as_mut() {
             match modal.handle_key(key.code) {
                 WorktreeAction::Close => self.worktree_modal = None,
@@ -1649,6 +1675,18 @@ impl App {
         Ok(name)
     }
 
+    pub fn open_mode_picker(&mut self) {
+        self.choice_picker = Some(ChoicePickerState::mode_picker(&self.mode_label));
+    }
+
+    pub fn open_theme_picker(&mut self) {
+        self.choice_picker = Some(ChoicePickerState::theme_picker());
+    }
+
+    pub fn open_export_picker(&mut self) {
+        self.choice_picker = Some(ChoicePickerState::export_picker());
+    }
+
     pub fn open_worktree_modal(&mut self) {
         self.worktree_modal = Some(WorktreeModalState::new(Vec::new()));
     }
@@ -2119,6 +2157,7 @@ impl App {
                 provider,
                 ..
             } => {
+                self.status.set_fallback_model(Some(to_model.clone()));
                 self.push_notice(format!(
                     "Model {from_model} unavailable, using fallback {to_model} ({provider})."
                 ));
@@ -2558,6 +2597,9 @@ impl App {
         if let Some(pal) = &self.command_palette {
             palette::render_palette(frame, frame.area(), pal, &theme);
         }
+        if let Some(picker) = &self.choice_picker {
+            choice_picker::render_choice_picker(frame, frame.area(), picker, &theme);
+        }
         if let Some(modal) = &self.worktree_modal {
             worktree_modal::render_worktree_modal(frame, frame.area(), modal, &theme);
         }
@@ -2779,10 +2821,45 @@ impl App {
                 }
                 continue;
             }
+            if !lines.is_empty() {
+                lines.push(Line::default());
+            }
+            if matches!(message.role, MessageRole::Notice) {
+                activity_lines.insert(lines.len(), index);
+                let marker = if message.expanded { "▾" } else { "▸" };
+                let first_line = message
+                    .content
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                let is_multiline = message.content.lines().count() > 1 || first_line.len() > 80;
+                if !message.expanded && is_multiline {
+                    let preview: String = first_line.chars().take(77).collect();
+                    let suffix = if first_line.chars().count() > 77 {
+                        "…"
+                    } else {
+                        " (click to expand)"
+                    };
+                    lines.push(Line::from(Span::styled(
+                        format!("{marker} Info  {preview}{suffix}"),
+                        theme.muted,
+                    )));
+                } else {
+                    let mut body = render_markdown(&message.content, theme.muted, theme).into_iter();
+                    let mut head = vec![Span::styled(format!("{marker} Info  "), theme.muted)];
+                    if let Some(line) = body.next() {
+                        head.extend(line.spans);
+                    }
+                    lines.push(Line::from(head));
+                    lines.extend(body);
+                }
+                continue;
+            }
             let (label, body_style): (&str, Style) = match message.role {
                 MessageRole::User => ("You", theme.assistant),
                 MessageRole::Assistant => ("Loom", theme.assistant),
-                MessageRole::Notice => ("Info", theme.notice),
+                MessageRole::Notice => unreachable!("notice messages rendered above"),
                 MessageRole::Activity => unreachable!("activity messages rendered above"),
                 MessageRole::Error => ("Error", theme.error),
             };
@@ -3083,7 +3160,7 @@ mod tests {
             })
             .collect::<Vec<String>>();
 
-        assert_eq!(rendered, ["You  hai", "Loom  halo"]);
+        assert_eq!(rendered, ["You  hai", "", "Loom  halo"]);
     }
 
     #[test]
@@ -4048,5 +4125,23 @@ mod tests {
         });
         assert_eq!(app.context_meter().unwrap().remaining(), 3700);
         assert!(app.transcript_contains("Compacted summary."));
+    }
+
+    #[test]
+    fn info_row_is_muted_collapsed_and_spaced_between_turns() {
+        let mut app = App::new();
+        app.push_message(MessageRole::User, "hi".into());
+        app.push_notice("Line one\nLine two\nLine three".into());
+        app.push_message(MessageRole::Assistant, "hello".into());
+        let theme = Theme::default();
+        let (transcript, activity_lines) = app.transcript(&theme);
+        let texts: Vec<String> = transcript.lines.iter().map(|l| l.to_string()).collect();
+        // Blank spacer line exists between turns.
+        assert!(texts.iter().any(|l| l.is_empty()));
+        // Info row starts collapsed and is clickable in activity_lines.
+        let info_idx = texts.iter().position(|l| l.contains("▸ Info")).unwrap();
+        assert!(activity_lines.contains_key(&info_idx));
+        assert!(!texts.iter().any(|l| l.contains("Line two")));
+        assert_eq!(transcript.lines[info_idx].spans[0].style, theme.muted);
     }
 }

@@ -1,6 +1,9 @@
 //! Workspace file index for fuzzy searches that respect ignore rules.
 
-use crate::{ignore::walk, watcher::Invalidation};
+use crate::{
+    ignore::{is_broad_root, user_home, walk, MAX_WALK_ENTRIES},
+    watcher::Invalidation,
+};
 use loom_protocol::{LoomError, Result};
 use std::{
     path::{PathBuf, MAIN_SEPARATOR},
@@ -9,15 +12,18 @@ use std::{
 
 pub struct FileIndex {
     root: PathBuf,
-    watcher: Option<Invalidation>,
+    broad_root: bool,
+    watcher: Mutex<Option<Invalidation>>,
     paths: Mutex<Option<Arc<Vec<String>>>>,
 }
 
 impl FileIndex {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
+        let broad_root = is_broad_root(&root, user_home().as_deref());
         Self {
-            watcher: Invalidation::watch(&root).ok(),
+            broad_root,
+            watcher: Mutex::new(None),
             root,
             paths: Mutex::new(None),
         }
@@ -48,8 +54,15 @@ impl FileIndex {
             .collect())
     }
 
-    /// Build the workspace path cache before the first interactive search.
+    /// Build the workspace path cache (and start watcher off startup thread).
     pub fn warm(&self) -> Result<()> {
+        if !self.broad_root {
+            if let Ok(mut guard) = self.watcher.lock() {
+                if guard.is_none() {
+                    *guard = Invalidation::watch(&self.root).ok();
+                }
+            }
+        }
         self.cached_paths(false).map(|_| ())
     }
 
@@ -58,7 +71,12 @@ impl FileIndex {
             .paths
             .lock()
             .map_err(|_| LoomError::Internal("workspace file index lock is poisoned".into()))?;
-        let dirty = self.watcher.as_ref().is_none_or(Invalidation::changed);
+        let dirty = self
+            .watcher
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(Invalidation::changed))
+            .unwrap_or(true);
         if force || dirty {
             *cached = None;
         }
@@ -73,6 +91,9 @@ impl FileIndex {
     fn collect_paths(&self) -> Result<Vec<String>> {
         let mut paths = Vec::new();
         for result in walk(&self.root) {
+            if paths.len() >= MAX_WALK_ENTRIES {
+                break;
+            }
             let entry = result.map_err(|error| {
                 LoomError::Config(format!("could not index workspace files: {error}"))
             })?;
