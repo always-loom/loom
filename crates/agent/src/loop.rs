@@ -9,26 +9,26 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use loom_mcp::{McpApprovalHandler, McpProvider};
-use loom_memory::{recall::recall, store::MemoryStore};
-use loom_permission::{PermissionAction, PermissionManager, PermissionRequest};
-use loom_prompt::{
+use nonius_mcp::{McpApprovalHandler, McpProvider};
+use nonius_memory::{recall::recall, store::MemoryStore};
+use nonius_permission::{PermissionAction, PermissionManager, PermissionRequest};
+use nonius_prompt::{
     compaction::{plan_compaction, CompactionPlan},
     ProjectContext, PromptBuilder,
 };
-use loom_protocol::{
+use nonius_protocol::{
     attachment::Attachment,
     event::{Event, TokenUsage},
     message::{ContentBlock, Message, Role},
     op::{Approval, UserInput},
-    ChatRequest, LoomError, Result, StreamEvent, ToolDefinition,
+    ChatRequest, NoniusError, Result, StreamEvent, ToolDefinition,
 };
-use loom_provider::{fallback::StartedStream, LlmProvider, ProviderStream};
-use loom_runtime::{TurnContext, TurnRunner};
-use loom_security::audit_log::ToolOutcome;
-use loom_session::{CostReservation, SessionError, SessionStore};
-use loom_skills::SkillIndex;
-use loom_tools::{
+use nonius_provider::{fallback::StartedStream, LlmProvider, ProviderStream};
+use nonius_runtime::{TurnContext, TurnRunner};
+use nonius_security::audit_log::ToolOutcome;
+use nonius_session::{CostReservation, SessionError, SessionStore};
+use nonius_skills::SkillIndex;
+use nonius_tools::{
     registry::ToolRegistry,
     task::{TaskRunner, TaskTool},
     QuestionHandler, Tool, ToolApprovalHandler, ToolContext,
@@ -69,7 +69,7 @@ pub struct AgentRunner {
     memory: Option<MemoryStore>,
     subagents: Option<Arc<SubagentManager>>,
     tool_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
-    todos: loom_tools::todo::TodoList,
+    todos: nonius_tools::todo::TodoList,
 }
 
 impl AgentRunner {
@@ -128,7 +128,7 @@ impl AgentRunner {
             memory: None,
             subagents: Some(subagents),
             tool_approval_handler: None,
-            todos: loom_tools::todo::TodoList::default(),
+            todos: nonius_tools::todo::TodoList::default(),
         })
     }
 
@@ -203,7 +203,7 @@ impl AgentRunner {
             && self.config.model.supports_tools
             && self.provider.capabilities().tools
         {
-            let question = loom_tools::ask_question::AskQuestionTool.definition();
+            let question = nonius_tools::ask_question::AskQuestionTool.definition();
             vec![ToolDefinition {
                 name: question.name,
                 description: question.description,
@@ -236,7 +236,7 @@ impl AgentRunner {
                     self.append_message(message.clone()).await?;
                     history.push(message);
                 }
-                return Err(LoomError::Provider(
+                return Err(NoniusError::Provider(
                     "provider sent a tool call unavailable in this planning session".into(),
                 ));
             }
@@ -256,7 +256,7 @@ impl AgentRunner {
             rounds += 1;
         };
         if response.text.trim().is_empty() {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider did not produce a plan in plan mode".into(),
             ));
         }
@@ -265,7 +265,7 @@ impl AgentRunner {
         self.append_message(plan_message.clone()).await?;
         history.push(plan_message);
         if context.cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
 
         if self.current_mode() == AgentMode::PlanOnly {
@@ -277,7 +277,7 @@ impl AgentRunner {
         }
 
         match request_plan_approval(context, &response.text).await {
-            Approval::Deny if context.cancel.is_cancelled() => Err(LoomError::Cancelled),
+            Approval::Deny if context.cancel.is_cancelled() => Err(NoniusError::Cancelled),
             Approval::Deny | Approval::TrustPath | Approval::AllowHunks(_) => {
                 let message = "Plan denied; no changes were applied.";
                 context.events.emit(Event::TextDelta {
@@ -349,7 +349,7 @@ impl AgentRunner {
                 }
                 Ok(outcome.denial)
             }
-            Err(LoomError::Cancelled) => Err(LoomError::Cancelled),
+            Err(NoniusError::Cancelled) => Err(NoniusError::Cancelled),
             Err(error) => {
                 if deny_on_error {
                     Ok(Some(format!("hook dispatch failed: {error}")))
@@ -377,7 +377,7 @@ impl AgentRunner {
         };
         let report = tokio::select! {
             biased;
-            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancel.cancelled() => return Err(NoniusError::Cancelled),
             report = mcp.ensure_started(&approval, &context.cancel) => report?,
         };
         for (name, message) in &report.failed {
@@ -405,7 +405,7 @@ impl AgentRunner {
 
         loop {
             if context.cancel.is_cancelled() {
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
             self.compact_if_needed(context, history, &prompt.system_message, &definitions)
                 .await?;
@@ -414,7 +414,7 @@ impl AgentRunner {
 
             if response.tool_calls.is_empty() {
                 if response.text.trim().is_empty() {
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "provider returned an empty response".into(),
                     ));
                 }
@@ -424,7 +424,7 @@ impl AgentRunner {
                 history.push(message);
                 self.dispatch_on_message(context, &text).await?;
                 return if context.cancel.is_cancelled() {
-                    Err(LoomError::Cancelled)
+                    Err(NoniusError::Cancelled)
                 } else {
                     Ok(())
                 };
@@ -436,7 +436,7 @@ impl AgentRunner {
                     self.append_message(message.clone()).await?;
                     history.push(message);
                 }
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
             if tool_rounds >= self.config.max_tool_rounds {
                 let message = assistant_message(&response, false);
@@ -444,7 +444,7 @@ impl AgentRunner {
                     self.append_message(message.clone()).await?;
                     history.push(message);
                 }
-                return Err(LoomError::Provider(format!(
+                return Err(NoniusError::Provider(format!(
                     "agent reached the {}-round tool limit",
                     self.config.max_tool_rounds
                 )));
@@ -461,7 +461,7 @@ impl AgentRunner {
                     let repeat_count = tool_call_counts.entry(key).or_default();
                     *repeat_count += 1;
                     let result = if context.cancel.is_cancelled() {
-                        Err(LoomError::Cancelled)
+                        Err(NoniusError::Cancelled)
                     } else if *repeat_count > 1 {
                         self.reject_repeated_tool_call(context, call, *repeat_count)
                             .await
@@ -527,7 +527,7 @@ impl AgentRunner {
             ok: false,
         });
         if repeat_count > 2 {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider repeated an identical tool call; stopped the tool loop".into(),
             ));
         }
@@ -562,7 +562,7 @@ impl AgentRunner {
         let result = self.run_tool_with_hooks(context, call).await;
         let outcome = match &result {
             Ok((_, outcome, _)) => *outcome,
-            Err(LoomError::Cancelled) => ToolOutcome::Cancelled,
+            Err(NoniusError::Cancelled) => ToolOutcome::Cancelled,
             Err(_) => ToolOutcome::Failed,
         };
         let ok = matches!(outcome, ToolOutcome::Succeeded);
@@ -602,7 +602,7 @@ impl AgentRunner {
         call: &ToolCall,
     ) -> Result<(String, ToolOutcome, bool)> {
         if context.cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let denial = self
             .dispatch_hooks(
@@ -626,7 +626,7 @@ impl AgentRunner {
             && self.current_mode() == AgentMode::PlanOnly
             && call.name == "ask_question"
         {
-            loom_tools::ask_question::AskQuestionTool
+            nonius_tools::ask_question::AskQuestionTool
                 .execute(call.input.clone(), &tool_context)
                 .await
         } else {
@@ -634,11 +634,11 @@ impl AgentRunner {
                 .await
         };
         if context.cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let (content, outcome, truncated) = match result {
             Ok(output) => (output.text, ToolOutcome::Succeeded, output.truncated),
-            Err(LoomError::Cancelled) => return Err(LoomError::Cancelled),
+            Err(NoniusError::Cancelled) => return Err(NoniusError::Cancelled),
             Err(error) => (error.to_string(), ToolOutcome::Failed, false),
         };
         let result_text = if truncated {
@@ -699,12 +699,12 @@ impl AgentRunner {
         request.max_tokens = Some(self.config.model.max_output);
         let response = self.stream_response(context, request, false).await?;
         if !response.tool_calls.is_empty() {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider sent a tool call while summarizing history".into(),
             ));
         }
         if response.text.trim().is_empty() {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider returned an empty summary during compaction".into(),
             ));
         }
@@ -770,7 +770,7 @@ impl AgentRunner {
                             let previous = reservation
                                 .lock()
                                 .map_err(|_| {
-                                    LoomError::Internal(
+                                    NoniusError::Internal(
                                         "budget reservation lock is unavailable".into(),
                                     )
                                 })?
@@ -804,7 +804,7 @@ impl AgentRunner {
         }
         let reservation = reservation
             .into_inner()
-            .map_err(|_| LoomError::Internal("budget reservation lock is unavailable".into()))?
+            .map_err(|_| NoniusError::Internal("budget reservation lock is unavailable".into()))?
             .take();
         self.collect_response(context, &mut stream, &model_id, display_text, reservation)
             .await
@@ -823,7 +823,7 @@ impl AgentRunner {
             let item = tokio::select! {
                 _ = context.cancel.cancelled() => {
                     self.finish_failed_response(context, &response, model_id, display_text, reservation).await?;
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 item = stream.next() => item,
             };
@@ -880,7 +880,7 @@ impl AgentRunner {
                         reservation,
                     )
                     .await?;
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "provider stream ended before the Finished event".into(),
                     ));
                 }
@@ -997,14 +997,14 @@ impl AgentRunner {
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             operation(&mut store).map_err(|error| match error {
-                SessionError::Budget(message) => LoomError::Config(message),
-                error => LoomError::Internal(format!("session store: {error}")),
+                SessionError::Budget(message) => NoniusError::Config(message),
+                error => NoniusError::Internal(format!("session store: {error}")),
             })
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
     async fn build_prompt(
@@ -1012,7 +1012,7 @@ impl AgentRunner {
         context: &TurnContext,
         mode: AgentMode,
         tools: &[ToolDefinition],
-    ) -> Result<loom_prompt::BuiltPrompt> {
+    ) -> Result<nonius_prompt::BuiltPrompt> {
         let mut runtime_context = Vec::new();
         if mode == AgentMode::Build {
             runtime_context.extend(self.tools.runtime_context());
@@ -1044,7 +1044,7 @@ impl AgentRunner {
         if let Some(memory) = &self.memory {
             match recall(memory.clone(), &context.cancel).await {
                 Ok(notes) => builder = builder.with_recalled_memory(notes),
-                Err(LoomError::Cancelled) => return Err(LoomError::Cancelled),
+                Err(NoniusError::Cancelled) => return Err(NoniusError::Cancelled),
                 Err(error) => context.events.emit(Event::Error {
                     message: error.to_string(),
                 }),
@@ -1059,7 +1059,7 @@ impl AgentRunner {
                     text.push_str(instruction);
                 }
                 _ => {
-                    return Err(LoomError::Internal(
+                    return Err(NoniusError::Internal(
                         "system prompt has no text block".into(),
                     ))
                 }
@@ -1125,7 +1125,7 @@ impl AgentRunner {
             if let Some(manager) = &self.subagents {
                 let runner: Arc<dyn TaskRunner> = manager.clone();
                 let task = TaskTool::new(runner).definition();
-                definitions.push(loom_protocol::ToolDefinition {
+                definitions.push(nonius_protocol::ToolDefinition {
                     name: task.name,
                     description: task.description,
                     input_schema: task.input_schema,
@@ -1147,7 +1147,7 @@ impl AgentRunner {
         name: &str,
         arguments: Value,
         context: &ToolContext,
-    ) -> Result<loom_tools::ToolOutput> {
+    ) -> Result<nonius_tools::ToolOutput> {
         if name == "session_search" {
             return self.search_sessions(arguments, context).await;
         }
@@ -1182,7 +1182,7 @@ impl AgentRunner {
                 return mcp.execute(name, arguments, context).await;
             }
         }
-        Err(LoomError::Tool {
+        Err(NoniusError::Tool {
             name: name.to_string(),
             message: "tool is not registered".into(),
         })
@@ -1193,8 +1193,8 @@ impl AgentRunner {
         turn_context: &TurnContext,
         arguments: Value,
         context: &ToolContext,
-    ) -> Result<loom_tools::ToolOutput> {
-        let invalid = |message: &str| LoomError::Tool {
+    ) -> Result<nonius_tools::ToolOutput> {
+        let invalid = |message: &str| NoniusError::Tool {
             name: "vision_analyze".into(),
             message: message.into(),
         };
@@ -1220,23 +1220,23 @@ impl AgentRunner {
         if !self.config.model.supports_images || !self.provider.capabilities().images {
             return Err(invalid("active model or provider does not support images"));
         }
-        let path = loom_tools::resolve_existing_path(context, path, "vision_analyze").await?;
+        let path = nonius_tools::resolve_existing_path(context, path, "vision_analyze").await?;
         let file = context.open_resolved_file(&path, "vision_analyze").await?;
         let worker = tokio::task::spawn_blocking(move || {
-            loom_attachments::prepare_verified_file_from_handle(
+            nonius_attachments::prepare_verified_file_from_handle(
                 path,
                 file,
-                &loom_attachments::limits::AttachmentLimits::default(),
+                &nonius_attachments::limits::AttachmentLimits::default(),
             )
         });
         let prepared = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = worker => result
                 .map_err(|_| invalid("image preparation stopped"))?
                 .map_err(|error| invalid(&error.to_string()))?,
         };
         let (mime, data) = match prepared {
-            loom_attachments::PreparedAttachment::Image { mime, data } => (mime, data),
+            nonius_attachments::PreparedAttachment::Image { mime, data } => (mime, data),
             _ => return Err(invalid("path must refer to a supported image")),
         };
         let request = ChatRequest::new(
@@ -1252,7 +1252,7 @@ impl AgentRunner {
             )],
         );
         let response = self.stream_response(turn_context, request, false).await?;
-        Ok(loom_tools::ToolOutput::new(response.text))
+        Ok(nonius_tools::ToolOutput::new(response.text))
     }
 
     async fn video_analyze(
@@ -1260,9 +1260,9 @@ impl AgentRunner {
         turn_context: &TurnContext,
         arguments: Value,
         context: &ToolContext,
-    ) -> Result<loom_tools::ToolOutput> {
+    ) -> Result<nonius_tools::ToolOutput> {
         const MAX_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
-        let invalid = |message: &str| LoomError::Tool {
+        let invalid = |message: &str| NoniusError::Tool {
             name: "video_analyze".into(),
             message: message.into(),
         };
@@ -1288,7 +1288,7 @@ impl AgentRunner {
         }
         let ffmpeg = which::which("ffmpeg")
             .map_err(|_| invalid("ffmpeg is required; install it and retry"))?;
-        let source = loom_tools::resolve_existing_path(context, video, "video_analyze").await?;
+        let source = nonius_tools::resolve_existing_path(context, video, "video_analyze").await?;
         let source_file = context.open_resolved_file(&source, "video_analyze").await?;
         if source_file
             .metadata()
@@ -1305,7 +1305,7 @@ impl AgentRunner {
             ))
             .await?;
         let directory = tempfile::Builder::new()
-            .prefix(".loom-video-")
+            .prefix(".nonius-video-")
             .tempdir_in(context.workspace_root())
             .map_err(|error| invalid(&format!("cannot create frame workspace: {error}")))?;
         let video_path = directory.path().join("input-video");
@@ -1331,7 +1331,7 @@ impl AgentRunner {
             )
             .chain([pattern.to_string_lossy().into_owned()])
             .collect::<Vec<_>>();
-        let launch = loom_sandbox::SandboxLaunch::prepare(
+        let launch = nonius_sandbox::SandboxLaunch::prepare(
             context.os(),
             context.sandbox_policy(),
             context.workspace_root(),
@@ -1350,9 +1350,9 @@ impl AgentRunner {
                     .enable_all()
                     .build()
                     .map_err(|error| {
-                        LoomError::Internal(format!("ffmpeg runtime failed: {error}"))
+                        NoniusError::Internal(format!("ffmpeg runtime failed: {error}"))
                     })?;
-                runtime.block_on(loom_tools::run_process(
+                runtime.block_on(nonius_tools::run_process(
                     "video_analyze",
                     &executable,
                     &args,
@@ -1364,7 +1364,7 @@ impl AgentRunner {
             })
         });
         let output = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = process => result.map_err(|error| invalid(&format!("ffmpeg task failed: {error}")))??,
         };
         if !output.text.starts_with("[exit code: 0]") {
@@ -1382,13 +1382,13 @@ impl AgentRunner {
                 continue;
             }
             let file = std::fs::File::open(&path).map_err(|error| invalid(&error.to_string()))?;
-            let prepared = loom_attachments::prepare_verified_file_from_handle(
+            let prepared = nonius_attachments::prepare_verified_file_from_handle(
                 path,
                 file,
-                &loom_attachments::limits::AttachmentLimits::default(),
+                &nonius_attachments::limits::AttachmentLimits::default(),
             )
             .map_err(|error| invalid(&error.to_string()))?;
-            if let loom_attachments::PreparedAttachment::Image { mime, data } = prepared {
+            if let nonius_attachments::PreparedAttachment::Image { mime, data } = prepared {
                 content.push(ContentBlock::Image { mime, data });
             }
         }
@@ -1400,15 +1400,15 @@ impl AgentRunner {
             vec![Message::with_content(Role::User, content)],
         );
         let response = self.stream_response(turn_context, request, false).await?;
-        Ok(loom_tools::ToolOutput::new(response.text))
+        Ok(nonius_tools::ToolOutput::new(response.text))
     }
 
     async fn search_sessions(
         &self,
         arguments: Value,
         context: &ToolContext,
-    ) -> Result<loom_tools::ToolOutput> {
-        let invalid = |message: &str| LoomError::Tool {
+    ) -> Result<nonius_tools::ToolOutput> {
+        let invalid = |message: &str| NoniusError::Tool {
             name: "session_search".into(),
             message: message.into(),
         };
@@ -1443,18 +1443,18 @@ impl AgentRunner {
                 .search_messages(&query, limit)
         });
         let rows = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = search => result
-                .map_err(|error| LoomError::Internal(format!("session search task failed: {error}")))?
+                .map_err(|error| NoniusError::Internal(format!("session search task failed: {error}")))?
         }
-        .map_err(|error| LoomError::Tool {
+        .map_err(|error| NoniusError::Tool {
             name: "session_search".into(),
             message: error.to_string(),
         })?;
         let output = serde_json::to_string(&rows).map_err(|error| {
-            LoomError::Internal(format!("session search result encoding failed: {error}"))
+            NoniusError::Internal(format!("session search result encoding failed: {error}"))
         })?;
-        Ok(loom_tools::ToolOutput::new(output))
+        Ok(nonius_tools::ToolOutput::new(output))
     }
 
     fn tool_context(&self, context: &TurnContext) -> Result<ToolContext> {
@@ -1490,7 +1490,7 @@ impl AgentRunner {
 fn session_search_definition() -> ToolDefinition {
     ToolDefinition {
         name: "session_search".into(),
-        description: "Search saved Loom conversations for matching messages.".into(),
+        description: "Search saved Nonius conversations for matching messages.".into(),
         input_schema: serde_json::json!({
             "type": "object",
             "properties": {
@@ -1555,7 +1555,7 @@ fn delegate_task_definition() -> ToolDefinition {
     let mut definition = TaskTool::tool_definition();
     definition.name = "delegate_task".into();
     definition.description =
-        "Delegate one or more tasks to Loom subagents. Uses the same schema and controls as `task`."
+        "Delegate one or more tasks to Nonius subagents. Uses the same schema and controls as `task`."
             .into();
     ToolDefinition {
         name: definition.name,
@@ -1568,7 +1568,7 @@ fn delegate_task_definition() -> ToolDefinition {
 impl TurnRunner for AgentRunner {
     async fn run_turn(&self, context: TurnContext, mut input: UserInput) -> Result<()> {
         if context.cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let mut skipped_attachment = false;
         if input
@@ -1588,12 +1588,12 @@ impl TurnRunner for AgentRunner {
                     continue;
                 }
                 let raw = path.to_str().ok_or_else(|| {
-                    LoomError::Config("attachment path must be valid UTF-8".into())
+                    NoniusError::Config("attachment path must be valid UTF-8".into())
                 })?;
-                let (path, allowed) = loom_tools::resolve_attachment_path(&tools, raw).await?;
+                let (path, allowed) = nonius_tools::resolve_attachment_path(&tools, raw).await?;
                 if !allowed {
                     skipped_attachment = true;
-                    input.text = loom_attachments::path_resolver::remove_file_mentions(
+                    input.text = nonius_attachments::path_resolver::remove_file_mentions(
                         &input.text,
                         &self.workspace_root,
                         &path,
@@ -1606,17 +1606,17 @@ impl TurnRunner for AgentRunner {
                 }
                 let file = tools.open_resolved_file(&path, "attachment").await?;
                 let worker = tokio::task::spawn_blocking(move || {
-                    loom_attachments::prepare_verified_file_from_handle(
+                    nonius_attachments::prepare_verified_file_from_handle(
                         path,
                         file,
-                        &loom_attachments::limits::AttachmentLimits::default(),
+                        &nonius_attachments::limits::AttachmentLimits::default(),
                     )
                 });
                 let prepared = tokio::select! {
-                    _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+                    _ = context.cancel.cancelled() => return Err(NoniusError::Cancelled),
                     result = worker => result
-                        .map_err(|error| LoomError::Internal(error.to_string()))?
-                        .map_err(|error| LoomError::Config(error.to_string()))?,
+                        .map_err(|error| NoniusError::Internal(error.to_string()))?
+                        .map_err(|error| NoniusError::Config(error.to_string()))?,
                 };
                 input.attachments.push(
                     prepared.into_attachment(capabilities.pdf && self.config.model.supports_pdf),
@@ -1633,15 +1633,15 @@ impl TurnRunner for AgentRunner {
         let message = self.user_message(input)?;
         let preflight = ChatRequest::new(self.config.model.id.clone(), vec![message]);
         let sanitized = tokio::select! {
-            _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancel.cancelled() => return Err(NoniusError::Cancelled),
             result = self.guard.sanitize(preflight) => result?,
         };
         let mut messages = sanitized.messages.into_iter();
         let message = messages
             .next()
-            .ok_or_else(|| LoomError::Internal("security guard removed user input".into()))?;
+            .ok_or_else(|| NoniusError::Internal("security guard removed user input".into()))?;
         if messages.next().is_some() || message.role != Role::User {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "security guard changed the structure of user input".into(),
             ));
         }
@@ -1654,22 +1654,22 @@ impl TurnRunner for AgentRunner {
 
     async fn run_tool(&self, context: TurnContext, name: String, arguments: String) -> Result<()> {
         if self.current_mode() != AgentMode::Build {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "direct tool invocation requires Build mode".into(),
             ));
         }
-        let input: Value = serde_json::from_str(&arguments).map_err(|error| LoomError::Tool {
+        let input: Value = serde_json::from_str(&arguments).map_err(|error| NoniusError::Tool {
             name: name.clone(),
             message: format!("arguments must be a JSON object: {error}"),
         })?;
         if !input.is_object() {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: name.clone(),
                 message: "arguments must be a JSON object".into(),
             });
         }
         if self.tools.get(&name).is_none()
-            && name.starts_with(loom_mcp::TOOL_PREFIX)
+            && name.starts_with(nonius_mcp::TOOL_PREFIX)
             && self.mcp.is_some()
         {
             self.ensure_mcp(&context).await?;
@@ -1756,8 +1756,8 @@ fn reconcile_tool_history(messages: impl IntoIterator<Item = Message>) -> Vec<Me
 
 struct RuntimeQuestion {
     turn_id: u64,
-    events: loom_runtime::EventSink,
-    broker: loom_runtime::QuestionBroker,
+    events: nonius_runtime::EventSink,
+    broker: nonius_runtime::QuestionBroker,
     cancellation: CancellationToken,
     decision_mode: watch::Sender<DecisionMode>,
 }
@@ -1771,7 +1771,7 @@ impl QuestionHandler for RuntimeQuestion {
         allow_custom: bool,
     ) -> Result<Option<String>> {
         if *self.decision_mode.borrow() != DecisionMode::Ask {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "ask_question".into(),
                 message: "Automatic decisions are enabled. Choose an option and continue without waiting for user input.".into(),
             });
@@ -1794,8 +1794,8 @@ impl QuestionHandler for RuntimeQuestion {
 
 struct RuntimeToolApproval {
     turn_id: u64,
-    events: loom_runtime::EventSink,
-    broker: loom_runtime::ApprovalBroker,
+    events: nonius_runtime::EventSink,
+    broker: nonius_runtime::ApprovalBroker,
     cancellation: CancellationToken,
     decision_mode: watch::Sender<DecisionMode>,
 }
@@ -1810,14 +1810,14 @@ impl ToolApprovalHandler for RuntimeToolApproval {
     ) -> Result<Approval> {
         if *self.decision_mode.borrow() == DecisionMode::AutoApproveEdits
             && request.action == PermissionAction::Write
-            && !is_sensitive_loom_path(&request.resource)
+            && !is_sensitive_nonius_path(&request.resource)
         {
             return Ok(Approval::Allow);
         }
         let sequence = NEXT_APPROVAL_ID.fetch_add(1, Ordering::Relaxed);
         let call_id = format!("{}-tool-approval-{sequence}", self.turn_id);
         let action = request.action.verb();
-        let summary = if request.tool == loom_protocol::op::EXTERNAL_FILE_APPROVAL {
+        let summary = if request.tool == nonius_protocol::op::EXTERNAL_FILE_APPROVAL {
             format!("Allow reading {:?}? {reason}", request.resource)
         } else {
             format!(
@@ -1839,24 +1839,24 @@ impl ToolApprovalHandler for RuntimeToolApproval {
     }
 }
 
-fn is_sensitive_loom_path(resource: &str) -> bool {
+fn is_sensitive_nonius_path(resource: &str) -> bool {
     let normalized = resource.replace('\\', "/");
     let components: Vec<&str> = normalized
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
-    if components.last() == Some(&"loom.toml") {
+    if components.last() == Some(&"nonius.toml") {
         return true;
     }
     components
         .windows(2)
-        .any(|pair| pair[0] == ".loom" && (pair[1] == "cron" || pair[1] == "config.toml"))
+        .any(|pair| pair[0] == ".nonius" && (pair[1] == "cron" || pair[1] == "config.toml"))
 }
 
 struct RuntimeMcpApproval {
     turn_id: u64,
-    events: loom_runtime::EventSink,
-    broker: loom_runtime::ApprovalBroker,
+    events: nonius_runtime::EventSink,
+    broker: nonius_runtime::ApprovalBroker,
     cancellation: CancellationToken,
 }
 
@@ -1906,14 +1906,14 @@ impl ProviderResponse {
         if !self.pending_calls.contains_key(&index)
             && self.pending_calls.len() >= MAX_TOOL_CALLS_PER_RESPONSE
         {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider sent too many tool calls in one response".into(),
             ));
         }
         let call = self.pending_calls.entry(index).or_default();
         if let Some(id) = id {
             if id.is_empty() || id.len() > 256 || call.id.as_ref().is_some_and(|old| old != &id) {
-                return Err(LoomError::Provider(
+                return Err(NoniusError::Provider(
                     "provider tool call ID is invalid or changed during the stream".into(),
                 ));
             }
@@ -1924,14 +1924,14 @@ impl ProviderResponse {
                 || name.len() > 128
                 || call.name.as_ref().is_some_and(|old| old != &name)
             {
-                return Err(LoomError::Provider(
+                return Err(NoniusError::Provider(
                     "provider tool call name is invalid or changed during the stream".into(),
                 ));
             }
             call.name = Some(name);
         }
         if call.arguments.len().saturating_add(arguments_delta.len()) > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "provider tool call arguments exceed the 1 MiB limit".into(),
             ));
         }
@@ -1947,13 +1947,13 @@ impl ProviderResponse {
                 let id = pending
                     .id
                     .clone()
-                    .ok_or_else(|| LoomError::Provider("provider tool call has no ID".into()))?;
+                    .ok_or_else(|| NoniusError::Provider("provider tool call has no ID".into()))?;
                 let name = pending
                     .name
                     .clone()
-                    .ok_or_else(|| LoomError::Provider("provider tool call has no name".into()))?;
+                    .ok_or_else(|| NoniusError::Provider("provider tool call has no name".into()))?;
                 if !ids.insert(id.clone()) {
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "provider sent a duplicate tool call ID".into(),
                     ));
                 }
@@ -1961,13 +1961,13 @@ impl ProviderResponse {
                     serde_json::json!({})
                 } else {
                     serde_json::from_str(&pending.arguments).map_err(|error| {
-                        LoomError::Provider(format!(
+                        NoniusError::Provider(format!(
                             "arguments for tool call '{name}' are not valid JSON: {error}"
                         ))
                     })?
                 };
                 if !input.is_object() {
-                    return Err(LoomError::Provider(format!(
+                    return Err(NoniusError::Provider(format!(
                         "arguments for tool call '{name}' must be a JSON object"
                     )));
                 }
@@ -2078,7 +2078,7 @@ const COMPACTION_TRUNCATION_SUFFIX: &str = "\n[truncated]";
 
 fn fit_summary_to_context(
     plan: &mut CompactionPlan,
-    model: &loom_models::ModelInfo,
+    model: &nonius_models::ModelInfo,
 ) -> Result<()> {
     let budget = model.context_window.saturating_sub(model.max_output).max(1);
     let single_msg_chars = (budget as usize).max(64);
@@ -2086,7 +2086,7 @@ fn fit_summary_to_context(
     let mut omitted_attachments = false;
     loop {
         let candidate = plan.summary_request()?;
-        let estimated = loom_prompt::compaction::estimate_prompt_tokens("", &[], &candidate);
+        let estimated = nonius_prompt::compaction::estimate_prompt_tokens("", &[], &candidate);
         if estimated <= budget {
             break;
         }
@@ -2209,7 +2209,7 @@ impl AgentRunner {
             match attachment {
                 Attachment::Image { mime, data } => {
                     if !self.config.model.supports_images || !self.provider.capabilities().images {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "model '{}' or provider '{}' does not support images",
                             self.config.model.id,
                             self.provider.name()
@@ -2223,7 +2223,7 @@ impl AgentRunner {
                     data,
                 } => {
                     if !self.config.model.supports_pdf || !self.provider.capabilities().pdf {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "model '{}' or provider '{}' does not support document attachments",
                             self.config.model.id,
                             self.provider.name()
@@ -2316,7 +2316,7 @@ mod tests {
             serde_json::json!(["video_url", "question"])
         );
     }
-    use loom_sandbox::SandboxPolicy;
+    use nonius_sandbox::SandboxPolicy;
     use std::path::Path;
 
     #[test]
@@ -2405,7 +2405,7 @@ mod tests {
 
     #[test]
     fn validates_agent_configuration_and_uses_build_defaults() {
-        let config = AgentConfig::new("s1", Path::new("."), loom_models::ModelInfo::fallback("m"));
+        let config = AgentConfig::new("s1", Path::new("."), nonius_models::ModelInfo::fallback("m"));
         assert_eq!(config.mode, AgentMode::Build);
         assert_eq!(config.sandbox_policy, SandboxPolicy::WorkspaceWrite);
         assert!(config.validate().is_ok());
@@ -2473,17 +2473,17 @@ mod tests {
     }
 
     #[test]
-    fn auto_approve_edits_skips_sensitive_loom_paths() {
-        assert!(is_sensitive_loom_path(".loom/cron/jobs.json"));
-        assert!(is_sensitive_loom_path("/workspace/.loom/cron/jobs.json"));
-        assert!(is_sensitive_loom_path(r".loom\cron\jobs.json"));
-        assert!(is_sensitive_loom_path(".loom/config.toml"));
-        assert!(is_sensitive_loom_path("./.loom/config.toml"));
-        assert!(is_sensitive_loom_path("/workspace/.loom/config.toml"));
-        assert!(is_sensitive_loom_path("loom.toml"));
-        assert!(is_sensitive_loom_path("/workspace/loom.toml"));
-        assert!(!is_sensitive_loom_path("src/main.rs"));
-        assert!(!is_sensitive_loom_path("src/cron.rs"));
-        assert!(!is_sensitive_loom_path(".loom/notes.md"));
+    fn auto_approve_edits_skips_sensitive_nonius_paths() {
+        assert!(is_sensitive_nonius_path(".nonius/cron/jobs.json"));
+        assert!(is_sensitive_nonius_path("/workspace/.nonius/cron/jobs.json"));
+        assert!(is_sensitive_nonius_path(r".nonius\cron\jobs.json"));
+        assert!(is_sensitive_nonius_path(".nonius/config.toml"));
+        assert!(is_sensitive_nonius_path("./.nonius/config.toml"));
+        assert!(is_sensitive_nonius_path("/workspace/.nonius/config.toml"));
+        assert!(is_sensitive_nonius_path("nonius.toml"));
+        assert!(is_sensitive_nonius_path("/workspace/nonius.toml"));
+        assert!(!is_sensitive_nonius_path("src/main.rs"));
+        assert!(!is_sensitive_nonius_path("src/cron.rs"));
+        assert!(!is_sensitive_nonius_path(".nonius/notes.md"));
     }
 }

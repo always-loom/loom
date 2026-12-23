@@ -1,7 +1,7 @@
 //! Map Crossterm events to editor actions and built-in commands.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use loom_core::SubmitKey;
+use nonius_core::SubmitKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyAction {

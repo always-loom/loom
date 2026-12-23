@@ -6,11 +6,11 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode},
 };
 use futures_util::StreamExt;
-use loom_core::CoreSession;
-use loom_protocol::{
+use nonius_core::CoreSession;
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
-    LoomError, Result,
+    NoniusError, Result,
 };
 use serde_json::{json, Value};
 use std::io::{self, IsTerminal, Write};
@@ -128,18 +128,18 @@ async fn run_op(
                 continue;
             }
             Next::Interrupt(Err(error)) => {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "failed to install Ctrl+C handler: {error}"
                 )));
             }
             Next::Event(Ok(event)) => event,
             Next::Event(Err(broadcast::error::RecvError::Lagged(count))) => {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "frontend missed {count} events; turn output is incomplete"
                 )));
             }
             Next::Event(Err(broadcast::error::RecvError::Closed)) => {
-                return Err(LoomError::Internal(
+                return Err(NoniusError::Internal(
                     "session event channel closed before the turn finished".into(),
                 ));
             }
@@ -208,7 +208,7 @@ async fn run_op(
                 state,
                 ..
             } if format == OutputFormat::Text => {
-                eprintln!("loom: {id} · {description} · {state}");
+                eprintln!("nonius: {id} · {description} · {state}");
             }
             Event::ProviderFallback {
                 from_model,
@@ -217,13 +217,13 @@ async fn run_op(
                 ..
             } if format == OutputFormat::Text => {
                 eprintln!(
-                    "loom: model {from_model} unavailable, using fallback {to_model} ({provider})."
+                    "nonius: model {from_model} unavailable, using fallback {to_model} ({provider})."
                 );
             }
             Event::Error { message } => {
                 errors.push(message.clone());
                 if format == OutputFormat::Text {
-                    eprintln!("\nloom: {message}");
+                    eprintln!("\nnonius: {message}");
                 }
             }
             Event::TurnFinished {
@@ -239,11 +239,11 @@ async fn run_op(
 
     let outcome = TurnOutcome {
         turn_id: turn_id.ok_or_else(|| {
-            LoomError::Internal(
+            NoniusError::Internal(
                 "TurnStarted event was not received before the turn finished".into(),
             )
         })?,
-        reason: reason.ok_or_else(|| LoomError::Internal("turn has not finished".into()))?,
+        reason: reason.ok_or_else(|| NoniusError::Internal("turn has not finished".into()))?,
         text,
         errors,
     };
@@ -263,7 +263,7 @@ enum Next {
     Interrupt(std::io::Result<()>),
 }
 
-async fn interrupt(handle: &loom_runtime::SessionHandle, format: OutputFormat) -> Result<()> {
+async fn interrupt(handle: &nonius_runtime::SessionHandle, format: OutputFormat) -> Result<()> {
     handle.submit(Op::Interrupt).await?;
     if format == OutputFormat::Text {
         eprintln!("\nCancelling turn...");
@@ -345,8 +345,8 @@ async fn read_approval(events: &mut EventStream) -> Result<Option<Approval>> {
     }
 }
 
-fn approval_io_error(error: io::Error) -> LoomError {
-    LoomError::Internal(format!("approval terminal: {error}"))
+fn approval_io_error(error: io::Error) -> NoniusError {
+    NoniusError::Internal(format!("approval terminal: {error}"))
 }
 
 fn write_text(text: &str) -> Result<()> {
@@ -354,16 +354,16 @@ fn write_text(text: &str) -> Result<()> {
     stdout
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
-        .map_err(|error| LoomError::Internal(format!("failed to write output: {error}")))
+        .map_err(|error| NoniusError::Internal(format!("failed to write output: {error}")))
 }
 
 fn write_json_line(value: &Value) -> Result<()> {
     let line = serde_json::to_string(value)
-        .map_err(|error| LoomError::Internal(format!("failed to create JSON: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("failed to create JSON: {error}")))?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{line}")
         .and_then(|()| stdout.flush())
-        .map_err(|error| LoomError::Internal(format!("failed to write JSON: {error}")))
+        .map_err(|error| NoniusError::Internal(format!("failed to write JSON: {error}")))
 }
 
 fn write_json_result(session_id: &str, outcome: &TurnOutcome, events: &[Event]) -> Result<()> {
@@ -383,7 +383,7 @@ fn json_result(session_id: &str, outcome: &TurnOutcome, events: &[Event]) -> Res
 
 fn event_json(event: &Event) -> Result<Value> {
     serde_json::to_value(event)
-        .map_err(|error| LoomError::Internal(format!("failed to create JSON event: {error}")))
+        .map_err(|error| NoniusError::Internal(format!("failed to create JSON event: {error}")))
 }
 
 fn finish_reason_name(reason: FinishReason) -> &'static str {
@@ -397,7 +397,7 @@ fn finish_reason_name(reason: FinishReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_protocol::event::TokenUsage;
+    use nonius_protocol::event::TokenUsage;
 
     #[test]
     fn output_status_and_event_json_are_stable() {

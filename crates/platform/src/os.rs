@@ -1,6 +1,6 @@
 //! OS and path/shell family types used as inputs to cross-platform logic.
 
-/// Operating systems supported by Loom.
+/// Operating systems supported by Nonius.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Os {
     Linux,
@@ -9,7 +9,7 @@ pub enum Os {
 }
 
 impl Os {
-    /// Identify the operating system on which the Loom process is running.
+    /// Identify the operating system on which the Nonius process is running.
     pub const fn current() -> Option<Self> {
         #[cfg(target_os = "linux")]
         {

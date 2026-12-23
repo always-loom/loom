@@ -94,9 +94,9 @@ jobs:
       - name: Exercise interactive prompts in ConPTY
         shell: pwsh
         env:
-          LOOM_TEST_POWERSHELL: ${{ matrix.shell }}
+          NONIUS_TEST_POWERSHELL: ${{ matrix.shell }}
         run: |
           python -m pip install --only-binary=:all: pywinpty
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/install/terminal-windows.py "$env:LOOM_TEST_POWERSHELL"
+          python tests/install/terminal-windows.py "$env:NONIUS_TEST_POWERSHELL"
           exit $LASTEXITCODE

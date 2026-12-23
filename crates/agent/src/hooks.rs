@@ -1,10 +1,10 @@
 //! Port from the agent loop to the orchestration hook runner.
 //!
 //! `agent` must not depend on the orchestration layer, so it defines a tiny
-//! observer trait; `core` implements it with `loom_hooks::HookRunner`.
+//! observer trait; `core` implements it with `nonius_hooks::HookRunner`.
 
 use async_trait::async_trait;
-use loom_protocol::Result;
+use nonius_protocol::Result;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 

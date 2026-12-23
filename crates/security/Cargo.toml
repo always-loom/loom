@@ -1,5 +1,5 @@
 [package]
-name = "loom-security"
+name = "nonius-security"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-config = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-config = { workspace = true }
 regex = { workspace = true }
 fs4 = { workspace = true }
 serde = { workspace = true }

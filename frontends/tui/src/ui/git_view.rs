@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn git_status_and_diff_outside_repo_return_clean_error() {
-        let dir = std::env::temp_dir().join(format!("loom-nogit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nonius-nogit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let status_err = run_git_status(&dir).unwrap_err();
         let diff_err = run_git_diff(&dir).unwrap_err();

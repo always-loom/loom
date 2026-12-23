@@ -1,7 +1,7 @@
-# Distribusi installer melalui website Loom
+# Distribusi installer melalui website Nonius
 
-Domain produksi **useloom.my.id** saat audit merespons dari Next.js di Vercel.
-Checkout tersebut bernama `loom-web`. Checkout Laravel `loom-landing` juga
+Domain produksi **usenonius.my.id** saat audit merespons dari Next.js di Vercel.
+Checkout tersebut bernama `nonius-web`. Checkout Laravel `nonius-landing` juga
 tersedia. Terapkan kontrak yang sama bila Laravel mengambil alih domain.
 
 ## Kontrak endpoint
@@ -17,15 +17,15 @@ tersedia. Terapkan kontrak yang sama bila Laravel mengambil alih domain.
 
 ## Salin versi dan verifikasi
 
-Dari checkout Loom, salin bootstrap sebelum ada rilis, atau salin salinan
+Dari checkout Nonius, salin bootstrap sebelum ada rilis, atau salin salinan
 bertag setelah aset tersedia.
 
 ```sh
-python3 scripts/sync_website_installers.py /path/to/loom-web
+python3 scripts/sync_website_installers.py /path/to/nonius-web
 
-gh release download vX.Y.Z --repo always-loom/loom --dir release-assets \
+gh release download vX.Y.Z --repo koff1ee/nonius --dir release-assets \
   --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
-python3 scripts/sync_website_installers.py /path/to/loom-web --release-assets release-assets
+python3 scripts/sync_website_installers.py /path/to/nonius-web --release-assets release-assets
 ```
 
 Helper membandingkan checksum kedua skrip dengan manifest rilis sebelum menulis.
@@ -41,10 +41,10 @@ per sistem. Gunakan label yang menyebut lingkungan eksekusinya.
 
 | OS | Label | Urutan | Perintah |
 |---|---|---:|---|
-| Linux | Shell (Linux / WSL) | 1 | `curl -fsSL https://useloom.my.id/install.sh \| sh` |
-| macOS | Shell (macOS) | 1 | `curl -fsSL https://useloom.my.id/install.sh \| sh` |
-| Windows | PowerShell | 1 | `powershell -ExecutionPolicy ByPass -c "irm https://useloom.my.id/install.ps1 \| iex"` |
-| Windows | Git Bash / MSYS2 / Cygwin | 2 | `curl -fsSL https://useloom.my.id/install.sh \| sh` |
+| Linux | Shell (Linux / WSL) | 1 | `curl -fsSL https://usenonius.my.id/install.sh \| sh` |
+| macOS | Shell (macOS) | 1 | `curl -fsSL https://usenonius.my.id/install.sh \| sh` |
+| Windows | PowerShell | 1 | `powershell -ExecutionPolicy ByPass -c "irm https://usenonius.my.id/install.ps1 \| iex"` |
+| Windows | Git Bash / MSYS2 / Cygwin | 2 | `curl -fsSL https://usenonius.my.id/install.sh \| sh` |
 
 Tampilkan digest kedua skrip, tautan GitHub Releases dan `SHA256SUMS`, dan
 cara memeriksa arsip. Di Next.js, seed menyediakan metode awal tanpa
@@ -54,8 +54,8 @@ Periksa respons setelah deploy dari luar sesi admin dan tanpa mengikuti redirect
 
 ```sh
 for name in install.sh install.ps1; do
-  curl -fsSI "https://useloom.my.id/$name"
-  curl -fsS "https://useloom.my.id/$name" | sha256sum
+  curl -fsSI "https://usenonius.my.id/$name"
+  curl -fsS "https://usenonius.my.id/$name" | sha256sum
 done
 ```
 

@@ -16,9 +16,9 @@ use crate::theme::Theme;
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const WORDMARK: [&str; 3] = [
-    "█    ▄▀▀▄ ▄▀▀▄ █▄ ▄█",
-    "█    █  █ █  █ █ █ █",
-    "▀▀▀▀  ▀▀   ▀▀  ▀   ▀",
+    "█▄ █ ▄▀▀▄ █▄ █ █ █  █ ▄▀▀▀",
+    "█ ▀█ █  █ █ ▀█ █ █  █ ▀▀▀▄",
+    "▀  ▀  ▀▀  ▀  ▀ ▀  ▀▀  ▀▀▀ ",
 ];
 
 const TIPS: [(&str, &str); 4] = [
@@ -46,13 +46,13 @@ pub fn welcome_text(workspace: Option<&Path>, width: u16, height: u16, theme: &T
             content.push(Line::from(Span::styled(row.to_owned(), mark_style)));
         }
         content.push(Line::from(vec![
-            Span::styled("Loom".to_owned(), theme.title),
+            Span::styled("Nonius".to_owned(), theme.title),
             Span::styled(format!(" v{APP_VERSION}"), theme.muted),
         ]));
     } else {
         content.push(Line::from(vec![
             Span::styled("◆ ".to_owned(), Style::default().fg(Color::Cyan)),
-            Span::styled("Loom".to_owned(), theme.title),
+            Span::styled("Nonius".to_owned(), theme.title),
             Span::styled(format!(" v{APP_VERSION}"), theme.muted),
         ]));
     }
@@ -267,11 +267,11 @@ mod tests {
     #[test]
     fn uses_dynamic_cargo_version_and_shows_tips() {
         assert_eq!(APP_VERSION, env!("CARGO_PKG_VERSION"));
-        let ws = Path::new("/home/dev/project/loom");
+        let ws = Path::new("/home/dev/project/nonius");
         let rendered = render_to_string(Some(ws), 80, 24);
-        assert!(rendered.contains("Loom"));
+        assert!(rendered.contains("Nonius"));
         assert!(rendered.contains(&format!("v{APP_VERSION}")));
-        assert!(rendered.contains("/home/dev/project/loom"));
+        assert!(rendered.contains("/home/dev/project/nonius"));
         assert!(rendered.contains("@file"));
         assert!(rendered.contains("/mode"));
         assert!(rendered.contains("Shift+Enter"));
@@ -289,14 +289,14 @@ mod tests {
         assert!(small.contains("/help"));
 
         let standard = render_to_string(Some(long_ws), 80, 24);
-        assert!(standard.contains("Loom"));
+        assert!(standard.contains("Nonius"));
         assert!(standard.contains("…") || standard.contains("truncation"));
     }
 
     #[test]
     fn renders_without_workspace() {
         let rendered = render_to_string(None, 80, 24);
-        assert!(rendered.contains("Loom"));
+        assert!(rendered.contains("Nonius"));
         assert!(rendered.contains(&format!("v{APP_VERSION}")));
         assert!(rendered.contains("@file"));
         assert!(rendered.contains("/help"));

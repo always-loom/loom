@@ -1,21 +1,21 @@
 use async_trait::async_trait;
 use futures_util::stream;
-use loom_agent::{
+use nonius_agent::{
     AgentConfig, AgentMode, AgentRunner, HookObserver, HookOutcome, HookRequest,
     OutboundRequestGuard, SharedSessionStore,
 };
-use loom_mcp::{McpApprovalHandler, McpProvider, McpStartReport};
-use loom_models::ModelInfo;
-use loom_protocol::{
+use nonius_mcp::{McpApprovalHandler, McpProvider, McpStartReport};
+use nonius_models::ModelInfo;
+use nonius_protocol::{
     event::{Event, FinishReason, TokenUsage},
     message::ContentBlock,
     op::{Approval, Op, UserInput},
-    ChatRequest, LoomError, Result, StreamEvent,
+    ChatRequest, NoniusError, Result, StreamEvent,
 };
-use loom_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
-use loom_runtime::{spawn_session, CancellationToken};
-use loom_session::{NewSession, SessionStore};
-use loom_tools::{
+use nonius_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
+use nonius_runtime::{spawn_session, CancellationToken};
+use nonius_session::{NewSession, SessionStore};
+use nonius_tools::{
     registry::ToolRegistry, write::WriteTool, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use std::{
@@ -34,7 +34,7 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "loom-agent-integration-{}-{}",
+            "nonius-agent-integration-{}-{}",
             std::process::id(),
             NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
         ));
@@ -64,10 +64,10 @@ impl OutboundRequestGuard for TestGuard {
     async fn sanitize(&self, request: ChatRequest) -> Result<ChatRequest> {
         self.requests
             .lock()
-            .map_err(|_| LoomError::Internal("test guard lock is poisoned".into()))?
+            .map_err(|_| NoniusError::Internal("test guard lock is poisoned".into()))?
             .push(request.clone());
         if self.reject {
-            return Err(LoomError::Config("request denied by test guard".into()));
+            return Err(NoniusError::Config("request denied by test guard".into()));
         }
         Ok(request)
     }
@@ -103,13 +103,18 @@ async fn next_event(
     events: &mut tokio::sync::broadcast::Receiver<Event>,
     predicate: impl Fn(&Event) -> bool,
 ) -> Event {
-    loop {
-        match events.recv().await {
-            Ok(event) if predicate(&event) => return event,
-            Ok(_) => {}
-            Err(error) => panic!("event channel failed: {error}"),
+    let wait = async {
+        loop {
+            match events.recv().await {
+                Ok(event) if predicate(&event) => return event,
+                Ok(_) => {}
+                Err(error) => panic!("event channel failed: {error}"),
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+        .await
+        .expect("timed out waiting for expected event")
 }
 
 fn tool_call(name: &str, id: &str, arguments: &str) -> Vec<StreamEvent> {
@@ -230,7 +235,7 @@ impl Tool for NamedTool {
 
 #[tokio::test]
 async fn task_reports_child_progress_in_the_parent_turn() {
-    use loom_protocol::event::SubagentState;
+    use nonius_protocol::event::SubagentState;
 
     let root = TestDir::new();
     let provider = Arc::new(MockProvider::with_responses([
@@ -405,12 +410,12 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
     assert_eq!(history.len(), 4);
     assert!(matches!(
         history[1].message.content.as_slice(),
-        [loom_protocol::ContentBlock::ToolUse { id, name, .. }]
+        [nonius_protocol::ContentBlock::ToolUse { id, name, .. }]
             if id == "call-1" && name == "write"
     ));
     assert!(matches!(
         history[2].message.content.as_slice(),
-        [loom_protocol::ContentBlock::ToolResult { tool_call_id, is_error: false, .. }]
+        [nonius_protocol::ContentBlock::ToolResult { tool_call_id, is_error: false, .. }]
             if tool_call_id == "call-1"
     ));
     assert_eq!(
@@ -425,7 +430,7 @@ async fn mock_provider_runs_tool_round_trip_and_persists_usage() {
     assert!(guarded_requests[2]
         .messages
         .iter()
-        .any(|message| message.role == loom_protocol::Role::Tool));
+        .any(|message| message.role == nonius_protocol::Role::Tool));
 }
 
 #[tokio::test]
@@ -499,7 +504,7 @@ async fn denied_write_approval_returns_tool_error_without_changing_files() {
             .message
             .content
             .as_slice(),
-        [loom_protocol::ContentBlock::ToolResult { is_error: true, .. }]
+        [nonius_protocol::ContentBlock::ToolResult { is_error: true, .. }]
     ));
 }
 
@@ -610,7 +615,7 @@ async fn plan_mode_requires_approval_before_any_write() {
     let provider = Arc::new(MockProvider::with_responses([
         vec![
             StreamEvent::TextDelta {
-                text: "1. Create the output file.".into(),
+                text: "## Plan\n1. Create the output file.\n2. Verify the output.".into(),
             },
             StreamEvent::Finished { reason: None },
         ],
@@ -781,7 +786,7 @@ impl LlmProvider for WaitingProvider {
                     ));
                 }
                 cancel.cancelled().await;
-                Some((Err(LoomError::Cancelled), (cancel, true)))
+                Some((Err(NoniusError::Cancelled), (cancel, true)))
             },
         )))
     }
@@ -830,7 +835,7 @@ async fn interrupt_cancels_provider_stream() {
     assert_eq!(store.messages("session-1").unwrap().len(), 2);
     assert_eq!(
         store.messages("session-1").unwrap()[1].message,
-        loom_protocol::Message::new(loom_protocol::Role::Assistant, "partial answer")
+        nonius_protocol::Message::new(nonius_protocol::Role::Assistant, "partial answer")
     );
 }
 
@@ -840,7 +845,7 @@ async fn provider_error_is_propagated_as_failed_turn() {
     let store = shared_store(temp.path());
     let provider = Arc::new(MockProvider::new());
     provider
-        .push_error(LoomError::Provider("mock failure".into()))
+        .push_error(NoniusError::Provider("mock failure".into()))
         .unwrap();
     let runner = Arc::new(runner(
         provider,
@@ -880,8 +885,8 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         store
             .append_message(
                 "session-1",
-                loom_protocol::Message::new(
-                    loom_protocol::Role::User,
+                nonius_protocol::Message::new(
+                    nonius_protocol::Role::User,
                     "old information ".repeat(1_000),
                 ),
             )
@@ -889,7 +894,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         store
             .append_message(
                 "session-1",
-                loom_protocol::Message::new(loom_protocol::Role::Assistant, "old answer"),
+                nonius_protocol::Message::new(nonius_protocol::Role::Assistant, "old answer"),
             )
             .unwrap();
     }
@@ -965,7 +970,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
     assert!(requests[1].messages[1]
         .content
         .iter()
-        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("old information"))));
+        .any(|block| matches!(block, nonius_protocol::ContentBlock::Text { text } if text.contains("old information"))));
     let store = store.lock().unwrap();
     let history = store.messages("session-1").unwrap();
     assert_eq!(history.len(), 3);
@@ -973,7 +978,7 @@ async fn compaction_summarizes_old_history_and_persists_the_replacement() {
         .message
         .content
         .iter()
-        .any(|block| matches!(block, loom_protocol::ContentBlock::Text { text } if text.contains("Old context summary"))));
+        .any(|block| matches!(block, nonius_protocol::ContentBlock::Text { text } if text.contains("Old context summary"))));
     assert_eq!(store.usage_records("session-1").unwrap().len(), 2);
 }
 
@@ -1025,7 +1030,7 @@ async fn build_mode_exposes_and_executes_mcp_tools() {
         .iter()
         .any(|message| matches!(
             message.message.content.as_slice(),
-            [loom_protocol::ContentBlock::ToolResult {
+            [nonius_protocol::ContentBlock::ToolResult {
                 is_error: false,
                 ..
             }]
@@ -1038,7 +1043,7 @@ async fn plan_mode_never_starts_mcp_servers() {
     let mcp = Arc::new(FakeMcp::with_tools(vec![definition("mcp__fake__echo")]));
     let provider = Arc::new(MockProvider::with_responses([vec![
         StreamEvent::TextDelta {
-            text: "1. Do the thing".into(),
+            text: "## Plan\n1. Do the thing.\n2. Verify the result.".into(),
         },
         StreamEvent::Finished { reason: None },
     ]]));
@@ -1177,7 +1182,7 @@ async fn registry_wins_when_a_tool_name_collides() {
         .iter()
         .any(|message| matches!(
             message.message.content.as_slice(),
-            [loom_protocol::ContentBlock::ToolResult { content, is_error: false, .. }] if content == "registry"
+            [nonius_protocol::ContentBlock::ToolResult { content, is_error: false, .. }] if content == "registry"
         )));
 }
 
@@ -1234,7 +1239,7 @@ async fn hooks_receive_session_message_and_tool_events_and_can_deny_a_tool() {
     ]));
     let mut tools = ToolRegistry::new();
     tools.register(WriteTool).unwrap();
-    tools.register(loom_tools::read::ReadTool).unwrap();
+    tools.register(nonius_tools::read::ReadTool).unwrap();
     let runner = AgentRunner::new(
         provider,
         Arc::new(tools),
@@ -1274,7 +1279,7 @@ async fn hooks_receive_session_message_and_tool_events_and_can_deny_a_tool() {
         .unwrap()
         .iter()
         .filter_map(|message| match message.message.content.as_slice() {
-            [loom_protocol::ContentBlock::ToolResult { content, .. }] => Some(content.clone()),
+            [nonius_protocol::ContentBlock::ToolResult { content, .. }] => Some(content.clone()),
             _ => None,
         })
         .collect();
@@ -1386,7 +1391,7 @@ async fn interrupt_in_a_tool_batch_leaves_history_usable_for_the_next_turn() {
         .iter()
         .flat_map(|stored| &stored.message.content)
         .filter_map(|block| match block {
-            loom_protocol::ContentBlock::ToolResult {
+            nonius_protocol::ContentBlock::ToolResult {
                 tool_call_id,
                 is_error,
                 ..
@@ -1398,7 +1403,7 @@ async fn interrupt_in_a_tool_batch_leaves_history_usable_for_the_next_turn() {
     let requests = guard.requests.lock().unwrap();
     let continued = requests.last().unwrap();
     assert!(continued.messages.iter().any(|message| message.content.iter().any(|block| {
-        matches!(block, loom_protocol::ContentBlock::ToolResult { tool_call_id, is_error: true, .. } if tool_call_id == "second")
+        matches!(block, nonius_protocol::ContentBlock::ToolResult { tool_call_id, is_error: true, .. } if tool_call_id == "second")
     })));
 }
 
@@ -1674,9 +1679,9 @@ async fn gateway_plan_rejects_an_unadvertised_write() {
 
 #[tokio::test]
 async fn decision_modes_control_questions_and_workspace_edits() {
-    use loom_agent::DecisionMode;
-    use loom_protocol::op::EXTERNAL_FILE_APPROVAL;
-    use loom_tools::{ask_question::AskQuestionTool, read::ReadTool};
+    use nonius_agent::DecisionMode;
+    use nonius_protocol::op::EXTERNAL_FILE_APPROVAL;
+    use nonius_tools::{ask_question::AskQuestionTool, read::ReadTool};
     use std::time::Duration;
 
     let workspace = TestDir::new();
@@ -1944,7 +1949,7 @@ async fn vision_analyze_reads_workspace_image_and_uses_image_capable_model() {
 
 #[tokio::test]
 async fn denying_one_external_attachment_keeps_the_approved_file_and_prompt() {
-    use loom_protocol::{attachment::Attachment, op::EXTERNAL_FILE_APPROVAL};
+    use nonius_protocol::{attachment::Attachment, op::EXTERNAL_FILE_APPROVAL};
 
     let workspace = TestDir::new();
     let outside = TestDir::new();

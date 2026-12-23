@@ -10,7 +10,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use loom_protocol::{ChatRequest, ContentBlock, LoomError, Result, Role, StreamEvent, TokenUsage};
+use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Result, Role, StreamEvent, TokenUsage};
 use reqwest::Client;
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -32,7 +32,7 @@ impl AnthropicProvider {
     pub fn new(api_key: impl Into<String>) -> Result<Self> {
         let api_key = api_key.into();
         if api_key.trim().is_empty() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "Anthropic API key must not be empty".into(),
             ));
         }
@@ -132,7 +132,7 @@ fn request_body(request: &ChatRequest, prompt_cache: bool) -> Result<Value> {
                 match block {
                     ContentBlock::Text { text } => system.push(text.as_str()),
                     _ => {
-                        return Err(LoomError::Provider(
+                        return Err(NoniusError::Provider(
                             "Anthropic system messages support text only".into(),
                         ));
                     }
@@ -148,7 +148,7 @@ fn request_body(request: &ChatRequest, prompt_cache: bool) -> Result<Value> {
                     .iter()
                     .all(|block| matches!(block, ContentBlock::ToolResult { .. })))
         {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "Anthropic tool messages must contain a tool result".into(),
             ));
         }
@@ -247,7 +247,7 @@ fn parse_event(event: SseEvent, usage_tracker: &mut CumulativeUsage) -> Result<V
         return Ok(Vec::new());
     }
     let payload: Value = serde_json::from_str(&event.data)
-        .map_err(|error| LoomError::Provider(format!("invalid Anthropic event: {error}")))?;
+        .map_err(|error| NoniusError::Provider(format!("invalid Anthropic event: {error}")))?;
     let event_type = payload
         .get("type")
         .and_then(Value::as_str)
@@ -260,7 +260,7 @@ fn parse_event(event: SseEvent, usage_tracker: &mut CumulativeUsage) -> Result<V
                 .pointer("/error/message")
                 .and_then(Value::as_str)
                 .unwrap_or("provider returned an error");
-            Err(LoomError::Provider(message.to_owned()))
+            Err(NoniusError::Provider(message.to_owned()))
         }
         "message_start" => {
             let usage = payload
@@ -352,9 +352,9 @@ fn read_required_u32(value: &Value, key: &str) -> Result<u32> {
     let number = value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or_else(|| LoomError::Provider(format!("invalid Anthropic event field '{key}'")))?;
+        .ok_or_else(|| NoniusError::Provider(format!("invalid Anthropic event field '{key}'")))?;
     u32::try_from(number)
-        .map_err(|_| LoomError::Provider(format!("Anthropic event field '{key}' is too large")))
+        .map_err(|_| NoniusError::Provider(format!("Anthropic event field '{key}' is too large")))
 }
 
 fn required_string(value: &Value, key: &str) -> Result<String> {
@@ -362,7 +362,7 @@ fn required_string(value: &Value, key: &str) -> Result<String> {
         .get(key)
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| LoomError::Provider(format!("invalid Anthropic event field '{key}'")))
+        .ok_or_else(|| NoniusError::Provider(format!("invalid Anthropic event field '{key}'")))
 }
 
 #[cfg(test)]
@@ -385,8 +385,8 @@ mod tests {
         let request = ChatRequest {
             model: "claude-test".into(),
             messages: vec![
-                loom_protocol::Message::new(Role::System, "system prompt"),
-                loom_protocol::Message::with_content(
+                nonius_protocol::Message::new(Role::System, "system prompt"),
+                nonius_protocol::Message::with_content(
                     Role::User,
                     vec![
                         ContentBlock::Text {
@@ -406,7 +406,7 @@ mod tests {
             ],
             max_tokens: Some(200),
             temperature: Some(0.1),
-            tools: vec![loom_protocol::ToolDefinition {
+            tools: vec![nonius_protocol::ToolDefinition {
                 name: "lookup".into(),
                 description: "lookup".into(),
                 input_schema: json!({"type": "object"}),
@@ -432,8 +432,8 @@ mod tests {
         let request = ChatRequest::new(
             "claude-test",
             vec![
-                loom_protocol::Message::new(Role::System, "Stable instructions."),
-                loom_protocol::Message::new(Role::User, "Current question."),
+                nonius_protocol::Message::new(Role::System, "Stable instructions."),
+                nonius_protocol::Message::new(Role::User, "Current question."),
             ],
         );
         let mut cached = request_body(&request, true).unwrap();
@@ -522,7 +522,7 @@ mod tests {
                 Some("error"),
                 r#"{"type":"error","error":{"message":"bad request"}}"#,
             )),
-            Err(LoomError::Provider(message)) if message == "bad request"
+            Err(NoniusError::Provider(message)) if message == "bad request"
         ));
     }
 
@@ -530,7 +530,7 @@ mod tests {
     fn rejects_non_text_system_messages() {
         let request = ChatRequest {
             model: "claude-test".into(),
-            messages: vec![loom_protocol::Message::with_content(
+            messages: vec![nonius_protocol::Message::with_content(
                 Role::System,
                 vec![ContentBlock::Image {
                     mime: "image/png".into(),
@@ -541,7 +541,7 @@ mod tests {
         };
         assert!(matches!(
             request_body(&request, false),
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
     }
 }

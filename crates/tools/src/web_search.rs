@@ -5,15 +5,15 @@ use crate::{
     Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
-use loom_security::secrets::SecretScanner;
+use nonius_protocol::{NoniusError, Result};
+use nonius_security::secrets::SecretScanner;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 const NAME: &str = "web_search";
 const MAX_RESULTS: usize = 5;
-const PROVIDER_ENV: &str = "LOOM_WEB_SEARCH_PROVIDER";
+const PROVIDER_ENV: &str = "NONIUS_WEB_SEARCH_PROVIDER";
 pub const BRAVE_API_KEY_ENV: &str = "BRAVE_SEARCH_API_KEY";
 pub const FIRECRAWL_API_KEY_ENV: &str = "FIRECRAWL_API_KEY";
 
@@ -34,7 +34,7 @@ impl WebSearchTool {
             Ok(value) => Some(value),
             Err(std::env::VarError::NotPresent) => None,
             Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "{PROVIDER_ENV} must be valid UTF-8"
                 )))
             }
@@ -150,13 +150,13 @@ fn credentials(
         Some("brave") => Provider::Brave,
         Some("firecrawl") => Provider::Firecrawl,
         Some(_) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "{PROVIDER_ENV} must be brave or firecrawl"
             )));
         }
     };
     credentials_for(provider).map(Some).ok_or_else(|| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "The selected web search provider requires {}",
             provider.key_env()
         ))
@@ -216,7 +216,7 @@ impl Tool for WebSearchTool {
         }
         authorize(context, NAME, self.provider.host()).await?;
         let results = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = self.search(query) => result?,
         };
         Ok(bounded_output(results, context.max_output_bytes()))

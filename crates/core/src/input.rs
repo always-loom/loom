@@ -1,7 +1,7 @@
 //! Resolusi argumen tool dan ekspansi `@skill:` menjadi teks prompt.
 
 use crate::invocables::argument_hint;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde_json::Value;
 
 /// Convert slash-command arguments to a JSON object for a tool.
@@ -12,7 +12,7 @@ use serde_json::Value;
 pub(crate) fn tool_arguments(name: &str, schema: Option<&Value>, args: &str) -> Result<String> {
     let args = args.trim();
     let hint = schema.map_or_else(|| "[json]".to_owned(), argument_hint);
-    let usage = || LoomError::Config(format!("Usage: /{name} {hint}"));
+    let usage = || NoniusError::Config(format!("Usage: /{name} {hint}"));
 
     if args.starts_with('{') {
         let value: Value = serde_json::from_str(args).map_err(|_| usage())?;

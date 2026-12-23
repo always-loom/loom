@@ -1,7 +1,7 @@
 //! Shadow Git repository setup and the small Git command wrapper used by the
 //! checkpoint store.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -21,24 +21,24 @@ impl ShadowRepo {
     /// Open (creating when necessary) the checkpoint repository for `workspace`.
     pub fn open(workspace: &Path, data_home: &Path) -> Result<Self> {
         let workspace = fs::canonicalize(workspace).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: workspace {} could not be opened: {error}",
                 workspace.display()
             ))
         })?;
         if !workspace.is_dir() {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "checkpoint: workspace must be a directory".into(),
             ));
         }
         fs::create_dir_all(data_home).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: could not create data directory {}: {error}",
                 data_home.display()
             ))
         })?;
         let data_home = fs::canonicalize(data_home).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: could not resolve data directory {}: {error}",
                 data_home.display()
             ))
@@ -64,10 +64,10 @@ impl ShadowRepo {
             .args(["symbolic-ref", "HEAD", "refs/heads/main"])
             .output()
             .map_err(|error| {
-                LoomError::Internal(format!("checkpoint: failed to run git: {error}"))
+                NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
             })?;
         if !output.status.success() {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "checkpoint: could not point HEAD at main: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
@@ -92,10 +92,10 @@ impl ShadowRepo {
     }
 
     /// Reset the worktree, but never delete the checkpoint data directory when
-    /// the caller configured `LOOM_HOME` inside the workspace.
+    /// the caller configured `NONIUS_HOME` inside the workspace.
     pub(crate) fn clean_worktree(&self) -> Result<()> {
         if self.data_home == self.worktree {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "checkpoint: data home must not be the workspace root".into(),
             ));
         }
@@ -123,10 +123,10 @@ impl ShadowRepo {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_AUTHOR_NAME", "Loom")
-            .env("GIT_AUTHOR_EMAIL", "loom@localhost")
-            .env("GIT_COMMITTER_NAME", "Loom")
-            .env("GIT_COMMITTER_EMAIL", "loom@localhost");
+            .env("GIT_AUTHOR_NAME", "Nonius")
+            .env("GIT_AUTHOR_EMAIL", "nonius@localhost")
+            .env("GIT_COMMITTER_NAME", "Nonius")
+            .env("GIT_COMMITTER_EMAIL", "nonius@localhost");
         command
     }
 
@@ -137,12 +137,12 @@ impl ShadowRepo {
             .output()
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
-                    LoomError::Internal(
+                    NoniusError::Internal(
                         "checkpoint: git executable not found; install git to use checkpoints"
                             .into(),
                     )
                 } else {
-                    LoomError::Internal(format!("checkpoint: failed to run git: {error}"))
+                    NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
                 }
             })?;
         Ok(output)
@@ -171,18 +171,18 @@ impl ShadowRepo {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| {
-            LoomError::Internal(format!("checkpoint: failed to run git: {error}"))
+            NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
         })?;
         {
             let mut stdin = child.stdin.take().ok_or_else(|| {
-                LoomError::Internal("checkpoint: git stdin was not available".into())
+                NoniusError::Internal("checkpoint: git stdin was not available".into())
             })?;
             stdin.write_all(input).map_err(|error| {
-                LoomError::Internal(format!("checkpoint: failed to write git input: {error}"))
+                NoniusError::Internal(format!("checkpoint: failed to write git input: {error}"))
             })?;
         }
         let output = child.wait_with_output().map_err(|error| {
-            LoomError::Internal(format!("checkpoint: failed to wait for git: {error}"))
+            NoniusError::Internal(format!("checkpoint: failed to wait for git: {error}"))
         })?;
         if output.status.success() {
             Ok(output)
@@ -194,7 +194,7 @@ impl ShadowRepo {
     pub(crate) fn output(&self, worktree: bool, args: &[&str]) -> Result<String> {
         let output = self.run(worktree, args)?;
         String::from_utf8(output.stdout).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: git returned non-UTF-8 output: {error}"
             ))
         })
@@ -247,24 +247,24 @@ impl ShadowRepo {
         }
         command.arg("-m").arg(message);
         let output = command.output().map_err(|error| {
-            LoomError::Internal(format!("checkpoint: failed to run git: {error}"))
+            NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
         })?;
         if !output.status.success() {
             return Err(Self::failure(&["commit-tree"], &output));
         }
         Ok(String::from_utf8(output.stdout)
             .map_err(|error| {
-                LoomError::Internal(format!("checkpoint: non-UTF-8 commit id: {error}"))
+                NoniusError::Internal(format!("checkpoint: non-UTF-8 commit id: {error}"))
             })?
             .trim()
             .to_owned())
     }
 
-    fn failure(args: &[&str], output: &Output) -> LoomError {
+    fn failure(args: &[&str], output: &Output) -> NoniusError {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         let detail = if stderr.is_empty() { stdout } else { stderr };
-        LoomError::Internal(format!(
+        NoniusError::Internal(format!(
             "checkpoint: git {} failed: {detail}",
             args.join(" ")
         ))
@@ -272,7 +272,7 @@ impl ShadowRepo {
 
     /// Take the repository-wide exclusive lock used by mutations.
     pub fn lock(&self) -> Result<RepoLock> {
-        let path = self.git_dir.join("loom.lock");
+        let path = self.git_dir.join("nonius.lock");
         let file = OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -280,13 +280,13 @@ impl ShadowRepo {
             .write(true)
             .open(&path)
             .map_err(|error| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "checkpoint: could not open lock file {}: {error}",
                     path.display()
                 ))
             })?;
         file.lock().map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: could not lock {}: {error}",
                 path.display()
             ))
@@ -327,7 +327,7 @@ pub fn workspace_id(workspace: &Path) -> String {
 }
 
 // Git for Windows expects ordinary DOS or UNC paths in command arguments.
-// Keep the canonical paths inside Loom so checkpoint directory IDs stay stable.
+// Keep the canonical paths inside Nonius so checkpoint directory IDs stay stable.
 fn git_path(path: &Path) -> Cow<'_, Path> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
@@ -355,13 +355,13 @@ fn init_bare(git_dir: &Path) -> Result<()> {
         .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
-        .map_err(|error| LoomError::Internal(format!("checkpoint: failed to run git: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("checkpoint: failed to run git: {error}")))?;
     if output.status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !stderr.contains("unrecognized option") {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "checkpoint: could not initialize {}: {}",
             git_dir.display(),
             stderr.trim()
@@ -373,9 +373,9 @@ fn init_bare(git_dir: &Path) -> Result<()> {
         .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
-        .map_err(|error| LoomError::Internal(format!("checkpoint: failed to run git: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("checkpoint: failed to run git: {error}")))?;
     if !output.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "checkpoint: could not initialize {}: {}",
             git_dir.display(),
             String::from_utf8_lossy(&output.stderr).trim()

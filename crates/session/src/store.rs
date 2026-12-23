@@ -1,7 +1,7 @@
 //! SQLite storage for sessions, messages, and token usage.
 
 use crate::migrations::{self, MigrateError};
-use loom_protocol::{ContentBlock, Message, Role, TokenUsage};
+use nonius_protocol::{ContentBlock, Message, Role, TokenUsage};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use std::{
 };
 use thiserror::Error;
 
-const CONTENT_PREFIX: &str = "loom:blocks:v1:";
+const CONTENT_PREFIX: &str = "nonius:blocks:v1:";
 
 pub type Result<T> = std::result::Result<T, SessionError>;
 
@@ -552,7 +552,7 @@ pub(crate) fn role_from_db(role: &str) -> std::result::Result<Role, SessionError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_protocol::ContentBlock;
+    use nonius_protocol::ContentBlock;
     use serde_json::json;
 
     fn new_session(id: &str) -> NewSession {
@@ -590,12 +590,12 @@ mod tests {
 
         let mut changed = created.clone();
         changed.title = Some("New title".into());
-        changed.cwd = "/workspace/loom".into();
+        changed.cwd = "/workspace/nonius".into();
         changed.model = None;
         assert!(store.update_session(&changed).unwrap());
         let updated = store.get_session("s1").unwrap().unwrap();
         assert_eq!(updated.title.as_deref(), Some("New title"));
-        assert_eq!(updated.cwd, "/workspace/loom");
+        assert_eq!(updated.cwd, "/workspace/nonius");
         assert_eq!(updated.model, None);
         assert_eq!(updated.created_at, created.created_at);
 
@@ -666,7 +666,7 @@ mod tests {
             .connection
             .execute(
                 "INSERT INTO messages(session_id, role, content, content_blocks, created_at)
-                 VALUES ('s1', 'user', 'corrupt text', 'loom:blocks:v1:not-json', 1)",
+                 VALUES ('s1', 'user', 'corrupt text', 'nonius:blocks:v1:not-json', 1)",
                 [],
             )
             .unwrap();
@@ -761,7 +761,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let temp = std::env::temp_dir().join(format!(
-            "loom-session-perms-{}-{}",
+            "nonius-session-perms-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -782,7 +782,7 @@ mod tests {
     #[test]
     fn open_enables_wal_and_busy_timeout() {
         let temp = std::env::temp_dir().join(format!(
-            "loom-session-wal-{}-{}",
+            "nonius-session-wal-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)

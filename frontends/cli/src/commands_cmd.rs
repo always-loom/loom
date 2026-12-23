@@ -1,8 +1,8 @@
 //! List or read custom slash commands without running a turn.
 
 use clap::Subcommand;
-use loom_core::CoreBuilder;
-use loom_protocol::{LoomError, Result};
+use nonius_core::CoreBuilder;
+use nonius_protocol::{NoniusError, Result};
 
 /// Commands for listing and reading custom slash commands.
 #[derive(Debug, Subcommand)]
@@ -23,7 +23,7 @@ pub fn run(builder: &CoreBuilder, command: CommandsCommand) -> Result<()> {
         CommandsCommand::Load { name } => {
             let command = index.get(&name).ok_or_else(|| {
                 let available = index.names().collect::<Vec<_>>().join(", ");
-                LoomError::Config(if available.is_empty() {
+                NoniusError::Config(if available.is_empty() {
                     format!("unknown command '{name}'; no custom slash commands are configured")
                 } else {
                     format!("unknown command '{name}'; available: {available}")
@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn parses_list_and_load_commands() {
-        assert!(crate::Cli::try_parse_from(["loom", "commands", "list"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["loom", "commands", "load", "review"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "commands", "list"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "commands", "load", "review"]).is_ok());
     }
 }

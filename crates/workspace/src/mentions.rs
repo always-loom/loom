@@ -1,6 +1,6 @@
 //! Rules for triggering and formatting workspace file mentions.
 
-use loom_platform::paths::{parse_quoted_path, parse_unquoted_path, quote_path};
+use nonius_platform::paths::{parse_quoted_path, parse_unquoted_path, quote_path};
 use std::{ops::Range, path::PathBuf};
 
 pub fn should_open_file_picker(previous: Option<char>) -> bool {

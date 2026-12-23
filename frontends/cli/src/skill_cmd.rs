@@ -1,8 +1,8 @@
 //! Inspect skills without running a turn.
 
 use clap::Subcommand;
-use loom_core::CoreBuilder;
-use loom_protocol::{LoomError, Result};
+use nonius_core::CoreBuilder;
+use nonius_protocol::{NoniusError, Result};
 
 /// Commands for listing and reading skills.
 #[derive(Debug, Subcommand)]
@@ -22,7 +22,7 @@ pub fn run(builder: &CoreBuilder, command: SkillCommand) -> Result<()> {
         SkillCommand::List => println!("{}", index.render_list()),
         SkillCommand::Load { name } => {
             let body = index.load_content(&name).map_err(|error| {
-                LoomError::Config(format!("could not load skill '{name}': {error}"))
+                NoniusError::Config(format!("could not load skill '{name}': {error}"))
             })?;
             println!("{body}");
         }
@@ -36,7 +36,7 @@ mod tests {
 
     #[test]
     fn parses_list_and_load_commands() {
-        assert!(crate::Cli::try_parse_from(["loom", "skills", "list"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["loom", "skills", "load", "example"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "skills", "list"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "skills", "load", "example"]).is_ok());
     }
 }

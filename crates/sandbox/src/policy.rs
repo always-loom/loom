@@ -1,8 +1,8 @@
 //! Cross-platform policies and sandbox launch preparation.
 
 use crate::macos;
-use loom_platform::os::Os;
-use loom_protocol::Result;
+use nonius_platform::os::Os;
+use nonius_protocol::Result;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::{ffi::OsString, path::Path};
@@ -122,7 +122,7 @@ impl SandboxLaunch {
                 #[cfg(not(target_os = "linux"))]
                 {
                     let _ = action;
-                    Err(loom_protocol::LoomError::Internal(
+                    Err(nonius_protocol::NoniusError::Internal(
                         "Landlock can only run on Linux".into(),
                     ))
                 }
@@ -132,7 +132,7 @@ impl SandboxLaunch {
             | SandboxBackend::AppContainer
             | SandboxBackend::DisabledByPolicy => {
                 if self.backend == SandboxBackend::AppContainer && !cfg!(windows) {
-                    return Err(loom_protocol::LoomError::Internal(
+                    return Err(nonius_protocol::NoniusError::Internal(
                         "AppContainer requires Windows".into(),
                     ));
                 }
@@ -184,7 +184,7 @@ mod tests {
             windows.program(),
             std::env::current_exe().unwrap().as_os_str()
         );
-        assert_eq!(windows.args()[0], "--loom-windows-sandbox-worker");
+        assert_eq!(windows.args()[0], "--nonius-windows-sandbox-worker");
         assert_eq!(windows.args()[1], "rw");
         assert_eq!(windows.args()[2], r"C:\workspace");
         assert_eq!(windows.args()[3], r"C:\Windows\System32\cmd.exe");

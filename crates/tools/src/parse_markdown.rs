@@ -39,7 +39,7 @@ impl Tool for ParseMarkdownTool {
         &self,
         arguments: Value,
         context: &ToolContext,
-    ) -> loom_protocol::Result<ToolOutput> {
+    ) -> nonius_protocol::Result<ToolOutput> {
         let arguments: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &arguments.file_path, NAME).await?;
         let markdown = read_text_file(context, &path, NAME).await?;
@@ -50,7 +50,7 @@ impl Tool for ParseMarkdownTool {
         let mut output = String::new();
         for event in Parser::new_ext(&markdown, options) {
             if context.cancellation().is_cancelled() {
-                return Err(loom_protocol::LoomError::Cancelled);
+                return Err(nonius_protocol::NoniusError::Cancelled);
             }
             match event {
                 Event::Text(text) | Event::Code(text) => output.push_str(&text),

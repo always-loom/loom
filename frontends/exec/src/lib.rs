@@ -1,11 +1,11 @@
-//! Shared single-turn execution and output for `loom exec` and `loom-exec`.
+//! Shared single-turn execution and output for `nonius exec` and `nonius-exec`.
 pub mod output;
 mod stdin_input;
 
 use clap::Args;
-use loom_core::CoreBuilder;
-use loom_protocol::{op::Op, LoomError, Result};
-use loom_sandbox::SandboxPolicy;
+use nonius_core::CoreBuilder;
+use nonius_protocol::{op::Op, NoniusError, Result};
+use nonius_sandbox::SandboxPolicy;
 use output::OutputFormat;
 use std::process::ExitCode;
 
@@ -63,12 +63,12 @@ impl ExecArgs {
             None if self.stdin => tokio::task::spawn_blocking(stdin_input::task_from_stdin)
                 .await
                 .map_err(|error| {
-                    LoomError::Internal(format!("stdin reader task failed: {error}"))
+                    NoniusError::Internal(format!("stdin reader task failed: {error}"))
                 })??,
-            None => return Err(LoomError::Config("a prompt is required".into())),
+            None => return Err(NoniusError::Config("a prompt is required".into())),
         };
         if task.trim().is_empty() {
-            return Err(LoomError::Config("the prompt must not be empty".into()));
+            return Err(NoniusError::Config("the prompt must not be empty".into()));
         }
 
         let mut builder = CoreBuilder::discover()?;
@@ -117,7 +117,7 @@ fn parse_sandbox_policy(raw: &str) -> Result<SandboxPolicy> {
         "read-only" => Ok(SandboxPolicy::ReadOnly),
         "workspace-write" => Ok(SandboxPolicy::WorkspaceWrite),
         "full" => Ok(SandboxPolicy::Full),
-        other => Err(LoomError::Config(format!(
+        other => Err(NoniusError::Config(format!(
             "invalid --sandbox policy {other:?}; expected read-only, workspace-write, or full"
         ))),
     }
@@ -128,7 +128,7 @@ fn normalize_allow_tools(raw: &[String]) -> Result<Vec<String>> {
         .map(|entry| {
             let trimmed = entry.trim();
             if trimmed.is_empty() {
-                return Err(LoomError::Config(
+                return Err(NoniusError::Config(
                     "--allow-tools entries must not be empty".into(),
                 ));
             }
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn defaults_keep_safe_policy() {
-        let cli = TestCli::try_parse_from(["loom-exec", "hello"]).unwrap();
+        let cli = TestCli::try_parse_from(["nonius-exec", "hello"]).unwrap();
         assert_eq!(
             cli.args.validate_policy().unwrap(),
             ExecPolicy {
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn parses_sandbox_yes_and_allow_tools_flags() {
         let cli = TestCli::try_parse_from([
-            "loom-exec",
+            "nonius-exec",
             "--sandbox",
             "read-only",
             "--yes",
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn accepts_all_supported_sandbox_policies() {
         for policy in ["read-only", "workspace-write", "full"] {
-            let cli = TestCli::try_parse_from(["loom-exec", "--sandbox", policy, "hi"]).unwrap();
+            let cli = TestCli::try_parse_from(["nonius-exec", "--sandbox", policy, "hi"]).unwrap();
             assert_eq!(cli.args.validate_policy().unwrap().sandbox, Some(policy));
         }
     }
@@ -194,11 +194,11 @@ mod tests {
     #[test]
     fn rejects_invalid_sandbox_and_empty_allow_tools() {
         let bad_sandbox =
-            TestCli::try_parse_from(["loom-exec", "--sandbox", "none", "hi"]).unwrap();
+            TestCli::try_parse_from(["nonius-exec", "--sandbox", "none", "hi"]).unwrap();
         assert!(bad_sandbox.args.validate_policy().is_err());
 
         let empty_tool =
-            TestCli::try_parse_from(["loom-exec", "--allow-tools", "read_file,", "hi"]).unwrap();
+            TestCli::try_parse_from(["nonius-exec", "--allow-tools", "read_file,", "hi"]).unwrap();
         assert!(empty_tool.args.validate_policy().is_err());
     }
 

@@ -1,7 +1,7 @@
 //! Initial Ollama project configuration and `.env.example` template.
 
-use loom_core::provider_setup::validate_model_id;
-use loom_protocol::{LoomError, Result};
+use nonius_core::provider_setup::validate_model_id;
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -19,14 +19,14 @@ fn render_ollama_config(model: &str) -> String {
 
 pub fn project_ollama(root: &Path, model: &str) -> Result<()> {
     validate_model_id(model)?;
-    write_config(&root.join("loom.toml"), &render_ollama_config(model))?;
+    write_config(&root.join("nonius.toml"), &render_ollama_config(model))?;
     write_env_example(root);
     Ok(())
 }
 
 fn write_config(path: &Path, output: &str) -> Result<()> {
     write_new_file(path, output).map_err(|error| {
-        LoomError::Config(format!("failed to write {}: {error}", path.display()))
+        NoniusError::Config(format!("failed to write {}: {error}", path.display()))
     })?;
     println!("Created configuration at {}.", path.display());
     Ok(())
@@ -74,10 +74,10 @@ mod tests {
         fs::write(root.join(".env"), "# Project configuration").unwrap();
 
         project_ollama(root, "local:latest").unwrap();
-        let config = fs::read_to_string(root.join("loom.toml")).unwrap();
+        let config = fs::read_to_string(root.join("nonius.toml")).unwrap();
         assert!(project_ollama(root, "another-model").is_err());
 
-        assert_eq!(fs::read_to_string(root.join("loom.toml")).unwrap(), config);
+        assert_eq!(fs::read_to_string(root.join("nonius.toml")).unwrap(), config);
         assert_eq!(
             fs::read_to_string(root.join(".env")).unwrap(),
             "# Project configuration"

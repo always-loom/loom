@@ -1,5 +1,5 @@
 [package]
-name = "loom-plugin"
+name = "nonius-plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-config = { workspace = true }
-loom-protocol = { workspace = true }
-loom-skills = { workspace = true }
-loom-mcp = { workspace = true }
-loom-hooks = { workspace = true }
-loom-commands = { workspace = true }
+nonius-config = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-skills = { workspace = true }
+nonius-mcp = { workspace = true }
+nonius-hooks = { workspace = true }
+nonius-commands = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -8,9 +8,9 @@ pub mod verify;
 
 use std::path::{Path, PathBuf};
 
-use loom_marketplace::{MarketplaceIndex, Source, SourceKind};
-use loom_plugin::Plugin;
-use loom_protocol::{LoomError, Result};
+use nonius_marketplace::{MarketplaceIndex, Source, SourceKind};
+use nonius_plugin::Plugin;
+use nonius_protocol::{NoniusError, Result};
 
 /// A plugin installed by this tool.
 #[derive(Debug, Clone)]
@@ -27,11 +27,11 @@ pub struct InstalledPlugin {
 ///
 /// Remote sources require `approve == true`; local paths can be installed without
 /// a prompt. The plugin is validated and its manifest name/version is recorded in
-/// `<home>/loom.lock`.
+/// `<home>/nonius.lock`.
 pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin> {
     let (source, advertised) = resolve_source(spec, home)?;
     if source.requires_approval() && !approve {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "installing {} from {} can run code; approve it with --yes",
             spec, source.value
         )));
@@ -39,10 +39,10 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
 
     let staging_root = home.join(".tmp-install");
     std::fs::create_dir_all(&staging_root).map_err(|error| {
-        LoomError::Config(format!("could not create install directory: {error}"))
+        NoniusError::Config(format!("could not create install directory: {error}"))
     })?;
     let staging = tempfile::tempdir_in(staging_root).map_err(|error| {
-        LoomError::Config(format!("could not create staging directory: {error}"))
+        NoniusError::Config(format!("could not create staging directory: {error}"))
     })?;
     let temp = staging.path().join("plugin");
     let (revision, integrity) = match source.kind {
@@ -70,7 +70,7 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
             plugin.manifest.version.as_str(),
         ) != (advertised.name.as_str(), advertised.version.as_str())
         {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "verified plugin manifest does not match the marketplace name and version".into(),
             ));
         }
@@ -80,7 +80,7 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
     let destination = home.join("plugins").join(&plugin.manifest.name);
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not create plugin directory {}: {error}",
                 parent.display()
             ))
@@ -88,14 +88,14 @@ pub fn install(spec: &str, home: &Path, approve: bool) -> Result<InstalledPlugin
     }
     if destination.exists() {
         std::fs::remove_dir_all(&destination).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not replace existing plugin {}: {error}",
                 destination.display()
             ))
         })?;
     }
     std::fs::rename(&temp, &destination).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "could not move plugin into {}: {error}",
             destination.display()
         ))
@@ -150,7 +150,7 @@ pub fn installed(home: &Path) -> Result<Vec<InstalledPlugin>> {
 fn resolve_source(
     spec: &str,
     home: &Path,
-) -> Result<(Source, Option<loom_marketplace::MarketplacePlugin>)> {
+) -> Result<(Source, Option<nonius_marketplace::MarketplacePlugin>)> {
     if let Some((name, marketplace)) = spec.rsplit_once('@') {
         let looks_like_marketplace = !name.is_empty()
             && !name.starts_with('@')
@@ -181,13 +181,13 @@ fn resolve_source(
 
 fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest).map_err(|error| {
-        LoomError::Config(format!("could not create {}: {error}", dest.display()))
+        NoniusError::Config(format!("could not create {}: {error}", dest.display()))
     })?;
     for entry in std::fs::read_dir(source).map_err(|error| {
-        LoomError::Config(format!("could not read {}: {error}", source.display()))
+        NoniusError::Config(format!("could not read {}: {error}", source.display()))
     })? {
         let entry =
-            entry.map_err(|error| LoomError::Config(format!("could not read entry: {error}")))?;
+            entry.map_err(|error| NoniusError::Config(format!("could not read entry: {error}")))?;
         let name = entry.file_name();
         if name == ".git" {
             continue;
@@ -195,12 +195,12 @@ fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
         let target = dest.join(name);
         let file_type = entry
             .file_type()
-            .map_err(|error| LoomError::Config(format!("could not stat entry: {error}")))?;
+            .map_err(|error| NoniusError::Config(format!("could not stat entry: {error}")))?;
         if file_type.is_dir() {
             copy_dir(&entry.path(), &target)?;
         } else if file_type.is_file() {
             std::fs::copy(entry.path(), &target).map_err(|error| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "could not copy {}: {error}",
                     entry.path().display()
                 ))
@@ -222,7 +222,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-installer-test-{}-{}",
+                "nonius-installer-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(plugin.name, "demo");
         assert_eq!(plugin.version, "1.2.3");
         assert!(plugin.path.is_dir());
-        assert!(home.join("loom.lock").is_file());
+        assert!(home.join("nonius.lock").is_file());
 
         let locked = lockfile::Lockfile::load(&home).unwrap();
         assert_eq!(locked.get("demo").unwrap().version, "1.2.3");
@@ -279,9 +279,9 @@ mod tests {
                 .current_dir(&source)
                 .args([
                     "-c",
-                    "user.name=Loom test",
+                    "user.name=Nonius test",
                     "-c",
-                    "user.email=loom@example.test",
+                    "user.email=nonius@example.test",
                 ])
                 .args(args)
                 .output()

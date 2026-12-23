@@ -2,7 +2,7 @@
 
 Status: implementasi lokal tersedia; **CI native tiga OS dan checklist manual §10 belum dijalankan**.
 Yang bertanda **[verifikasi manual]** berasal dari pengetahuan umum dan harus dicoba langsung di terminalnya.
-Implementasi menggunakan `loom-clipboard` untuk normalisasi, seleksi, resolusi path, clipboard native/OSC 52,
+Implementasi menggunakan `nonius-clipboard` untuk normalisasi, seleksi, resolusi path, clipboard native/OSC 52,
 dan normalisasi gambar. Semua ekstensi file yang lolos kebijakan workspace menjadi mention `@path`; ekstensi
 tak dikenal tetap diteruskan sebagai referensi file untuk diperiksa agent. TUI mengaktifkan bracketed paste di Linux/macOS, mouse capture, serta burst detection
 di Windows/fallback. Clipboard file list hanya menjadi mention bila seluruh path adalah file di dalam workspace.
@@ -101,15 +101,15 @@ diperluas saat dikirim. Menghapus placeholder = menghapus paste.
 Drag file ke terminal umumnya menempelkan path sebagai **teks**, jadi masuk jalur A/B. Paste clipboard native
 memasukkan daftar file sebagai mention `@path` untuk semua ekstensi, termasuk ekstensi kustom; path ber-spasi
 dibungkus tanda kutip. Daftar clipboard boleh berisi file dari workspace lain. Saat prompt dikirim,
-Loom meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan melewati
-file itu saja. Teks prompt dan lampiran lain tetap diproses. Jika keduanya kosong, Loom tidak memanggil model.
+Nonius meminta izin sebelum membaca file eksternal, termasuk mention absolut `@path`. Penolakan melewati
+file itu saja. Teks prompt dan lampiran lain tetap diproses. Jika keduanya kosong, Nonius tidak memanggil model.
 Batas lampiran 10 MiB per file tetap berlaku. Fungsi murni
 `platform::paths::resolve_dropped(input, style) -> Vec<PathBuf>` menangani kutip tunggal dan
 ganda, spasi yang ditulis sebagai `\ `, beberapa path, serta URI `file://` dengan percent-decoding.
-Format Windows mencakup path drive dan UNC. Loom mencari path relatif dari workspace aktif.
+Format Windows mencakup path drive dan UNC. Nonius mencari path relatif dari workspace aktif.
 Path di editor harus valid UTF-8.
 Paste teks atau drag-drop mengubah path file yang dikenali menjadi `@path`, termasuk
-file di luar workspace. Loom juga mengenali path absolut di awal prompt dan
+file di luar workspace. Nonius juga mengenali path absolut di awal prompt dan
 mempertahankan pertanyaan setelahnya. Gunakan kutip jika path sebelum pertanyaan
 mengandung spasi.
 Untuk mention manual, gunakan kutip ganda atau tunggal jika nama file mengandung spasi atau tanda baca.
@@ -183,8 +183,8 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 | Pemakaian & biaya | `/usage`, `/cost` | menampilkan turn, token, cache, estimasi USD, dan rincian per model |
 | Picker sesi / resume | `/resume`, ketik untuk filter, `↑`/`↓`, `Enter`, `Esc` | memuat riwayat tersimpan (auto-judul dari pesan pertama) |
 | Fork sesi | `/fork`, `↑`/`↓`, `Enter` | salin percakapan sampai pesan yang dipilih ke sesi baru |
-| Impor sesi | `/import <path.json>` | buka ekspor Loom sebagai sesi baru di workspace aktif |
-| Ekspor sesi | `/export` | menulis JSON sesi aktif ke `loom-export-<id>.json` di workspace |
+| Impor sesi | `/import <path.json>` | buka ekspor Nonius sebagai sesi baru di workspace aktif |
+| Ekspor sesi | `/export` | menulis JSON sesi aktif ke `nonius-export-<id>.json` di workspace |
 | Diff workspace | `/diff` | menampilkan `git status` dan `git diff` workspace |
 | Picker `/` | `/` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | command, tool, MCP, dan skill; `Enter` menyisipkan `/nama ` |
 | Picker `@` | `@` di awal baris atau setelah spasi, `↑`/`↓`, `Enter`, `Esc` | file workspace dan skill; skill disisipkan sebagai `@skill:nama ` |
@@ -193,7 +193,7 @@ Trust navigasi berlaku untuk direktori tujuan. [Lokasi penyimpanan trust](CONFIG
 
 Tombol `h` tampil saat diff punya beberapa hunk. Semua hunk mula-mula terpilih.
 Kosongkan pilihan pada hunk yang ingin dilewati. `Enter` menerapkan pilihan untuk operasi itu.
-Jika file berubah selama review, Loom meminta tool menyiapkan perubahan lagi.
+Jika file berubah selama review, Nonius meminta tool menyiapkan perubahan lagi.
 
 `/fork` menawarkan pesan percakapan yang tersimpan. Pertukaran panggilan tool tetap utuh di riwayat salinan.
 `/import "session copy.json"` menerima JSON dari `/export` hingga 32 MiB. Impor memakai model bawaan
@@ -206,7 +206,7 @@ Meter memakai kapasitas setelah cadangan output. Estimasi file lokal memakai uku
 File eksternal menunggu izin. System prompt dan skema tool dapat memakai konteks tambahan.
 
 `/symbols handle "../repo dengan spasi"` mencari identifier secara leksikal.
-Loom memindai workspace aktif dan root Git tambahan yang disebut, mengikuti aturan ignore.
+Nonius memindai workspace aktif dan root Git tambahan yang disebut, mengikuti aturan ignore.
 Hasil dapat memuat nama yang sama dari scope berbeda. Pencarian dibatasi hingga delapan root,
 20.000 file sumber, 512 KiB per file, dan 500 kecocokan.
 
@@ -269,7 +269,7 @@ Windows (Windows Terminal, konsol legacy), Linux (GNOME/XFCE Terminal), SSH, dan
 - [ ] file eksternal dari clipboard, mention absolut, dan tool baca meminta izin sebelum dibaca
 - [ ] menolak satu lampiran eksternal tetap melanjutkan prompt dan lampiran lain
 - [ ] `/cd`, `/dir`, dan `/workspace` bisa menjelajah folder dan meminta izin untuk tujuan yang dipilih atau diketik
-- [ ] opsi **Allow once** meminta izin lagi, **Deny** membatalkan aksi, dan **Trust this path** berlaku setelah Loom dibuka kembali
+- [ ] opsi **Allow once** meminta izin lagi, **Deny** membatalkan aksi, dan **Trust this path** berlaku setelah Nonius dibuka kembali
 - [ ] `/model` mengganti model sesi aktif; `/resume` memuat riwayat dan model tercatat
 - [ ] `/mode`, `/theme`, dan `/export` tanpa argumen membuka `ChoicePickerState` modal; argumen langsung tetap jalan sebagai shortcut
-- [ ] `~/.loom/keybindings.toml` memuat preset `default` atau `vim` dan memberi peringatan non-fatal bila ada konflik key combo
+- [ ] `~/.nonius/keybindings.toml` memuat preset `default` atau `vim` dan memberi peringatan non-fatal bila ada konflik key combo

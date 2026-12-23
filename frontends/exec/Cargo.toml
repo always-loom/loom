@@ -1,5 +1,5 @@
 [package]
-name = "loom-exec"
+name = "nonius-exec"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-core = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
-loom-sandbox = { workspace = true }
+nonius-core = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
+nonius-sandbox = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
 futures-util = { workspace = true }

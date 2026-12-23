@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Pengguna cukup memasukkan endpoint dan API key; Loom mendeteksi model yang tersedia, menyimpannya ke config, dan langsung bisa memakainya dari CLI maupun sesi TUI yang sedang berjalan.
+**Goal:** Pengguna cukup memasukkan endpoint dan API key; Nonius mendeteksi model yang tersedia, menyimpannya ke config, dan langsung bisa memakainya dari CLI maupun sesi TUI yang sedang berjalan.
 
-**Architecture:** Tiga lapisan baru: `loom-provider::discovery` (protokol daftar model + normalisasi URL), `loom-config::update` (penulisan TOML yang mempertahankan format + preflight config gabungan), dan `loom-core::provider_setup` (orkestrasi preset, ID provider, penyimpanan key, deteksi, tulis config). CLI dan TUI hanya menjadi UI; `Core` memuat ulang router setelah penyimpanan sehingga model baru langsung terdaftar.
+**Architecture:** Tiga lapisan baru: `nonius-provider::discovery` (protokol daftar model + normalisasi URL), `nonius-config::update` (penulisan TOML yang mempertahankan format + preflight config gabungan), dan `nonius-core::provider_setup` (orkestrasi preset, ID provider, penyimpanan key, deteksi, tulis config). CLI dan TUI hanya menjadi UI; `Core` memuat ulang router setelah penyimpanan sehingga model baru langsung terdaftar.
 
 **Tech Stack:** Rust 1.89, `reqwest` 0.13 (sudah ada), `toml_edit` 0.25 (baru), `url` 2 (sudah ada), `ratatui`/`crossterm` (TUI), `clap` (CLI).
 
@@ -19,7 +19,7 @@
 - Endpoint Custom selalu kompatibel OpenAI; tidak ada field flavor baru di skema config.
 - Penulisan config mempertahankan komentar/urutan (`toml_edit`) dan bersifat atomik (tulis file sementara lalu `rename`; di Windows fallback hapus-lalu-rename).
 - Preflight memakai config gabungan efektif (global + proyek + `.env` + environment) sebelum key disimpan dan file disentuh.
-- `LOOM_PROVIDER`/profil yang memaku provider lain menggagalkan perintah; `LOOM_MODEL`/`default_model` proyek yang menunjuk model lain yang terdaftar menghasilkan peringatan setelah preflight lolos.
+- `NONIUS_PROVIDER`/profil yang memaku provider lain menggagalkan perintah; `NONIUS_MODEL`/`default_model` proyek yang menunjuk model lain yang terdaftar menghasilkan peringatan setelah preflight lolos.
 - Tes dijalankan per crate (`cargo test -p ...`); jangan menjalankan `cargo test --workspace` di mesin ini (RAM 6,4 GB, linking tes penuh macet).
 - Verifikasi akhir: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `just platforms`.
 
@@ -27,7 +27,7 @@
 
 - Endpoint yang menyembunyikan `/models` (proxy/router) tidak boleh membuat alur buntu: deteksi gagal/kosong membuka input model ID manual (Task 2, Task 5, Task 6).
 - URL dengan trailing slash, `/v1`, `/v1/messages`, `/chat/completions`, atau port tidak boleh menghasilkan `//models` atau path ganda (Task 2).
-- `LOOM_PROVIDER` dan profil yang memaku provider lain harus menggagalkan perintah **sebelum** key disimpan dan file ditulis; `LOOM_MODEL` yang menunjuk model lain hanya memberi peringatan bila provider-nya cocok (Task 1, Task 3).
+- `NONIUS_PROVIDER` dan profil yang memaku provider lain harus menggagalkan perintah **sebelum** key disimpan dan file ditulis; `NONIUS_MODEL` yang menunjuk model lain hanya memberi peringatan bila provider-nya cocok (Task 1, Task 3).
 - Keyring terkunci atau variabel environment tidak diset harus menghasilkan error jelas dan tidak menulis config (Task 3).
 - Respons daftar model yang kosong, HTML, atau JSON rusak harus menjadi error yang bisa ditindaklanjuti, tanpa membocorkan key (Task 2, Task 6).
 - Esc selama "Detecting models…" harus membatalkan dialog tanpa menunggu jaringan selesai; hasil deteksi yang datang terlambat diabaikan (Task 7).
@@ -64,11 +64,11 @@
 - Produces:
   - `pub enum CredentialFields<'a> { None, Keyring, Environment(&'a str) }`
   - `pub struct ProviderUpdate<'a> { pub id: &'a str, pub base_url: Option<&'a str>, pub credential: CredentialFields<'a>, pub model: &'a str }`
-  - `pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> loom_protocol::Result<String>`
-  - `pub fn apply_model(source: &str, provider: &str, model: &str) -> loom_protocol::Result<String>`
+  - `pub fn apply_provider(source: Option<&str>, update: &ProviderUpdate<'_>) -> nonius_protocol::Result<String>`
+  - `pub fn apply_model(source: &str, provider: &str, model: &str) -> nonius_protocol::Result<String>`
   - `pub fn defines_provider(source: &str, provider_id: &str) -> bool`
   - `pub fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()>`
-  - `ConfigLoader::load_with_overrides(&self, global: Option<&str>, project: Option<&str>, environment: &Environment) -> loom_protocol::Result<Config>`
+  - `ConfigLoader::load_with_overrides(&self, global: Option<&str>, project: Option<&str>, environment: &Environment) -> nonius_protocol::Result<Config>`
 
 - [ ] **Step 1: Tulis tes yang gagal untuk pembuatan dokumen dan komentar**
 
@@ -98,7 +98,7 @@ fn preserves_comments_and_unrelated_tables() {
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-config update::tests::creates_a_minimal_document_for_a_new_file`
+Run: `cargo test -p nonius-config update::tests::creates_a_minimal_document_for_a_new_file`
 Expected: FAIL — `update` module / `apply_provider` belum ada.
 
 - [ ] **Step 3: Implementasikan `apply_provider`, `apply_model`, `defines_provider`, `write_atomic`**
@@ -106,7 +106,7 @@ Expected: FAIL — `update` module / `apply_provider` belum ada.
 Gunakan `toml_edit::DocumentMut`. Aturan yang harus dipenuhi:
 - Dokumen baru: `version = crate::migrate::CURRENT_CONFIG_VERSION`, `default_model = "<model>"`, `[providers.<id>]`, `[models."<model>"]`.
 - **Akses tabel memakai `Table::entry(id)`/`Table::entry(model)`, bukan indeks `doc["providers.<id>"]`.** `toml_edit` memperlakukan titik di indeks sebagai pemisah path; ID/model yang mengandung titik harus tetap satu kunci (model ditulis dengan tanda kutip).
-- `base_url` hanya ditulis bila `Some`; bila entri provider sudah ada dengan `base_url` berbeda → `LoomError::Config` dengan pesan yang menyebut ID dan menyarankan ID lain. Bila `None`, `base_url` lama tidak dihapus.
+- `base_url` hanya ditulis bila `Some`; bila entri provider sudah ada dengan `base_url` berbeda → `NoniusError::Config` dengan pesan yang menyebut ID dan menyarankan ID lain. Bila `None`, `base_url` lama tidak dihapus.
 - `CredentialFields::Keyring`: set `api_key_keyring = true` dan hapus `api_key_env`; `Environment(var)`: set `api_key_env = var` dan hapus `api_key_keyring`; `None`: hapus kedua field (dipakai Ollama yang tidak memerlukan key).
 - Bila `[models."<model>"]` sudah ada dengan provider berbeda → error konflik; bila provider sama → jangan sentuh tabel (metadata pengguna dipertahankan).
 - `apply_model` tidak mengubah `default_model`; `apply_provider` selalu menulis `default_model = model`.
@@ -143,7 +143,7 @@ fn handles_model_ids_and_provider_ids_with_dots() {
 fn write_atomic_replaces_the_target_and_leaves_no_temp_file() { /* tulis, baca ulang, list dir hanya 1 file */ }
 ```
 
-Run: `cargo test -p loom-config update::tests`
+Run: `cargo test -p nonius-config update::tests`
 Expected: PASS.
 
 - [ ] **Step 5: Tulis tes preflight config gabungan**
@@ -157,7 +157,7 @@ fn load_with_overrides_merges_project_over_global() { /* global model a/provider
 #[test]
 fn load_with_overrides_rejects_an_active_provider_mismatch() {
     let loader = ConfigLoader::new(ConfigPaths::from_roots(None, Some(Path::new("project"))));
-    let environment = Environment::from([("LOOM_PROVIDER".into(), "other".into())]);
+    let environment = Environment::from([("NONIUS_PROVIDER".into(), "other".into())]);
     let error = loader.load_with_overrides(Some(GLOBAL), None, &environment).unwrap_err();
     assert!(error.to_string().contains("does not match"));
 }
@@ -167,7 +167,7 @@ fn load_with_overrides_rejects_an_active_provider_mismatch() {
 
 - [ ] **Step 6: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-config load_with_overrides`
+Run: `cargo test -p nonius-config load_with_overrides`
 Expected: FAIL — method belum ada.
 
 - [ ] **Step 7: Implementasikan `load_with_overrides`**
@@ -202,7 +202,7 @@ pub fn load_with_overrides(
         .unwrap_or_default();
     let environment = env::merge(dotenv_environment, process_environment);
     let raw: RawConfig = merged.try_into().map_err(|error| {
-        LoomError::Config(format!("invalid configuration structure: {error}"))
+        NoniusError::Config(format!("invalid configuration structure: {error}"))
     })?;
     Config::from_raw(raw, &environment)
 }
@@ -212,7 +212,7 @@ pub fn load_with_overrides(
 
 - [ ] **Step 8: Jalankan tes config dan commit**
 
-Run: `cargo test -p loom-config`
+Run: `cargo test -p nonius-config`
 Expected: PASS.
 
 ```bash
@@ -230,16 +230,16 @@ git commit -m "feat(config): add format-preserving provider config updates"
 - Modify: `crates/provider/Cargo.toml` (tidak perlu dependensi baru; `reqwest`, `tokio`, `serde_json`, `url` sudah ada)
 
 **Interfaces:**
-- Consumes: `crate::http::require_success`, `crate::map_reqwest_error`, `LoomError`.
+- Consumes: `crate::http::require_success`, `crate::map_reqwest_error`, `NoniusError`.
 - Produces:
   - `pub enum Flavor { OpenAi, Anthropic, Gemini, Ollama }` (`Clone, Copy, Debug, PartialEq, Eq`)
   - `Flavor::as_str(self) -> &'static str`
   - `pub fn default_chat_root(flavor: Flavor) -> &'static str`
-  - `pub fn chat_root(flavor: Flavor, endpoint: Option<&str>) -> loom_protocol::Result<Option<String>>`
-  - `pub fn models_url(flavor: Flavor, chat_root: Option<&str>) -> loom_protocol::Result<String>`
+  - `pub fn chat_root(flavor: Flavor, endpoint: Option<&str>) -> nonius_protocol::Result<Option<String>>`
+  - `pub fn models_url(flavor: Flavor, chat_root: Option<&str>) -> nonius_protocol::Result<String>`
   - `pub fn auth_headers(flavor: Flavor, chat_root: Option<&str>, key: Option<&str>) -> Vec<(&'static str, String)>`
-  - `pub fn parse_models(flavor: Flavor, body: &str) -> loom_protocol::Result<Vec<String>>`
-  - `pub async fn discover_models(flavor: Flavor, endpoint: Option<&str>, key: Option<&str>) -> loom_protocol::Result<Vec<String>>`
+  - `pub fn parse_models(flavor: Flavor, body: &str) -> nonius_protocol::Result<Vec<String>>`
+  - `pub async fn discover_models(flavor: Flavor, endpoint: Option<&str>, key: Option<&str>) -> nonius_protocol::Result<Vec<String>>`
 
 - [ ] **Step 1: Tulis tes normalisasi URL yang gagal**
 
@@ -286,13 +286,13 @@ fn auth_headers_follow_each_protocol() {
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-provider discovery::tests::models_url_uses_each_protocol_without_double_slashes`
+Run: `cargo test -p nonius-provider discovery::tests::models_url_uses_each_protocol_without_double_slashes`
 Expected: FAIL — modul belum ada.
 
 - [ ] **Step 3: Implementasikan normalisasi dan URL builder**
 
 Aturan persis (spesifikasi §Normalisasi base URL):
-- Validasi dengan `url::Url::parse`: skema `http`/`https`, host ada, tanpa query/fragment. Error `LoomError::Config` bila tidak valid.
+- Validasi dengan `url::Url::parse`: skema `http`/`https`, host ada, tanpa query/fragment. Error `NoniusError::Config` bila tidak valid.
 - OpenAi/Custom: trim `/`; buang akhiran `/chat/completions`; bila host persis `api.openai.com` dan path kosong → tambah `/v1`; selain itu path dipertahankan.
 - Anthropic: trim `/`; buang `/v1/messages` lalu `/v1`, hasil tanpa `/v1`.
 - Gemini: `None` → `None`; `Some` → aturan OpenAi (adapter Gemini memperlakukan `base_url` sebagai endpoint kompatibel OpenAI).
@@ -355,7 +355,7 @@ Filter non-chat OpenAI (case-insensitive substring pada id): `embedding`, `tts`,
 - Tes memanggil `discover_models(Flavor::OpenAi, Some(&format!("http://127.0.0.1:{port}/v1")), Some("test-key"))`.
 - Assert hasil `["tiny-model"]`, request line berisi `GET /v1/models HTTP/1.1`, dan header `authorization: Bearer test-key`.
 
-Run: `cargo test -p loom-provider discovery::tests`
+Run: `cargo test -p nonius-provider discovery::tests`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -367,7 +367,7 @@ git commit -m "feat(provider): discover models from provider endpoints"
 
 ---
 
-### Task 3: Orkestrasi setup provider di `loom-core`
+### Task 3: Orkestrasi setup provider di `nonius-core`
 
 **Files:**
 - Create: `crates/core/src/provider_setup.rs`
@@ -376,8 +376,8 @@ git commit -m "feat(provider): discover models from provider endpoints"
 - Modify: `crates/auth/src/api_keys.rs` (ekspos `resolve_with` dan jadikan `resolve_keyring` pembungkus)
 
 **Interfaces:**
-- Consumes: `loom_provider::discovery::{Flavor, chat_root, default_chat_root, discover_models}`, `loom_config::{Config, ConfigLoader, paths::ConfigPaths, env::{Environment, merge, parse_dotenv}}`, `loom_auth::keyring`.
-- Produces (modul `pub mod provider_setup` di `loom_core`):
+- Consumes: `nonius_provider::discovery::{Flavor, chat_root, default_chat_root, discover_models}`, `nonius_config::{Config, ConfigLoader, paths::ConfigPaths, env::{Environment, merge, parse_dotenv}}`, `nonius_auth::keyring`.
+- Produces (modul `pub mod provider_setup` di `nonius_core`):
   - `pub enum Preset { OpenAi, Anthropic, Gemini, Ollama, Custom }` (`Clone, Copy, Debug, PartialEq, Eq`) dengan `parse`, `fixed_id(self) -> Option<&'static str>`, `flavor(self) -> Flavor`, `label(self) -> &'static str`, `env_var(self) -> Option<&'static str>` (`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`GEMINI_API_KEY`; `None` untuk Ollama/Custom)
   - `pub const PRESETS: [Preset; 5]`
   - `pub enum Credential { Key(String), Env(String), Existing }` (`Clone, Debug, PartialEq, Eq`)
@@ -386,25 +386,25 @@ git commit -m "feat(provider): discover models from provider endpoints"
   - `pub struct AddProviderOutcome { pub provider_id: String, pub base_url: Option<String>, pub model: String, pub key_source: KeySource, pub warnings: Vec<String> }`
   - `pub struct ProviderChoice { pub id: String, pub base_url: Option<String> }` (`Clone, Debug, PartialEq, Eq`)
   - `pub struct DiscoveryTarget { pub flavor: Flavor, pub endpoint: Option<String>, pub key: Option<String> }` (`Clone, Debug`)
-  - `pub trait KeyStore: Send + Sync { fn store(&self, provider_id: &str, key: &str) -> loom_protocol::Result<()>; fn load(&self, provider_id: &str) -> loom_protocol::Result<Option<String>>; }`
-  - `pub struct KeyringStore;` yang mengimplementasikan `KeyStore` lewat `loom_auth::keyring::{store, load}`
+  - `pub trait KeyStore: Send + Sync { fn store(&self, provider_id: &str, key: &str) -> nonius_protocol::Result<()>; fn load(&self, provider_id: &str) -> nonius_protocol::Result<Option<String>>; }`
+  - `pub struct KeyringStore;` yang mengimplementasikan `KeyStore` lewat `nonius_auth::keyring::{store, load}`
   - `pub struct PreparedProvider { pub id: String, pub base_url: Option<String> }`
-  - `pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> loom_protocol::Result<Option<String>>`
-  - `pub fn slug_for(endpoint: &str) -> loom_protocol::Result<String>`
-  - `pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> loom_protocol::Result<PreparedProvider>`
-  - `pub fn local_environment() -> loom_protocol::Result<Environment>`
-  - `pub fn local_paths() -> loom_protocol::Result<loom_config::paths::ConfigPaths>`
-  - `pub fn load_config_here() -> loom_protocol::Result<Config>`
-  - `pub fn prepare_provider_here(request: &AddProviderRequest) -> loom_protocol::Result<PreparedProvider>`
-  - `pub async fn discover_target(target: DiscoveryTarget) -> loom_protocol::Result<Vec<String>>`
+  - `pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> nonius_protocol::Result<Option<String>>`
+  - `pub fn slug_for(endpoint: &str) -> nonius_protocol::Result<String>`
+  - `pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> nonius_protocol::Result<PreparedProvider>`
+  - `pub fn local_environment() -> nonius_protocol::Result<Environment>`
+  - `pub fn local_paths() -> nonius_protocol::Result<nonius_config::paths::ConfigPaths>`
+  - `pub fn load_config_here() -> nonius_protocol::Result<Config>`
+  - `pub fn prepare_provider_here(request: &AddProviderRequest) -> nonius_protocol::Result<PreparedProvider>`
+  - `pub async fn discover_target(target: DiscoveryTarget) -> nonius_protocol::Result<Vec<String>>`
   - `pub fn target_for_request(request: &AddProviderRequest, key: Option<String>) -> DiscoveryTarget`
-  - `pub fn target_for_saved(config: &Config, provider_id: &str) -> loom_protocol::Result<DiscoveryTarget>`
-  - `pub fn install_provider(paths: &ConfigPaths, environment: &Environment, request: &AddProviderRequest, model: &str, key_store: &dyn KeyStore) -> loom_protocol::Result<AddProviderOutcome>`
-  - `pub fn install_provider_here(request: &AddProviderRequest, model: &str, key_store: &dyn KeyStore) -> loom_protocol::Result<AddProviderOutcome>`
-  - `pub fn install_model(paths: &ConfigPaths, environment: &Environment, provider_id: &str, model: &str) -> loom_protocol::Result<()>`
+  - `pub fn target_for_saved(config: &Config, provider_id: &str) -> nonius_protocol::Result<DiscoveryTarget>`
+  - `pub fn install_provider(paths: &ConfigPaths, environment: &Environment, request: &AddProviderRequest, model: &str, key_store: &dyn KeyStore) -> nonius_protocol::Result<AddProviderOutcome>`
+  - `pub fn install_provider_here(request: &AddProviderRequest, model: &str, key_store: &dyn KeyStore) -> nonius_protocol::Result<AddProviderOutcome>`
+  - `pub fn install_model(paths: &ConfigPaths, environment: &Environment, provider_id: &str, model: &str) -> nonius_protocol::Result<()>`
   - `pub fn flavor_for_provider(provider_id: &str) -> Flavor`
-  - `pub fn validate_model_id(model: &str) -> loom_protocol::Result<()>`
-- `Credential` dipetakan ke `update::CredentialFields`: `Key` → `Keyring`; `Env(var)` → `Environment(var)`; `Existing` → `Keyring` untuk flavor non-Ollama dan `None` untuk Ollama (Ollama tidak memakai key). `KeyringStore::store` memanggil `loom_auth::keyring::store(id, key.to_owned(), None)` (`keyring::store` menerima `String`), `KeyringStore::load` memakai `loom_auth::keyring::load`, dan error store dibungkus pesan yang menyebut `api_key_env` (mis. "the credential store is unavailable; unlock it or set `api_key_env`").
+  - `pub fn validate_model_id(model: &str) -> nonius_protocol::Result<()>`
+- `Credential` dipetakan ke `update::CredentialFields`: `Key` → `Keyring`; `Env(var)` → `Environment(var)`; `Existing` → `Keyring` untuk flavor non-Ollama dan `None` untuk Ollama (Ollama tidak memakai key). `KeyringStore::store` memanggil `nonius_auth::keyring::store(id, key.to_owned(), None)` (`keyring::store` menerima `String`), `KeyringStore::load` memakai `nonius_auth::keyring::load`, dan error store dibungkus pesan yang menyebut `api_key_env` (mis. "the credential store is unavailable; unlock it or set `api_key_env`").
 
 - [ ] **Step 1: Tulis tes preset, slug, dan ID provider yang gagal**
 
@@ -455,12 +455,12 @@ fn treats_the_default_endpoint_as_no_base_url() {
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-core provider_setup::tests::slug_uses_host_and_port`
+Run: `cargo test -p nonius-core provider_setup::tests::slug_uses_host_and_port`
 Expected: FAIL — modul belum ada.
 
 - [ ] **Step 3: Implementasikan preset, normalisasi, dan resolusi ID**
 
-- `chat_base(preset, endpoint)` memanggil `discovery::chat_root(preset.flavor(), endpoint)`; untuk `Custom` endpoint wajib (`LoomError::Config` bila kosong). Bila hasil sama dengan `default_chat_root(flavor)` untuk preset bawaan, normalisasi ke `None`.
+- `chat_base(preset, endpoint)` memanggil `discovery::chat_root(preset.flavor(), endpoint)`; untuk `Custom` endpoint wajib (`NoniusError::Config` bila kosong). Bila hasil sama dengan `default_chat_root(flavor)` untuk preset bawaan, normalisasi ke `None`.
 - `prepare_provider`:
   1. `root = chat_base(...)`.
   2. Preset bawaan → id tetap; bila config punya id itu dengan `base_url` berbeda (bandingkan `Option<String>` setelah normalisasi default dan trim `/`) → error. Bila sama, `base_url` = nilai lama; bila tidak ada, `base_url` = `root`.
@@ -468,7 +468,7 @@ Expected: FAIL — modul belum ada.
   4. Custom tanpa id → cari provider di config dengan root sama (root provider = `base_url` atau `default_chat_root(flavor_for_provider(id))`, dibandingkan setelah trim `/`) → pakai ulang id + `base_url` lama; jika tidak ada, `slug_for(endpoint)`; bila slug dipakai root berbeda → error menyarankan `--id`.
 - `flavor_for_provider("anthropic"|"gemini"|"ollama")` → flavor masing-masing; lainnya `OpenAi`.
 - `validate_model_id`: tolak kosong/whitespace; hanya izinkan ASCII alfanumerik dan `. - _ : /` (sama dengan validasi `valid_model` lama) agar ID aman ditulis ke TOML dan dipakai di CLI/TUI.
-- `target_for_saved`: provider harus ada; `key = config.providers[id].api_key().map(str::to_owned)`; bila `key` None dan flavor bukan Ollama → `LoomError::Config("No API key available for provider '<id>'; run `loom auth store <id>` or set api_key_env")`.
+- `target_for_saved`: provider harus ada; `key = config.providers[id].api_key().map(str::to_owned)`; bila `key` None dan flavor bukan Ollama → `NoniusError::Config("No API key available for provider '<id>'; run `nonius auth store <id>` or set api_key_env")`.
 
 - [ ] **Step 4: Tulis tes instalasi yang gagal**
 
@@ -478,7 +478,7 @@ fn writes_the_key_before_writing_config() { /* MemoryKeyStore mencatat urutan; a
 
 #[test]
 fn does_not_store_the_key_when_preflight_fails() {
-    // environment LOOM_PROVIDER = "other" → install_provider Err, store kosong, file tidak ada
+    // environment NONIUS_PROVIDER = "other" → install_provider Err, store kosong, file tidak ada
 }
 
 #[test]
@@ -495,7 +495,7 @@ fn rejects_a_model_registered_to_another_provider() { /* merged models punya "m"
 
 #[test]
 fn warns_when_project_or_environment_overrides_the_default_model() {
-    // env LOOM_MODEL = "other" dengan model "other" terdaftar → outcome.warnings tidak kosong
+    // env NONIUS_MODEL = "other" dengan model "other" terdaftar → outcome.warnings tidak kosong
 }
 
 #[test]
@@ -550,7 +550,7 @@ Aturan: pilih file target berdasarkan `update::defines_provider` (global dulu, l
 
 - [ ] **Step 8: Jalankan tes core dan commit**
 
-Run: `cargo test -p loom-core provider_setup`
+Run: `cargo test -p nonius-core provider_setup`
 Expected: PASS.
 
 ```bash
@@ -577,7 +577,7 @@ git commit -m "feat(core): orchestrate provider setup and model discovery"
   - `CoreBuilder::with_config_paths(mut self, paths: ConfigPaths) -> Self`
   - `CoreBuilder::with_environment(mut self, environment: Environment) -> Self`
   - `CoreBuilder::with_key_store(mut self, store: Arc<dyn KeyStore>) -> Self`
-- Re-export di root `loom_core`: `AddProviderOutcome`, `AddProviderRequest`, `Credential`, `Preset`, `PRESETS`, `ProviderChoice`, `KeySource`, `DiscoveryTarget`; `pub mod provider_setup` tetap publik untuk CLI.
+- Re-export di root `nonius_core`: `AddProviderOutcome`, `AddProviderRequest`, `Credential`, `Preset`, `PRESETS`, `ProviderChoice`, `KeySource`, `DiscoveryTarget`; `pub mod provider_setup` tetap publik untuk CLI.
 
 - [ ] **Step 1: Tulis tes `configured_providers` dan reload yang gagal**
 
@@ -602,7 +602,7 @@ Gunakan helper `TestDir` yang sudah ada di `mod tests`; jangan menambah dependen
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-core configured_providers_lists_ids_and_endpoints`
+Run: `cargo test -p nonius-core configured_providers_lists_ids_and_endpoints`
 Expected: FAIL — method belum ada.
 
 - [ ] **Step 3: Tambahkan field dan builder**
@@ -625,7 +625,7 @@ fn reload_config(&mut self) -> Result<()> {
     let mut config = ConfigLoader::new(self.config_paths.clone())
         .load_with_env(&self.environment)?;
     if self.provider_override.is_none() {
-        loom_auth::api_keys::resolve_with(&mut config, |id| self.key_store.load(id))?;
+        nonius_auth::api_keys::resolve_with(&mut config, |id| self.key_store.load(id))?;
     }
     self.router = ModelRouter::from_config(&config, self.provider_override.clone())?;
     self.config = config;
@@ -642,14 +642,14 @@ fn reload_config(&mut self) -> Result<()> {
 ```rust
 #[test]
 fn add_model_from_provider_writes_the_project_layer_and_reloads() {
-    // workspace/loom.toml berisi provider "mock" + model "one"
+    // workspace/nonius.toml berisi provider "mock" + model "one"
     // Core dari from_config(config, workspace) + provider override mock + SessionStore::in_memory
-    // add_model_from_provider("mock", "two") → loom.toml memuat model two, available_models berisi two
+    // add_model_from_provider("mock", "two") → nonius.toml memuat model two, available_models berisi two
     // default_model tetap "one"
 }
 ```
 
-Run: `cargo test -p loom-core configured_providers reload_config add_model_from_provider`
+Run: `cargo test -p nonius-core configured_providers reload_config add_model_from_provider`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -661,7 +661,7 @@ git commit -m "feat(core): install providers and reload the model router"
 
 ---
 
-### Task 5: CLI `loom provider add` dan setup berbasis deteksi
+### Task 5: CLI `nonius provider add` dan setup berbasis deteksi
 
 **Files:**
 - Create: `frontends/cli/src/provider_cmd.rs`
@@ -669,7 +669,7 @@ git commit -m "feat(core): install providers and reload the model router"
 - Modify: `frontends/cli/src/setup_cmd.rs` (hapus alur interaktif lama; sisakan `project_ollama`, `write_env_example`)
 
 **Interfaces:**
-- Consumes: `loom_core::{Preset, PRESETS, AddProviderRequest, Credential, ProviderChoice, credentials}` dan `loom_core::provider_setup::{discover_target, install_provider_here, local_environment, prepare_provider_here, target_for_request, validate_model_id, KeyringStore}`.
+- Consumes: `nonius_core::{Preset, PRESETS, AddProviderRequest, Credential, ProviderChoice, credentials}` dan `nonius_core::provider_setup::{discover_target, install_provider_here, local_environment, prepare_provider_here, target_for_request, validate_model_id, KeyringStore}`.
 - Produces:
   - `#[derive(clap::Subcommand)] pub enum ProviderCommand { Add(AddProviderArgs) }`
   - `#[derive(clap::Args)] pub struct AddProviderArgs { provider: Option<String>, endpoint: Option<String>, id: Option<String>, model: Option<String>, key_stdin: bool, key_env: Option<String> }`
@@ -684,14 +684,14 @@ Di `frontends/cli/src/main.rs` `mod tests`:
 ```rust
 #[test]
 fn parses_provider_add_flags() {
-    let cli = Cli::try_parse_from(["loom", "provider", "add", "--provider", "custom", "--endpoint", "https://api.example.com/v1", "--key-stdin", "--model", "m"]).unwrap();
+    let cli = Cli::try_parse_from(["nonius", "provider", "add", "--provider", "custom", "--endpoint", "https://api.example.com/v1", "--key-stdin", "--model", "m"]).unwrap();
     // assert varian Provider::Add dengan field sesuai
 }
 ```
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-cli parses_provider_add_flags`
+Run: `cargo test -p nonius-cli parses_provider_add_flags`
 Expected: FAIL — subcommand belum ada.
 
 - [ ] **Step 3: Tambahkan subcommand dan argumen**
@@ -760,7 +760,7 @@ Fungsi bantu yang diuji: `parse_preset(&str) -> Result<Preset>`, `validate_unatt
 
 - [ ] **Step 6: Implementasikan `interactive_setup`**
 
-- Cek `CoreBuilder::global_config_path()`; bila ada → pesan "already exists; use `loom provider add`", tulis `.env.example`, selesai.
+- Cek `CoreBuilder::global_config_path()`; bila ada → pesan "already exists; use `nonius provider add`", tulis `.env.example`, selesai.
 - Wajib TTY; jalankan alur `add` interaktif (file global dijamin belum ada karena pemeriksaan di atas).
 - Setelah config ditulis, buka file hasil dengan `OpenOptions::append` (awali dengan newline bila perlu) dan tulis isi `frontends/cli/templates/setup-options.toml` (hanya komentar TOML). Kegagalan append dilaporkan sebagai warning, bukan error.
 - Tulis `.env.example` lewat `setup_cmd::write_env_example` (jadikan `pub(crate)`).
@@ -773,7 +773,7 @@ Hapus `Provider`, `PROVIDERS`, `interactive`, `configure_key`, `prompt`, dan `va
 
 - [ ] **Step 8: Jalankan tes CLI dan commit**
 
-Run: `cargo test -p loom-cli`
+Run: `cargo test -p nonius-cli`
 Expected: PASS (termasuk `setup_preserves_existing_project_files`).
 
 ```bash
@@ -791,7 +791,7 @@ git commit -m "feat(cli): add provider command with model discovery"
 - Modify: `frontends/tui/src/lib.rs` (`mod provider_dialog;`)
 
 **Interfaces:**
-- Consumes: `crate::dialogs::{DialogState, render_list, render_list_with_error, render_prompt}`, `crate::keymap::KeyAction`, `crate::theme::Theme`, `loom_core::{AddProviderRequest, Credential, Preset, PRESETS, ProviderChoice}`, `loom_core::provider_setup::{chat_base, validate_model_id}`.
+- Consumes: `crate::dialogs::{DialogState, render_list, render_list_with_error, render_prompt}`, `crate::keymap::KeyAction`, `crate::theme::Theme`, `nonius_core::{AddProviderRequest, Credential, Preset, PRESETS, ProviderChoice}`, `nonius_core::provider_setup::{chat_base, validate_model_id}`.
 - Produces:
   - `pub enum ProviderDialogAction { None, DiscoverProvider { request: AddProviderRequest }, DiscoverSaved { provider_id: String }, SaveProvider { request: AddProviderRequest, model: String }, SaveModel { provider_id: String, model: String }, Cancel }` (`Clone, Debug, PartialEq, Eq`)
   - `pub struct ProviderDialog`
@@ -851,7 +851,7 @@ fn add_model_mode_requests_saved_provider_discovery() { /* new_add_model(choices
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-tui provider_dialog::tests::escape_cancels_without_a_save`
+Run: `cargo test -p nonius-tui provider_dialog::tests::escape_cancels_without_a_save`
 Expected: FAIL — modul belum ada.
 
 - [ ] **Step 3: Implementasikan state machine**
@@ -887,7 +887,7 @@ fn masks_the_api_key_in_the_backend_buffer() {
 }
 ```
 
-Run: `cargo test -p loom-tui provider_dialog`
+Run: `cargo test -p nonius-tui provider_dialog`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -908,13 +908,13 @@ git commit -m "feat(tui): add provider setup dialog state machine"
 - Test: `frontends/tui/src/app.rs` (`mod tests`), `frontends/tui/src/model_picker.rs`
 
 **Interfaces:**
-- Consumes: `ProviderDialog`, `ProviderDialogAction`, `loom_core::{DiscoveryTarget, AddProviderRequest, Credential, provider_setup::{discover_target, target_for_request}}`.
+- Consumes: `ProviderDialog`, `ProviderDialogAction`, `nonius_core::{DiscoveryTarget, AddProviderRequest, Credential, provider_setup::{discover_target, target_for_request}}`.
 - Produces:
   - `AppAction::Provider(ProviderDialogAction)` dan `AppAction::AddModel`
   - `App::open_add_provider()`, `App::open_add_model(providers: Vec<ProviderChoice>)`, `App::provider_dialog_active()`, `App::provider_dialog_insert_text(&str)`, `App::provider_detection_started() -> u64`, `App::provider_task_finished(request_id, result)`, `App::provider_saved(model)`, `App::provider_save_failed(message)`, `App::close_provider_dialog()`
   - `model_picker::ADD_MODEL_ENTRY: &str = "Add model…";`
   - `struct ProviderTaskResult { request_id: u64, result: Result<Vec<String>, String> }`
-  - `run_loop`, `dispatch_input_actions`, `dispatch_action` memakai `&mut loom_core::Core` dan `&mpsc::UnboundedSender<ProviderTaskResult>`.
+  - `run_loop`, `dispatch_input_actions`, `dispatch_action` memakai `&mut nonius_core::Core` dan `&mpsc::UnboundedSender<ProviderTaskResult>`.
 
 - [ ] **Step 1: Tulis tes TUI yang gagal**
 
@@ -961,7 +961,7 @@ Gunakan helper `key()` yang sudah ada di `app.rs` tests.
 
 - [ ] **Step 2: Jalankan dan pastikan gagal**
 
-Run: `cargo test -p loom-tui model_picker_offers_add_model_and_returns_the_add_action`
+Run: `cargo test -p nonius-tui model_picker_offers_add_model_and_returns_the_add_action`
 Expected: FAIL — `ADD_MODEL_ENTRY`/`AddModel` belum ada.
 
 - [ ] **Step 3: Tambahkan state dan routing di `App`**
@@ -994,7 +994,7 @@ Expected: FAIL — `ADD_MODEL_ENTRY`/`AddModel` belum ada.
 
 - [ ] **Step 5: Wiring dispatch async**
 
-Ubah `run` menjadi `let mut core = ...`, dan `run_loop`, `dispatch_input_actions`, `dispatch_action` menerima `core: &mut loom_core::Core` serta `provider_results: &mpsc::UnboundedSender<ProviderTaskResult>`.
+Ubah `run` menjadi `let mut core = ...`, dan `run_loop`, `dispatch_input_actions`, `dispatch_action` menerima `core: &mut nonius_core::Core` serta `provider_results: &mpsc::UnboundedSender<ProviderTaskResult>`.
 
 Di `run_loop`, buat channel dan tambahkan cabang select:
 
@@ -1012,9 +1012,9 @@ Faktorkan perpindahan sesi:
 
 ```rust
 async fn switch_model(
-    core: &mut loom_core::Core,
+    core: &mut nonius_core::Core,
     app: &mut App,
-    session: &mut loom_core::CoreSession,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     model: &str,
 ) -> Result<()> {
@@ -1033,10 +1033,10 @@ AppAction::Provider(action) => match action {
             Credential::Key(key) => Some(key.clone()),
             _ => None,
         };
-        let target = loom_core::provider_setup::target_for_request(&request, key);
+        let target = nonius_core::provider_setup::target_for_request(&request, key);
         let sender = provider_results.clone();
         tokio::spawn(async move {
-            let result = loom_core::provider_setup::discover_target(target)
+            let result = nonius_core::provider_setup::discover_target(target)
                 .await
                 .map_err(|error| error.to_string());
             let _ = sender.send(ProviderTaskResult { request_id, result });
@@ -1048,7 +1048,7 @@ AppAction::Provider(action) => match action {
                 let request_id = app.provider_detection_started();
                 let sender = provider_results.clone();
                 tokio::spawn(async move {
-                    let result = loom_core::provider_setup::discover_target(target)
+                    let result = nonius_core::provider_setup::discover_target(target)
                         .await
                         .map_err(|error| error.to_string());
                     let _ = sender.send(ProviderTaskResult { request_id, result });
@@ -1084,7 +1084,7 @@ AppAction::Provider(action) => match action {
 
 - [ ] **Step 6: Jalankan tes TUI dan commit**
 
-Run: `cargo test -p loom-tui`
+Run: `cargo test -p nonius-tui`
 Expected: PASS (49 tes lama + tes baru).
 
 ```bash
@@ -1112,16 +1112,16 @@ git commit -m "feat(tui): wire provider discovery and model adding flows"
 
 - [ ] **Step 1: Perbarui `docs/CONFIGURATION.md`**
 
-Ganti paragraf `loom setup` dengan:
-- `loom setup` interaktif: pilih provider → endpoint kustom → API key (kecuali Ollama) → deteksi model → pilih model.
-- `loom setup --model <id>` tetap setup proyek Ollama tanpa prompt.
-- `loom provider add` dengan flag `--provider`, `--endpoint`, `--id`, `--model`, `--key-stdin`, `--key-env`; mode non-interaktif wajib `--provider` dan `--model`; kredensial wajib untuk selain Ollama.
-- Contoh `loom provider add --provider custom --endpoint https://router.example/v1 --key-stdin --model <id>`.
+Ganti paragraf `nonius setup` dengan:
+- `nonius setup` interaktif: pilih provider → endpoint kustom → API key (kecuali Ollama) → deteksi model → pilih model.
+- `nonius setup --model <id>` tetap setup proyek Ollama tanpa prompt.
+- `nonius provider add` dengan flag `--provider`, `--endpoint`, `--id`, `--model`, `--key-stdin`, `--key-env`; mode non-interaktif wajib `--provider` dan `--model`; kredensial wajib untuk selain Ollama.
+- Contoh `nonius provider add --provider custom --endpoint https://router.example/v1 --key-stdin --model <id>`.
 - Tabel endpoint daftar model: OpenAI `GET {base}/models`, Anthropic `GET {base}/v1/models?limit=1000`, Gemini `GET .../v1beta/models?pageSize=1000`, Ollama `GET {base}/api/tags`.
 - Aturan normalisasi Base URL (termasuk default endpoint yang tidak ditulis) dan filter model non-chat. Endpoint Gemini yang diisi pengguna harus endpoint kompatibel OpenAI (mis. `https://gateway.example/v1`); endpoint native `.../v1beta` tidak dipakai adapter chat.
 - ID provider kustom: slug host, `--id` eksplisit, konflik endpoint berbeda → gagal.
 - Key: keyring default, `api_key_env` bila memilih env; key tidak ditulis ke TOML; `--key-env` menghapus `api_key_keyring`.
-- Konflik dan preflight: perintah gagal sebelum menulis bila model/provider bertabrakan atau `LOOM_PROVIDER`/profil memaku provider lain; `LOOM_MODEL`/default proyek yang menunjuk model lain memberi peringatan.
+- Konflik dan preflight: perintah gagal sebelum menulis bila model/provider bertabrakan atau `NONIUS_PROVIDER`/profil memaku provider lain; `NONIUS_MODEL`/default proyek yang menunjuk model lain memberi peringatan.
 
 - [ ] **Step 2: Perbarui `FEATURES`, `KEYBINDINGS`, `TEMPLATE`**
 
@@ -1150,7 +1150,7 @@ Tambahkan kontrak:
 
 - [ ] **Step 5: Perbarui `STATUS.md` dan `ROADMAP.md`**
 
-- `STATUS.md`: perbarui tanggal, paragraf fitur, dan total tes. Baseline 530; tambahkan selisih jumlah tes dari hasil `cargo test -p loom-config -p loom-provider -p loom-core -p loom-cli -p loom-tui` sebelum dan sesudah perubahan. Catat bahwa verifikasi manual dengan key asli OpenAI/Anthropic/Gemini belum dijalankan di CI.
+- `STATUS.md`: perbarui tanggal, paragraf fitur, dan total tes. Baseline 530; tambahkan selisih jumlah tes dari hasil `cargo test -p nonius-config -p nonius-provider -p nonius-core -p nonius-cli -p nonius-tui` sebelum dan sesudah perubahan. Catat bahwa verifikasi manual dengan key asli OpenAI/Anthropic/Gemini belum dijalankan di CI.
 - `ROADMAP.md`: tandai butir provider/setup yang sekarang selesai; tambahkan batas: proxy yang hanya berbicara protokol Anthropic tidak didukung alur Custom (tetap manual di TOML), dan paginasi katalog model di atas 1000 entri belum diikuti.
 
 - [ ] **Step 6: Jalankan verifikasi penuh yang tersedia**
@@ -1159,11 +1159,11 @@ Tambahkan kontrak:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 just platforms
-cargo test -p loom-config
-cargo test -p loom-provider
-cargo test -p loom-core
-cargo test -p loom-cli
-cargo test -p loom-tui
+cargo test -p nonius-config
+cargo test -p nonius-provider
+cargo test -p nonius-core
+cargo test -p nonius-cli
+cargo test -p nonius-tui
 ```
 
 Expected: semua PASS/bersih. Jangan menjalankan `cargo test --workspace` di mesin ini.

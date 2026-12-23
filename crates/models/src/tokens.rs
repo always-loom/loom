@@ -1,5 +1,5 @@
 use crate::catalog::ModelInfo;
-use loom_protocol::{ContentBlock, Message, ToolDefinition};
+use nonius_protocol::{ContentBlock, Message, ToolDefinition};
 
 /// Rough token count estimate (without a real tokenizer):
 /// ~4 ASCII alnum/whitespace chars per token, ~2 ASCII punctuation/symbol chars per token
@@ -83,7 +83,7 @@ pub fn should_compact(used_tokens: u32, model: &ModelInfo, threshold: f32) -> bo
 mod tests {
     use super::*;
     use crate::catalog::Catalog;
-    use loom_protocol::event::TokenUsage;
+    use nonius_protocol::event::TokenUsage;
 
     fn model(id: &str) -> ModelInfo {
         ModelInfo {
@@ -146,7 +146,7 @@ mod tests {
     fn estimate_weights_punctuation_and_media_blocks() {
         assert!(estimate_tokens(r#"{"key":"value","n":123}"#) > estimate_tokens("key value n 123"));
         let image_msg = Message::with_content(
-            loom_protocol::Role::User,
+            nonius_protocol::Role::User,
             vec![ContentBlock::Image {
                 mime: "image/png".into(),
                 data: "AAAA".into(),

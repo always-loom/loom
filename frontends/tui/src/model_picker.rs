@@ -16,14 +16,14 @@ pub enum ModelPickerAction {
 }
 
 pub struct ModelPickerState {
-    models: Vec<loom_core::ModelChoice>,
+    models: Vec<nonius_core::ModelChoice>,
     query: String,
     filtered: Vec<usize>,
     dialog: DialogState,
 }
 
 impl ModelPickerState {
-    pub fn new(models: Vec<loom_core::ModelChoice>, current: &str) -> Self {
+    pub fn new(models: Vec<nonius_core::ModelChoice>, current: &str) -> Self {
         let filtered: Vec<usize> = (0..models.len()).collect();
         let selected = models
             .iter()
@@ -96,7 +96,7 @@ impl ModelPickerState {
     }
 }
 
-fn matches_query(model: &loom_core::ModelChoice, query: &str) -> bool {
+fn matches_query(model: &nonius_core::ModelChoice, query: &str) -> bool {
     let id = format!(
         "{} {}",
         model.id,
@@ -118,7 +118,7 @@ fn matches_query(model: &loom_core::ModelChoice, query: &str) -> bool {
     })
 }
 
-fn label(model: &loom_core::ModelChoice) -> String {
+fn label(model: &nonius_core::ModelChoice) -> String {
     if model.id == ADD_MODEL_ENTRY || model.id == ADD_PROVIDER_ENTRY {
         return model.id.clone();
     }
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn combines_capabilities_and_minimum_context() {
-        let mut candidate = loom_core::ModelChoice::from("beta");
+        let mut candidate = nonius_core::ModelChoice::from("beta");
         candidate.images = true;
         candidate.tools = true;
         candidate.context_window = 65_536;
@@ -217,10 +217,10 @@ mod tests {
 
     #[test]
     fn shows_provider_category_and_filters_by_provider() {
-        let mut first = loom_core::ModelChoice::from("shared");
+        let mut first = nonius_core::ModelChoice::from("shared");
         first.provider = Some("alpha".into());
         first.context_window = 128_000;
-        let mut second = loom_core::ModelChoice::from("beta::shared");
+        let mut second = nonius_core::ModelChoice::from("beta::shared");
         second.provider = Some("beta".into());
         second.context_window = 128_000;
         let mut picker =

@@ -8,11 +8,11 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 pub enum SkillSource {
     /// Installed in a user-level skill directory.
     Global,
-    /// Kept in the project (`.loom/skills`).
+    /// Kept in the project (`.nonius/skills`).
     Project,
     /// Shipped by a plugin.
     Plugin,
-    /// Bundled with Loom.
+    /// Bundled with Nonius.
     Builtin,
 }
 
@@ -63,7 +63,7 @@ impl SkillRoot {
         }
     }
 
-    /// Root of skills bundled with Loom.
+    /// Root of skills bundled with Nonius.
     pub fn builtin(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -162,7 +162,7 @@ impl SkillIndex {
                             warnings.push(SkillWarning {
                                 path: skill_file,
                                 message: format!(
-                                    "refusing to let project skill '{}' override built-in skill; set LOOM_TRUST_PROJECT_CONFIG=1 to allow",
+                                    "refusing to let project skill '{}' override built-in skill; set NONIUS_TRUST_PROJECT_CONFIG=1 to allow",
                                     skill.name
                                 ),
                             });
@@ -270,7 +270,7 @@ impl SkillIndex {
     /// Render a human-readable list for the CLI, including disabled skills and warnings.
     pub fn render_list(&self) -> String {
         if self.skills.is_empty() {
-            return "No skills found. Add SKILL.md files under ~/.agents/skills/<name>/, ~/.loom/skills/<name>/, <workspace>/.agents/skills/<name>/, or <workspace>/.loom/skills/<name>/.".to_string();
+            return "No skills found. Add SKILL.md files under ~/.agents/skills/<name>/, ~/.nonius/skills/<name>/, <workspace>/.agents/skills/<name>/, or <workspace>/.nonius/skills/<name>/.".to_string();
         }
 
         let mut output = format!("Skills ({}):\n", self.skills.len());
@@ -300,7 +300,7 @@ impl SkillIndex {
 
 fn trust_project_config() -> bool {
     matches!(
-        std::env::var("LOOM_TRUST_PROJECT_CONFIG").ok().as_deref(),
+        std::env::var("NONIUS_TRUST_PROJECT_CONFIG").ok().as_deref(),
         Some("1") | Some("true")
     )
 }
@@ -317,7 +317,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-skills-index-test-{}-{}",
+                "nonius-skills-index-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -365,8 +365,8 @@ mod tests {
         write_skill(&builtin, "shared", "Built-in");
         write_skill(&project, "shared", "Project override");
 
-        // Ensure LOOM_TRUST_PROJECT_CONFIG is unset for this check.
-        let prev = std::env::var_os("LOOM_TRUST_PROJECT_CONFIG");
+        // Ensure NONIUS_TRUST_PROJECT_CONFIG is unset for this check.
+        let prev = std::env::var_os("NONIUS_TRUST_PROJECT_CONFIG");
         if prev.is_some() {
             return;
         }

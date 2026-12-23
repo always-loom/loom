@@ -2,9 +2,9 @@
 
 use crate::{client::McpClient, manager::McpConnector};
 use async_trait::async_trait;
-use loom_config::McpServerConfig;
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxPolicy;
+use nonius_config::McpServerConfig;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxPolicy;
 use rmcp::{
     service::ClientInitializeError,
     transport::{
@@ -22,7 +22,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use url::{Host, Url};
 
-/// Connect to remote MCP servers over Streamable HTTP in the Loom process.
+/// Connect to remote MCP servers over Streamable HTTP in the Nonius process.
 pub struct HttpConnector {
     oauth_root: Option<PathBuf>,
 }
@@ -42,7 +42,7 @@ impl Default for HttpConnector {
 #[async_trait]
 impl McpConnector for HttpConnector {
     fn describe(&self, name: &str, config: &McpServerConfig, _workspace: &Path) -> Result<String> {
-        describe(config).map_err(|error| LoomError::Config(format!("[mcp.servers.{name}] {error}")))
+        describe(config).map_err(|error| NoniusError::Config(format!("[mcp.servers.{name}] {error}")))
     }
 
     async fn connect(
@@ -54,10 +54,10 @@ impl McpConnector for HttpConnector {
         cancel: &CancellationToken,
     ) -> Result<McpClient> {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let transport_config = transport_config(config)
-            .map_err(|error| LoomError::Config(format!("[mcp.servers.{name}] {error}")))?;
+            .map_err(|error| NoniusError::Config(format!("[mcp.servers.{name}] {error}")))?;
         if let Some(transport) = authorized_transport(
             self.oauth_root.as_deref(),
             name,
@@ -67,21 +67,21 @@ impl McpConnector for HttpConnector {
         .await
         {
             let result = tokio::select! {
-                _ = cancel.cancelled() => Err(LoomError::Cancelled),
+                _ = cancel.cancelled() => Err(NoniusError::Cancelled),
                 result = McpClient::connect_http(name, transport) => result,
             };
             return redact_connection(name, config, result)
                 .map(|client| client.with_authentication("OAuth"));
         }
         if config.oauth_client_id.is_some() {
-            return Err(LoomError::Config(format!(
-                "MCP OAuth credentials for '{name}' are unavailable. Unlock the OS keyring or run loom mcp login {name}."
+            return Err(NoniusError::Config(format!(
+                "MCP OAuth credentials for '{name}' are unavailable. Unlock the OS keyring or run nonius mcp login {name}."
             )));
         }
         let transport =
             StreamableHttpClientTransport::<reqwest::Client>::from_config(transport_config);
         let result = tokio::select! {
-            _ = cancel.cancelled() => Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => Err(NoniusError::Cancelled),
             result = McpClient::connect_http(name, transport) => result,
         };
         let auth = if !uses_oauth(config) {
@@ -101,7 +101,7 @@ fn redact_connection(
     result: Result<McpClient>,
 ) -> Result<McpClient> {
     result.map_err(|error| match error {
-        LoomError::Network(message) => LoomError::Network(config.redact_secrets(&message)),
+        NoniusError::Network(message) => NoniusError::Network(config.redact_secrets(&message)),
         other => other,
     })
 }
@@ -154,14 +154,14 @@ async fn authorized_transport(
     ))
 }
 
-/// Endpoint summary for approval and `loom doctor`, with secret values omitted.
+/// Endpoint summary for approval and `nonius doctor`, with secret values omitted.
 pub fn describe(config: &McpServerConfig) -> Result<String> {
     let endpoint = config
         .display_url()
-        .ok_or_else(|| LoomError::Config("MCP server requires a URL".into()))?;
+        .ok_or_else(|| NoniusError::Config("MCP server requires a URL".into()))?;
     if let Some(variable) = config.bearer_token_env.as_deref() {
         if config.bearer_token().is_none() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server requires the '{variable}' environment variable for its bearer token"
             )));
         }
@@ -189,15 +189,15 @@ fn transport_config(config: &McpServerConfig) -> Result<StreamableHttpClientTran
         .url
         .as_deref()
         .filter(|url| !url.trim().is_empty())
-        .ok_or_else(|| LoomError::Config("MCP server requires a URL".into()))?;
+        .ok_or_else(|| NoniusError::Config("MCP server requires a URL".into()))?;
     validate_endpoint_url(uri)?;
     let mut custom_headers = HashMap::new();
     for (header, raw_value) in &config.headers {
         let header_name = http::HeaderName::from_bytes(header.as_bytes()).map_err(|_| {
-            LoomError::Config(format!("MCP server has an invalid header name '{header}'"))
+            NoniusError::Config(format!("MCP server has an invalid header name '{header}'"))
         })?;
         let value = http::HeaderValue::from_str(raw_value).map_err(|_| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "MCP server has an invalid value for header '{header}'"
             ))
         })?;
@@ -212,18 +212,18 @@ fn transport_config(config: &McpServerConfig) -> Result<StreamableHttpClientTran
 
 fn validate_endpoint_url(raw_url: &str) -> Result<()> {
     let parsed = Url::parse(raw_url)
-        .map_err(|error| LoomError::Config(format!("MCP server has an invalid URL: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("MCP server has an invalid URL: {error}")))?;
     let explicit_localhost = is_explicit_localhost(&parsed);
     match parsed.scheme() {
         "https" => {}
         "http" if explicit_localhost => {}
         "http" => {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "MCP server URL must use https:// (http:// is allowed only for localhost, 127.0.0.1, or [::1])".into(),
             ));
         }
         scheme => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server URL scheme '{scheme}' is not allowed; use https://"
             )));
         }
@@ -233,12 +233,12 @@ fn validate_endpoint_url(raw_url: &str) -> Result<()> {
     }
     match parsed.host() {
         Some(Host::Ipv4(ip)) if is_blocked_ipv4(ip) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server URL targets blocked IP address '{ip}'"
             )));
         }
         Some(Host::Ipv6(ip)) if is_blocked_ip(IpAddr::V6(ip)) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server URL targets blocked IP address '{ip}'"
             )));
         }
@@ -247,7 +247,7 @@ fn validate_endpoint_url(raw_url: &str) -> Result<()> {
             if let Ok(addrs) = (domain, port).to_socket_addrs() {
                 for addr in addrs {
                     if is_blocked_ip(addr.ip()) {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "MCP server URL host '{domain}' resolves to blocked IP address '{}'",
                             addr.ip()
                         )));
@@ -257,7 +257,7 @@ fn validate_endpoint_url(raw_url: &str) -> Result<()> {
         }
         Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => {}
         None => {
-            return Err(LoomError::Config("MCP server URL requires a host".into()));
+            return Err(NoniusError::Config("MCP server URL requires a host".into()));
         }
     }
     Ok(())
@@ -308,7 +308,7 @@ pub(crate) fn is_authentication_required(error: &ClientInitializeError) -> bool 
 mod tests {
     use super::*;
     use http::HeaderName;
-    use loom_sandbox::SandboxPolicy;
+    use nonius_sandbox::SandboxPolicy;
     use std::path::Path;
     use tokio_util::sync::CancellationToken;
 
@@ -345,14 +345,14 @@ mod tests {
         config
             .headers
             .insert("X-Tenant".into(), "header-secret".into());
-        config.bearer_token_env = Some("LOOM_TEST_MCP_TOKEN".into());
+        config.bearer_token_env = Some("NONIUS_TEST_MCP_TOKEN".into());
         let config = config.with_bearer_token(Some("bearer-secret".into()));
 
         let summary = describe(&config).unwrap();
         assert!(summary.contains("transport http"), "{summary}");
         assert!(summary.contains("?redacted"), "{summary}");
         assert!(summary.contains("X-Tenant"), "{summary}");
-        assert!(summary.contains("LOOM_TEST_MCP_TOKEN"), "{summary}");
+        assert!(summary.contains("NONIUS_TEST_MCP_TOKEN"), "{summary}");
         for secret in ["query-secret", "header-secret", "bearer-secret"] {
             assert!(!summary.contains(secret), "{summary}");
         }
@@ -362,9 +362,9 @@ mod tests {
     fn describe_requires_the_configured_token_variable() {
         let mut config = McpServerConfig::default();
         config.url = Some("https://mcp.example.com/mcp".into());
-        config.bearer_token_env = Some("LOOM_TEST_MCP_TOKEN".into());
+        config.bearer_token_env = Some("NONIUS_TEST_MCP_TOKEN".into());
         let error = describe(&config).unwrap_err();
-        assert!(error.to_string().contains("LOOM_TEST_MCP_TOKEN"), "{error}");
+        assert!(error.to_string().contains("NONIUS_TEST_MCP_TOKEN"), "{error}");
     }
 
     #[test]
@@ -458,6 +458,6 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 }

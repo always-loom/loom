@@ -1,5 +1,5 @@
 //! Retry with exponential backoff, respecting Retry-After and cancellation.
-use loom_protocol::error::{LoomError, Result};
+use nonius_protocol::error::{NoniusError, Result};
 use std::{future::Future, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -41,19 +41,19 @@ impl RetryPolicy {
 }
 
 /// Determine which errors are retryable.
-pub fn is_retryable(err: &LoomError) -> bool {
+pub fn is_retryable(err: &NoniusError) -> bool {
     match err {
-        LoomError::Network(_) => true,
-        LoomError::Http { status, .. } => {
+        NoniusError::Network(_) => true,
+        NoniusError::Http { status, .. } => {
             matches!(*status, 408 | 409 | 425 | 429 | 500 | 502 | 503 | 504 | 529)
         }
         _ => false,
     }
 }
 
-fn retry_after_of(err: &LoomError) -> Option<Duration> {
+fn retry_after_of(err: &NoniusError) -> Option<Duration> {
     match err {
-        LoomError::Http {
+        NoniusError::Http {
             retry_after_secs: Some(s),
             ..
         } => Some(Duration::from_secs(*s)),
@@ -79,11 +79,11 @@ where
     let mut attempt = 1;
     loop {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let result = tokio::select! {
             r = op(attempt) => r,
-            _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
         };
         match result {
             Ok(v) => return Ok(v),
@@ -91,7 +91,7 @@ where
                 let delay = policy.delay_for(attempt, retry_after_of(&e));
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
-                    _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+                    _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
                 }
                 attempt += 1;
             }
@@ -117,8 +117,8 @@ mod tests {
         }
     }
 
-    fn http(status: u16) -> LoomError {
-        LoomError::Http {
+    fn http(status: u16) -> NoniusError {
+        NoniusError::Http {
             status,
             message: "x".into(),
             retry_after_secs: None,
@@ -153,10 +153,10 @@ mod tests {
     fn classify_errors() {
         assert!(is_retryable(&http(429)));
         assert!(is_retryable(&http(503)));
-        assert!(is_retryable(&LoomError::Network("putus".into())));
+        assert!(is_retryable(&NoniusError::Network("putus".into())));
         assert!(!is_retryable(&http(400)));
         assert!(!is_retryable(&http(401)));
-        assert!(!is_retryable(&LoomError::Cancelled));
+        assert!(!is_retryable(&NoniusError::Cancelled));
     }
 
     #[tokio::test]
@@ -224,6 +224,6 @@ mod tests {
             c2.cancel();
         });
         let out: Result<()> = retry(&policy, &cancel, |_| async { Err(http(503)) }).await;
-        assert_eq!(out, Err(LoomError::Cancelled));
+        assert_eq!(out, Err(NoniusError::Cancelled));
     }
 }

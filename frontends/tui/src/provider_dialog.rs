@@ -5,7 +5,7 @@ use crate::{
     keymap::KeyAction,
     theme::Theme,
 };
-use loom_core::{
+use nonius_core::{
     provider_setup::{chat_base, metadata_from_discovered, validate_model_id},
     AddProviderRequest, Credential, DiscoveredModel, ModelMetadata, Preset, ProviderChoice,
 };
@@ -317,7 +317,7 @@ impl ProviderDialog {
                 frame,
                 area,
                 "API key source",
-                "Choose how Loom gets the API key · Enter select · Esc cancel",
+                "Choose how Nonius gets the API key · Enter select · Esc cancel",
                 &[
                     "Enter API key (store in OS keyring)".to_owned(),
                     "Use environment variable".to_owned(),

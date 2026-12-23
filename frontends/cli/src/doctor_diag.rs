@@ -1,10 +1,10 @@
-//! Additional security diagnostics for `loom doctor`.
+//! Additional security diagnostics for `nonius doctor`.
 
 use std::path::Path;
 
 const SENSITIVE_FILES: &[&str] = &["sessions.sqlite3", "memory.sqlite3", "audit.jsonl"];
 
-/// Collect human-readable security diagnostic lines for `loom doctor`.
+/// Collect human-readable security diagnostic lines for `nonius doctor`.
 pub fn security_diagnostics(data_home: Option<&Path>, workspace: &Path) -> Vec<String> {
     let mut lines = Vec::new();
     lines.push(workspace_trust_line(data_home, workspace));
@@ -16,15 +16,15 @@ pub fn security_diagnostics(data_home: Option<&Path>, workspace: &Path) -> Vec<S
 
 fn workspace_trust_line(data_home: Option<&Path>, workspace: &Path) -> String {
     let env_trusted = matches!(
-        std::env::var("LOOM_TRUST_PROJECT_CONFIG").ok().as_deref(),
+        std::env::var("NONIUS_TRUST_PROJECT_CONFIG").ok().as_deref(),
         Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES")
     );
-    let file_trusted = data_home.is_some_and(|home| loom_core::is_workspace_trusted(home, workspace));
+    let file_trusted = data_home.is_some_and(|home| nonius_core::is_workspace_trusted(home, workspace));
     if file_trusted || env_trusted {
         let source = match (file_trusted, env_trusted) {
-            (true, true) => "trusted_workspaces.json + LOOM_TRUST_PROJECT_CONFIG",
+            (true, true) => "trusted_workspaces.json + NONIUS_TRUST_PROJECT_CONFIG",
             (true, false) => "trusted_workspaces.json",
-            (false, true) => "LOOM_TRUST_PROJECT_CONFIG",
+            (false, true) => "NONIUS_TRUST_PROJECT_CONFIG",
             (false, false) => unreachable!(),
         };
         format!("[ok] workspace trust: trusted ({source}) — {}", workspace.display())
@@ -68,10 +68,10 @@ fn isolation_backend_line() -> String {
 
 fn permission_lines(data_home: Option<&Path>) -> Vec<String> {
     let Some(home) = data_home else {
-        return vec!["[warn] permissions: LOOM_HOME not configured".into()];
+        return vec!["[warn] permissions: NONIUS_HOME not configured".into()];
     };
     let mut lines = Vec::new();
-    lines.push(check_mode(home, 0o700, "LOOM_HOME dir"));
+    lines.push(check_mode(home, 0o700, "NONIUS_HOME dir"));
     for name in SENSITIVE_FILES {
         let path = home.join(name);
         if path.exists() {
@@ -112,7 +112,7 @@ fn check_mode(path: &Path, _expected: u32, label: &str) -> String {
 }
 
 fn keyring_probe_line() -> String {
-    match loom_core::credentials::load("loom-doctor-probe") {
+    match nonius_core::credentials::load("nonius-doctor-probe") {
         Ok(_) => "[ok] keyring: MCP OAuth keyring reachable".into(),
         Err(error) => format!("[warn] keyring: MCP OAuth keyring unavailable ({error})"),
     }
@@ -131,7 +131,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-doctor-diag-test-{}-{}",
+                "nonius-doctor-diag-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -170,7 +170,7 @@ mod tests {
         let joined = lines.join("\n");
         assert!(joined.contains("workspace trust:"), "{joined}");
         assert!(joined.contains("isolation backend:"), "{joined}");
-        assert!(joined.contains("permissions LOOM_HOME dir:"), "{joined}");
+        assert!(joined.contains("permissions NONIUS_HOME dir:"), "{joined}");
         assert!(joined.contains("permissions sessions.sqlite3:"), "{joined}");
         assert!(joined.contains("keyring:"), "{joined}");
 

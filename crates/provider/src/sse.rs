@@ -2,7 +2,7 @@
 
 use crate::ProviderStream;
 use futures_util::{stream, Stream, StreamExt};
-use loom_protocol::{LoomError, Result, StreamEvent};
+use nonius_protocol::{NoniusError, Result, StreamEvent};
 use std::{collections::VecDeque, fmt::Display};
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,7 @@ impl SseDecoder {
         let mut events = Vec::new();
         while let Some(newline) = self.buffer.iter().position(|byte| *byte == b'\n') {
             if newline > MAX_SSE_LINE_BYTES {
-                return Err(LoomError::Provider(
+                return Err(NoniusError::Provider(
                     "SSE line exceeds the size limit".into(),
                 ));
             }
@@ -43,7 +43,7 @@ impl SseDecoder {
             }
         }
         if self.buffer.len() > MAX_SSE_LINE_BYTES {
-            return Err(LoomError::Provider(
+            return Err(NoniusError::Provider(
                 "SSE line exceeds the size limit".into(),
             ));
         }
@@ -66,7 +66,7 @@ impl SseDecoder {
 
     fn process_line(&mut self, bytes: &[u8]) -> Result<Option<SseEvent>> {
         let line = std::str::from_utf8(bytes)
-            .map_err(|error| LoomError::Provider(format!("SSE is not valid UTF-8: {error}")))?;
+            .map_err(|error| NoniusError::Provider(format!("SSE is not valid UTF-8: {error}")))?;
         if line.is_empty() {
             return Ok(self.dispatch());
         }
@@ -81,7 +81,7 @@ impl SseDecoder {
             "data" => {
                 self.data_bytes = self.data_bytes.saturating_add(value.len());
                 if self.data_bytes > MAX_SSE_EVENT_BYTES {
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "SSE event exceeds the size limit".into(),
                     ));
                 }
@@ -140,7 +140,7 @@ where
         loop {
             if !state.finished && state.cancel.is_cancelled() {
                 state.finished = true;
-                return Some((Err(LoomError::Cancelled), state));
+                return Some((Err(NoniusError::Cancelled), state));
             }
             if let Some(event) = state.queued.pop_front() {
                 return Some((event, state));
@@ -153,7 +153,7 @@ where
             tokio::select! {
                 _ = cancel.cancelled() => {
                     state.finished = true;
-                    return Some((Err(LoomError::Cancelled), state));
+                    return Some((Err(NoniusError::Cancelled), state));
                 }
                 item = state.source.next() => {
                     match item {
@@ -166,7 +166,7 @@ where
                         },
                         Some(Err(error)) => {
                             state.finished = true;
-                            state.queued.push_back(Err(LoomError::Network(error.to_string())));
+                            state.queued.push_back(Err(NoniusError::Network(error.to_string())));
                         }
                         None => {
                             state.finished = true;
@@ -238,14 +238,14 @@ mod tests {
         let mut line_decoder = SseDecoder::default();
         assert!(matches!(
             line_decoder.push(&vec![b'x'; MAX_SSE_LINE_BYTES + 1]),
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
 
         let mut event_decoder = SseDecoder::default();
         let data_line = format!("data: {}\n", "x".repeat(MAX_SSE_EVENT_BYTES));
         assert!(matches!(
             event_decoder.push(data_line.as_bytes()),
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
     }
 
@@ -258,12 +258,12 @@ mod tests {
             cancel,
             |_| Ok(Vec::new()),
         );
-        assert_eq!(stream.next().await, Some(Err(LoomError::Cancelled)));
+        assert_eq!(stream.next().await, Some(Err(NoniusError::Cancelled)));
 
         let mut decoder = SseDecoder::default();
         assert!(matches!(
             decoder.push(b"data: \xff\n\n"),
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
     }
 

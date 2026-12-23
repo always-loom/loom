@@ -1,7 +1,7 @@
 //! JSON Lines audit log for tool calls containing only permitted metadata.
 
 use crate::secrets::SecretScanner;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Serialize;
 use std::{
     fs::{self, OpenOptions},
@@ -58,7 +58,7 @@ impl AuditLog {
     pub async fn begin(&self, session_id: &str, turn_id: u64, tool: &str) -> Result<ToolAudit> {
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|error| LoomError::Internal(format!("audit clock: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("audit clock: {error}")))?;
         let sequence = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let record = ToolAudit {
             id: format!("{}-{}-{sequence}", std::process::id(), time.as_nanos()),
@@ -79,7 +79,7 @@ impl AuditLog {
     pub async fn finish(&self, mut record: ToolAudit, outcome: ToolOutcome) -> Result<()> {
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|error| LoomError::Internal(format!("audit clock: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("audit clock: {error}")))?;
         record.timestamp_ms = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
         record.outcome = outcome;
         self.append(record).await
@@ -90,15 +90,15 @@ impl AuditLog {
         let scanner = Arc::clone(&self.scanner);
         tokio::task::spawn_blocking(move || {
             let json = serde_json::to_string(&record)
-                .map_err(|error| LoomError::Internal(format!("audit serialization: {error}")))?;
+                .map_err(|error| NoniusError::Internal(format!("audit serialization: {error}")))?;
             let mut line = scanner.redact(&json).into_bytes();
             line.push(b'\n');
             write_line(&path, &line).map_err(|error| {
-                LoomError::Internal(format!("audit log could not be written: {error}"))
+                NoniusError::Internal(format!("audit log could not be written: {error}"))
             })
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("audit log task failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("audit log task failed: {error}")))?
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn parallel_appends_keep_each_json_record_intact() {
         let path = std::env::temp_dir().join(format!(
-            "loom-audit-test-{}-{}.jsonl",
+            "nonius-audit-test-{}-{}.jsonl",
             std::process::id(),
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn redacts_secret_tokens_in_written_audit_log() {
         let path = std::env::temp_dir().join(format!(
-            "loom-audit-redact-{}-{}.jsonl",
+            "nonius-audit-redact-{}-{}.jsonl",
             std::process::id(),
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));

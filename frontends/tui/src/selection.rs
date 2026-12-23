@@ -1,3 +1,3 @@
 //! UI-facing exports for the clipboard crate's selection model.
 
-pub use loom_core::{ScreenMap, Selection, TextPosition};
+pub use nonius_core::{ScreenMap, Selection, TextPosition};

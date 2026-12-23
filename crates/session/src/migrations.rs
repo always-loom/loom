@@ -94,7 +94,7 @@ pub const MIGRATIONS: &[Migration] = &[
 #[derive(Debug)]
 pub enum MigrateError {
     Sqlite(rusqlite::Error),
-    /// The database was created by a newer version of Loom.
+    /// The database was created by a newer version of Nonius.
     TooNew {
         db: u32,
         app: u32,
@@ -107,7 +107,7 @@ impl fmt::Display for MigrateError {
             MigrateError::Sqlite(e) => write!(f, "sqlite: {e}"),
             MigrateError::TooNew { db, app } => write!(
                 f,
-                "database version {db} is newer than the application (version {app}); update Loom"
+                "database version {db} is newer than the application (version {app}); update Nonius"
             ),
         }
     }

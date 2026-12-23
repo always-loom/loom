@@ -2,8 +2,8 @@
 
 use crate::stdio::ChildProcess;
 use crate::tool::{assign_routes, render_result, tool_definition, McpToolRoute};
-use loom_protocol::{LoomError, Result};
-use loom_tools::ToolOutput;
+use nonius_protocol::{NoniusError, Result};
+use nonius_tools::ToolOutput;
 use rmcp::{
     model::{
         CallToolRequestParams, GetPromptRequestParams, GetPromptResult, Prompt,
@@ -105,7 +105,7 @@ impl McpClient {
     }
 
     /// Tool definitions with mapped names for the model.
-    pub fn definitions(&self) -> Vec<loom_tools::ToolDefinition> {
+    pub fn definitions(&self) -> Vec<nonius_tools::ToolDefinition> {
         self.tools
             .iter()
             .zip(&self.routes)
@@ -139,7 +139,7 @@ impl McpClient {
             .routes
             .iter()
             .find(|route| route.qualified == qualified)
-            .ok_or_else(|| LoomError::Tool {
+            .ok_or_else(|| NoniusError::Tool {
                 name: qualified.to_string(),
                 message: format!("MCP server '{}' does not provide this tool", self.server),
             })?;
@@ -153,7 +153,7 @@ impl McpClient {
             .peer()
             .call_tool(params)
             .await
-            .map_err(|error| LoomError::Tool {
+            .map_err(|error| NoniusError::Tool {
                 name: qualified.to_string(),
                 message: format!(
                     "MCP server '{}' failed to run '{}': {error}",
@@ -162,7 +162,7 @@ impl McpClient {
             })?;
         let (text, truncated) = render_result(&result, limit);
         if result.is_error == Some(true) {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: qualified.to_string(),
                 message: text,
             });
@@ -244,32 +244,32 @@ fn arguments_object(qualified: &str, arguments: Value) -> Result<Map<String, Val
     match arguments {
         Value::Null => Ok(Map::new()),
         Value::Object(arguments) => Ok(arguments),
-        _ => Err(LoomError::Tool {
+        _ => Err(NoniusError::Tool {
             name: qualified.to_string(),
             message: "MCP tool arguments must be a JSON object".into(),
         }),
     }
 }
 
-fn initialization_error(server: &str, error: ClientInitializeError) -> LoomError {
+fn initialization_error(server: &str, error: ClientInitializeError) -> NoniusError {
     if crate::http::is_authentication_required(&error) {
-        return LoomError::Network(format!(
-            "MCP server '{server}' requires authentication; run `loom mcp login {server}`"
+        return NoniusError::Network(format!(
+            "MCP server '{server}' requires authentication; run `nonius mcp login {server}`"
         ));
     }
-    LoomError::Network(format!(
+    NoniusError::Network(format!(
         "MCP server '{server}' failed to initialize: {error}"
     ))
 }
 
-fn request_error(server: &str, action: &str, error: ServiceError) -> LoomError {
-    LoomError::Network(format!(
+fn request_error(server: &str, action: &str, error: ServiceError) -> NoniusError {
+    NoniusError::Network(format!(
         "MCP server '{server}' failed during {action}: {error}"
     ))
 }
 
-fn closed_error(server: &str, qualified: &str) -> LoomError {
-    LoomError::Tool {
+fn closed_error(server: &str, qualified: &str) -> NoniusError {
+    NoniusError::Tool {
         name: qualified.to_string(),
         message: format!("MCP server '{server}' is no longer running"),
     }
@@ -279,7 +279,7 @@ fn closed_error(server: &str, qualified: &str) -> LoomError {
 mod tests {
     use super::initialization_error;
     use crate::test_support;
-    use loom_protocol::LoomError;
+    use nonius_protocol::NoniusError;
     use serde_json::json;
 
     #[tokio::test]
@@ -305,13 +305,13 @@ mod tests {
             .call("mcp__test__boom", json!({}), 1024)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Tool { .. }), "{error}");
+        assert!(matches!(error, NoniusError::Tool { .. }), "{error}");
 
         let error = client
             .call("mcp__test__missing", json!({}), 1024)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Tool { .. }), "{error}");
+        assert!(matches!(error, NoniusError::Tool { .. }), "{error}");
     }
 
     #[tokio::test]
@@ -321,7 +321,7 @@ mod tests {
             .call("mcp__test__boom", json!({}), 3)
             .await
             .unwrap_err();
-        let LoomError::Tool { message, .. } = error else {
+        let NoniusError::Tool { message, .. } = error else {
             panic!("expected a tool error");
         };
         assert!(message.len() <= 3, "{message:?}");
@@ -358,6 +358,6 @@ mod tests {
             context: "initialize".into(),
         };
         let message = initialization_error("github", error).to_string();
-        assert!(message.contains("loom mcp login github"), "{message}");
+        assert!(message.contains("nonius mcp login github"), "{message}");
     }
 }

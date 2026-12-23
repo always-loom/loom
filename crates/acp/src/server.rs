@@ -1,15 +1,15 @@
-//! ACP stdio adapter for Loom runtime sessions.
+//! ACP stdio adapter for Nonius runtime sessions.
 use crate::protocol::*;
 use agent_client_protocol::{
     schema::ProtocolVersion, v1::ConnectionTo, Agent, Client, ConnectTo, Error, Stdio,
 };
 use async_trait::async_trait;
-use loom_protocol::{
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
-    LoomError,
+    NoniusError,
 };
-use loom_runtime::SessionHandle;
+use nonius_runtime::SessionHandle;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -23,7 +23,7 @@ use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 #[async_trait]
 pub trait SessionFactory: Send + Sync + 'static {
     fn workspace(&self) -> &Path;
-    async fn create(&self) -> loom_protocol::Result<(String, SessionHandle)>;
+    async fn create(&self) -> nonius_protocol::Result<(String, SessionHandle)>;
 
     async fn models(&self) -> Vec<String> {
         Vec::new()
@@ -33,8 +33,8 @@ pub trait SessionFactory: Send + Sync + 'static {
         &self,
         _session_id: &str,
         _model_id: &str,
-    ) -> loom_protocol::Result<SessionHandle> {
-        Err(LoomError::Config("model switching is unsupported".into()))
+    ) -> nonius_protocol::Result<SessionHandle> {
+        Err(NoniusError::Config("model switching is unsupported".into()))
     }
 
     async fn providers(&self) -> Vec<String> {
@@ -47,8 +47,8 @@ pub trait SessionFactory: Send + Sync + 'static {
         _model: &str,
         _endpoint: Option<&str>,
         _key_env: Option<&str>,
-    ) -> loom_protocol::Result<String> {
-        Err(LoomError::Config("adding providers is unsupported".into()))
+    ) -> nonius_protocol::Result<String> {
+        Err(NoniusError::Config("adding providers is unsupported".into()))
     }
 }
 
@@ -88,7 +88,7 @@ async fn serve_on(
     let slots = Arc::new(Semaphore::new(32));
     Agent
         .v1()
-        .name("loom")
+        .name("nonius")
         .on_close(async move |_| {
             let closed =
                 std::mem::take(&mut *sessions.lock().map_err(|_| Error::internal_error())?);
@@ -643,12 +643,12 @@ mod tests {
     struct WaitingTurn(Arc<tokio::sync::Notify>);
 
     #[async_trait]
-    impl loom_runtime::TurnRunner for WaitingTurn {
+    impl nonius_runtime::TurnRunner for WaitingTurn {
         async fn run_turn(
             &self,
-            context: loom_runtime::TurnContext,
+            context: nonius_runtime::TurnContext,
             _: UserInput,
-        ) -> loom_protocol::Result<()> {
+        ) -> nonius_protocol::Result<()> {
             self.0.notify_one();
             context.cancel.cancelled().await;
             Ok(())
@@ -666,9 +666,9 @@ mod tests {
             &self.root
         }
 
-        async fn create(&self) -> loom_protocol::Result<(String, SessionHandle)> {
+        async fn create(&self) -> nonius_protocol::Result<(String, SessionHandle)> {
             let runner = Arc::new(WaitingTurn(self.started.clone()));
-            Ok(("test-session".into(), loom_runtime::spawn_session(runner)))
+            Ok(("test-session".into(), nonius_runtime::spawn_session(runner)))
         }
 
         async fn models(&self) -> Vec<String> {
@@ -679,12 +679,12 @@ mod tests {
             &self,
             _session_id: &str,
             model_id: &str,
-        ) -> loom_protocol::Result<SessionHandle> {
+        ) -> nonius_protocol::Result<SessionHandle> {
             if model_id != "beta" {
-                return Err(LoomError::Config("unknown model".into()));
+                return Err(NoniusError::Config("unknown model".into()));
             }
             let runner = Arc::new(WaitingTurn(self.started.clone()));
-            Ok(loom_runtime::spawn_session(runner))
+            Ok(nonius_runtime::spawn_session(runner))
         }
 
         async fn providers(&self) -> Vec<String> {
@@ -697,7 +697,7 @@ mod tests {
             model: &str,
             _endpoint: Option<&str>,
             _key_env: Option<&str>,
-        ) -> loom_protocol::Result<String> {
+        ) -> nonius_protocol::Result<String> {
             Ok(format!(
                 "Configured provider '{preset}' with model '{model}'."
             ))

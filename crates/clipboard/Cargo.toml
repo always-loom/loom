@@ -1,5 +1,5 @@
 [package]
-name = "loom-clipboard"
+name = "nonius-clipboard"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-platform = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-platform = { workspace = true }
 arboard = { workspace = true }
 base64 = { workspace = true }
 crossterm = { workspace = true }

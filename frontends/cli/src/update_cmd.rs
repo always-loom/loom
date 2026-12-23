@@ -1,5 +1,5 @@
 //! Update the binary from a stable GitHub release.
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use reqwest::{Client, Response, StatusCode};
 use semver::Version;
 use serde::Deserialize;
@@ -39,9 +39,9 @@ impl Platform {
             _ => return None,
         };
         let (archive, binary) = if os == "windows" {
-            ("zip", "loom.exe")
+            ("zip", "nonius.exe")
         } else {
-            ("tar.gz", "loom")
+            ("tar.gz", "nonius")
         };
         Some(Self {
             target,
@@ -51,22 +51,22 @@ impl Platform {
     }
 
     fn asset(self, version: &Version) -> String {
-        format!("loom-{version}-{}.{}", self.target, self.archive)
+        format!("nonius-{version}-{}.{}", self.target, self.archive)
     }
 }
 
 pub async fn run() -> Result<()> {
     let current = env!("CARGO_PKG_VERSION");
     let installed = Version::parse(current)
-        .map_err(|_| LoomError::Internal("the binary version is invalid".into()))?;
+        .map_err(|_| NoniusError::Internal("the binary version is invalid".into()))?;
     let releases = format!("{REPO}/releases");
     let platform = Platform::for_host(std::env::consts::OS, std::env::consts::ARCH)
-        .ok_or_else(|| LoomError::Config("there is no update for this platform".into()))?;
+        .ok_or_else(|| NoniusError::Config("there is no update for this platform".into()))?;
     let client = Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
-        .user_agent(concat!("loom/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("nonius/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| network_error())?;
     let response = client
@@ -87,14 +87,14 @@ pub async fn run() -> Result<()> {
 
     let asset = platform.asset(&latest);
     let base = format!("{releases}/download/v{latest}");
-    println!("Downloading Loom {latest} for {}...", platform.target);
+    println!("Downloading Nonius {latest} for {}...", platform.target);
     let expected = archive_digest(&manifest, &asset)?;
     let archive = fetch(&client, &format!("{base}/{asset}"), MAX_ARCHIVE).await?;
     verify_archive(&archive, &expected)?;
     let executable = std::env::current_exe().map_err(io_error)?;
     let directory = executable
         .parent()
-        .ok_or_else(|| LoomError::Internal("the Loom binary has no parent directory".into()))?;
+        .ok_or_else(|| NoniusError::Internal("the Nonius binary has no parent directory".into()))?;
     let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(io_error)?;
     extract_binary(platform, &archive, staged.as_file_mut()).map_err(io_error)?;
     staged
@@ -103,7 +103,7 @@ pub async fn run() -> Result<()> {
         .map_err(io_error)?;
     staged.as_file().sync_all().map_err(io_error)?;
     replace_binary(staged, &executable, std::env::consts::OS == "windows").map_err(io_error)?;
-    println!("Updated Loom {current} to {latest}.");
+    println!("Updated Nonius {current} to {latest}.");
     if let Some(body) = changelog(&client, &latest).await {
         for line in body
             .lines()
@@ -144,7 +144,7 @@ fn stable_version(manifest: &[u8], platform: Platform) -> Result<Version> {
         line.split_ascii_whitespace()
             .nth(1)?
             .trim_start_matches('*')
-            .strip_prefix("loom-")?
+            .strip_prefix("nonius-")?
             .strip_suffix(&suffix)
     });
     let version = versions
@@ -168,8 +168,8 @@ async fn limited_response(response: Response, limit: usize) -> Result<Vec<u8>> {
     let mut buffer = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| network_error())? {
         if buffer.len().saturating_add(chunk.len()) > limit {
-            return Err(LoomError::Network(
-                "the Loom release response exceeds its size limit".into(),
+            return Err(NoniusError::Network(
+                "the Nonius release response exceeds its size limit".into(),
             ));
         }
         buffer.extend_from_slice(&chunk);
@@ -272,7 +272,7 @@ fn replace_binary(
                 )
             })?;
             let backup = tempfile::Builder::new()
-                .prefix(".loom-old-")
+                .prefix(".nonius-old-")
                 .tempfile_in(directory)?;
             let backup_path = backup.into_temp_path();
             fs::rename(executable, &backup_path)?;
@@ -300,21 +300,21 @@ fn replace_binary(
 fn invalid_archive() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "the release archive contains no valid Loom binary",
+        "the release archive contains no valid Nonius binary",
     )
 }
 
-fn network_error() -> LoomError {
-    LoomError::Network("failed to fetch the Loom release from GitHub".into())
+fn network_error() -> NoniusError {
+    NoniusError::Network("failed to fetch the Nonius release from GitHub".into())
 }
 
-fn checksum_error() -> LoomError {
-    LoomError::Config("Loom release checksum is missing, ambiguous, or incorrect".into())
+fn checksum_error() -> NoniusError {
+    NoniusError::Config("Nonius release checksum is missing, ambiguous, or incorrect".into())
 }
 
-fn io_error(error: io::Error) -> LoomError {
-    LoomError::Internal(format!(
-        "could not stage or replace the Loom binary: {error}"
+fn io_error(error: io::Error) -> NoniusError {
+    NoniusError::Internal(format!(
+        "could not stage or replace the Nonius binary: {error}"
     ))
 }
 
@@ -335,7 +335,7 @@ mod tests {
         ] {
             assert_eq!(
                 Platform::for_host(os, arch).unwrap().asset(&version),
-                format!("loom-1.2.3-{name}")
+                format!("nonius-1.2.3-{name}")
             );
         }
         assert!(Platform::for_host("linux", "x86").is_none());
@@ -344,14 +344,14 @@ mod tests {
     #[test]
     fn resolves_stable_version_from_the_target_manifest_entry() {
         let platform = Platform::for_host("linux", "x86_64").unwrap();
-        let good = b"hash loom-9.1.2-x86_64-unknown-linux-musl.tar.gz
+        let good = b"hash nonius-9.1.2-x86_64-unknown-linux-musl.tar.gz
 ";
         assert_eq!(
             stable_version(good, platform).unwrap(),
             Version::new(9, 1, 2)
         );
         assert!(stable_version(
-            b"hash loom-9.1.2-rc.1-x86_64-unknown-linux-musl.tar.gz",
+            b"hash nonius-9.1.2-rc.1-x86_64-unknown-linux-musl.tar.gz",
             platform
         )
         .is_err());
@@ -360,14 +360,14 @@ mod tests {
 
     #[test]
     fn checks_exact_names_and_verifies_archive_bytes() {
-        let hash = "784A2DDF5D4D61B6AE157CA800CE8AB7694B7141DC6F652A2600323D706A3D86";
-        let manifest = format!("{hash} *loom-example\r\n{hash}  loom-example2\n");
-        let expected = archive_digest(manifest.as_bytes(), "loom-example").unwrap();
-        assert!(verify_archive(b"loom", &expected).is_ok());
+        let hash = "16C3608619BAF472DF8DB689BD51E934886019C60E5FA99DF1A34B35B6B3FB44";
+        let manifest = format!("{hash} *nonius-example\r\n{hash}  nonius-example2\n");
+        let expected = archive_digest(manifest.as_bytes(), "nonius-example").unwrap();
+        assert!(verify_archive(b"nonius", &expected).is_ok());
         assert!(verify_archive(b"tampered", &expected).is_err());
-        assert!(archive_digest(manifest.as_bytes(), "loom").is_err());
-        let duplicate = format!("{manifest}bad  loom-example\n");
-        assert!(archive_digest(duplicate.as_bytes(), "loom-example").is_err());
+        assert!(archive_digest(manifest.as_bytes(), "nonius").is_err());
+        let duplicate = format!("{manifest}bad  nonius-example\n");
+        assert!(archive_digest(duplicate.as_bytes(), "nonius-example").is_err());
     }
 
     #[test]
@@ -376,7 +376,7 @@ mod tests {
         let mut archive = tar::Builder::new(archive);
         for (name, payload) in [
             ("README", b"guide".as_slice()),
-            ("loom", b"executable".as_slice()),
+            ("nonius", b"executable".as_slice()),
         ] {
             let mut header = tar::Header::new_gnu();
             header.set_mode(0o755);
@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn replaces_an_existing_binary_with_the_staged_file() {
         let dir = tempfile::tempdir().unwrap();
-        let executable = dir.path().join("loom-fixture");
+        let executable = dir.path().join("nonius-fixture");
         fs::write(&executable, b"old").unwrap();
         let mut staged = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         staged.write_all(b"new").unwrap();

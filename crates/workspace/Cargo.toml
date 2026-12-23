@@ -1,5 +1,5 @@
 [package]
-name = "loom-workspace"
+name = "nonius-workspace"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-platform = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-platform = { workspace = true }
 ignore = { workspace = true }
 # Version 8.2 is the latest release that supports the workspace MSRV of 1.89.
 notify = { version = "8.2", default-features = false, features = ["macos_kqueue"] }

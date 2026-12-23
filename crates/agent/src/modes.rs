@@ -1,6 +1,6 @@
 //! Agent operating modes.
 
-use loom_session::SessionMode;
+use nonius_session::SessionMode;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AgentMode {

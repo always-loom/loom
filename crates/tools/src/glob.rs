@@ -6,7 +6,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use glob::Pattern;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -59,7 +59,7 @@ impl Tool for GlobTool {
             list_matches(&root, &start, &pattern, max_bytes, cancellation, os)
         });
         tokio::select! {
-            _ = context.cancellation().cancelled() => Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => Err(NoniusError::Cancelled),
             result = result => result.map_err(|error| tool_error(NAME, format!("search failed: {error}")))?,
         }
     }
@@ -71,7 +71,7 @@ fn list_matches(
     pattern: &Pattern,
     max_bytes: usize,
     cancellation: tokio_util::sync::CancellationToken,
-    os: loom_platform::os::Os,
+    os: nonius_platform::os::Os,
 ) -> Result<ToolOutput> {
     let mut output = String::new();
     let mut truncated = false;
@@ -82,7 +82,7 @@ fn list_matches(
         .filter_entry(|entry| entry.file_name() != ".git" && entry.file_name() != "target");
     for entry in entries {
         if cancellation.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let entry = entry
             .map_err(|error| tool_error(NAME, format!("failed to traverse workspace: {error}")))?;

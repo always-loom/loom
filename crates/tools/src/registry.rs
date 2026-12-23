@@ -8,8 +8,8 @@ use crate::{
     terminal_session::TerminalSessionTool, write::WriteTool, Tool, ToolContext, ToolDefinition,
     ToolOutput,
 };
-use loom_protocol::{LoomError, Result};
-use loom_skills::SkillIndex;
+use nonius_protocol::{NoniusError, Result};
+use nonius_skills::SkillIndex;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -64,12 +64,12 @@ impl ToolRegistry {
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '_')
         {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "tool name must contain only letters, digits, or underscores".into(),
             ));
         }
         if self.tools.contains_key(&definition.name) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "tool '{}' is already registered",
                 definition.name
             )));
@@ -100,7 +100,7 @@ impl ToolRegistry {
         arguments: Value,
         context: &ToolContext,
     ) -> Result<ToolOutput> {
-        let tool = self.tools.get(name).ok_or_else(|| LoomError::Tool {
+        let tool = self.tools.get(name).ok_or_else(|| NoniusError::Tool {
             name: name.into(),
             message: "tool is not registered".into(),
         })?;
@@ -181,6 +181,6 @@ mod tests {
             .execute("missing", json!({}), &context)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Tool { .. }));
+        assert!(matches!(error, NoniusError::Tool { .. }));
     }
 }

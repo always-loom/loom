@@ -1,9 +1,9 @@
 [CmdletBinding()]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost','', Justification = 'Terminal UI must stay out of the JSON success stream.')]
 param(
-    [string]$Version = $env:LOOM_VERSION,
-    [string]$InstallDir = $env:LOOM_INSTALL_DIR,
-    [string]$ReleaseDirectory = $env:LOOM_RELEASE_DIR,
+    [string]$Version = $env:NONIUS_VERSION,
+    [string]$InstallDir = $env:NONIUS_INSTALL_DIR,
+    [string]$ReleaseDirectory = $env:NONIUS_RELEASE_DIR,
     [switch]$NoModifyPath,
     [switch]$Uninstall,
     [switch]$Purge,
@@ -24,13 +24,13 @@ param(
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
     $originalTls = [Net.ServicePointManager]::SecurityProtocol
-    $releaseDefault = 'https://github.com/always-loom/loom/releases'
-    $releaseBase = if ($env:LOOM_RELEASE_BASE) { $env:LOOM_RELEASE_BASE.TrimEnd('/') } else { $releaseDefault }
+    $releaseDefault = 'https://github.com/koff1ee/nonius/releases'
+    $releaseBase = if ($env:NONIUS_RELEASE_BASE) { $env:NONIUS_RELEASE_BASE.TrimEnd('/') } else { $releaseDefault }
     $locale = if ($env:LC_ALL) { $env:LC_ALL } else { $env:LANG }
     $indonesian = $locale -match '^id(?:$|[_\.-])'
 
     $messages = @{
-        Title = @('Loom Installer', 'Instalator Loom')
+        Title = @('Nonius Installer', 'Instalator Nonius')
         Tagline = @('AI coding agent for your terminal', 'Agent coding AI untuk terminal Anda')
         Platform = @('Detected', 'Terdeteksi')
         Resolve = @('Resolving release', 'Mencari rilis')
@@ -47,15 +47,15 @@ param(
         Network = @('The release could not be downloaded. It may not be published yet. Check Releases, version, and your HTTPS proxy.', 'Rilis gagal diunduh atau belum tersedia. Periksa Releases, versi, dan proxy HTTPS.')
         Hash = @('Release checksum is missing, ambiguous, or incorrect. Download again from GitHub Releases.', 'Checksum rilis hilang, ambigu, atau salah. Unduh ulang dari GitHub Releases.')
         Archive = @('The archive is invalid. Download again from GitHub Releases.', 'Arsip tidak valid. Unduh ulang dari GitHub Releases.')
-        Binary = @('Loom cannot report the expected version. Check the target and Windows execution policy.', 'Loom gagal melaporkan versi yang diharapkan. Periksa target dan kebijakan eksekusi Windows.')
-        Write = @('Cannot write or remove files. Check directory permissions and close running Loom processes.', 'Berkas gagal ditulis atau dihapus. Periksa izin direktori dan tutup proses Loom.')
-        Purge = @('Permanently remove Loom data', 'Hapus permanen data Loom')
+        Binary = @('Nonius cannot report the expected version. Check the target and Windows execution policy.', 'Nonius gagal melaporkan versi yang diharapkan. Periksa target dan kebijakan eksekusi Windows.')
+        Write = @('Cannot write or remove files. Check directory permissions and close running Nonius processes.', 'Berkas gagal ditulis atau dihapus. Periksa izin direktori dan tutup proses Nonius.')
+        Purge = @('Permanently remove Nonius data', 'Hapus permanen data Nonius')
         Confirm = @('Use -Yes to confirm data removal without a terminal.', 'Gunakan -Yes untuk mengonfirmasi penghapusan data tanpa terminal.')
-        Unsafe = @('Choose a Loom data directory below your profile or a dedicated absolute directory.', 'Pilih direktori data Loom di bawah profil Anda atau direktori absolut khusus.')
+        Unsafe = @('Choose a Nonius data directory below your profile or a dedicated absolute directory.', 'Pilih direktori data Nonius di bawah profil Anda atau direktori absolut khusus.')
         Manual = @('Manage this entry in your Windows user PATH manually', 'Atur entri ini dalam PATH pengguna Windows secara manual')
         Terminal = @('Open a new terminal to use the updated PATH.', 'Buka terminal baru untuk memakai PATH yang diperbarui.')
         Setup = @('Run the setup wizard now? [Y/n]', 'Jalankan wizard konfigurasi sekarang? [Y/n]')
-        SetupFailed = @('Setup ended early. Run loom setup to try again.', 'Wizard berhenti. Jalankan loom setup untuk mencoba lagi.')
+        SetupFailed = @('Setup ended early. Run nonius setup to try again.', 'Wizard berhenti. Jalankan nonius setup untuk mencoba lagi.')
         Next = @('Next', 'Langkah berikutnya')
     }
 
@@ -141,7 +141,7 @@ param(
     }
 
     function Get-ReleaseAsset([string]$Manifest, [string]$Target, [string]$Wanted) {
-        $pattern = '^(?<hash>[a-fA-F0-9]{64})\s+\*?(?<name>loom-(?<version>' +
+        $pattern = '^(?<hash>[a-fA-F0-9]{64})\s+\*?(?<name>nonius-(?<version>' +
             $versionPattern + ')-' + [regex]::Escape($Target) + '\.zip)$'
         $matchesFound = @(
             foreach ($line in Get-Content -LiteralPath $Manifest) {
@@ -180,7 +180,7 @@ param(
         if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return }
         try {
             $output = & $File --version 2>$null
-            if ($LASTEXITCODE -eq 0 -and "$output" -cmatch ('^loom ' + [regex]::Escape($Expected) + '(?: |$)')) { "$output" }
+            if ($LASTEXITCODE -eq 0 -and "$output" -cmatch ('^nonius ' + [regex]::Escape($Expected) + '(?: |$)')) { "$output" }
         } catch { Write-Verbose $_.Exception.Message }
     }
 
@@ -199,7 +199,7 @@ param(
             [IO.File]::Move($Source, $Destination)
             return
         }
-        $backup = Join-Path $Bin ('.loom-old-' + [guid]::NewGuid() + '.exe')
+        $backup = Join-Path $Bin ('.nonius-old-' + [guid]::NewGuid() + '.exe')
         try {
             [IO.File]::Replace($Source, $Destination, $backup)
             Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
@@ -225,10 +225,10 @@ param(
     $handler = $null
     $client = $null
     $versionPattern = '(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?'
-    $interactive = -not ($Options.NonInteractive -or $Options.Plain -or $Options.Json -or $env:LOOM_NONINTERACTIVE -eq '1' -or
+    $interactive = -not ($Options.NonInteractive -or $Options.Plain -or $Options.Json -or $env:NONIUS_NONINTERACTIVE -eq '1' -or
         $null -ne [Environment]::GetEnvironmentVariable('CI') -or $env:TERM -eq 'dumb' -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected)
-    $changePath = -not ($Options.NoModifyPath -or $env:LOOM_NO_MODIFY_PATH -eq '1')
-    $runSetup = -not ($Options.SkipSetup -or $env:LOOM_SKIP_SETUP -eq '1')
+    $changePath = -not ($Options.NoModifyPath -or $env:NONIUS_NO_MODIFY_PATH -eq '1')
+    $runSetup = -not ($Options.SkipSetup -or $env:NONIUS_SKIP_SETUP -eq '1')
     $ok = '[ok]'
     $warn = '[!]'
     if ($interactive -and $locale -match 'utf-?8') { $ok = [string][char]0x2713; $warn = '!' }
@@ -250,12 +250,12 @@ param(
         $target = Get-Target
         $stage = 'location'
         if (-not $env:USERPROFILE) { throw (Get-Message Unsafe) }
-        $loomHome = if ($env:LOOM_HOME) { [IO.Path]::GetFullPath($env:LOOM_HOME) } else { Join-Path $env:USERPROFILE '.loom' }
-        if (-not $Bin -and $env:LOOM_INSTALL_ROOT) { $Bin = Join-Path $env:LOOM_INSTALL_ROOT 'bin' }
-        if (-not $Bin) { $Bin = Join-Path $loomHome 'bin' }
+        $noniusHome = if ($env:NONIUS_HOME) { [IO.Path]::GetFullPath($env:NONIUS_HOME) } else { Join-Path $env:USERPROFILE '.nonius' }
+        if (-not $Bin -and $env:NONIUS_INSTALL_ROOT) { $Bin = Join-Path $env:NONIUS_INSTALL_ROOT 'bin' }
+        if (-not $Bin) { $Bin = Join-Path $noniusHome 'bin' }
         $Bin = [IO.Path]::GetFullPath($Bin)
         if ($Bin -match '[;\x00-\x1f]') { throw (Get-Message Unsafe) }
-        $destination = Join-Path $Bin 'loom.exe'
+        $destination = Join-Path $Bin 'nonius.exe'
         $manifestBase = if ($Requested -eq 'latest') { "$releaseBase/latest/download" } else { "$releaseBase/download/v$Requested" }
 
         if ($interactive -and $Host.UI.RawUI.WindowSize.Width -ge 60) {
@@ -273,7 +273,7 @@ param(
             $resolved = $Requested
             Write-Step "$(Get-Message Dry) $destination"
             if (-not $Options.Uninstall) { Write-Step "$manifestBase/SHA256SUMS" }
-            if ($Options.Purge) { Write-Step "$(Get-Message Purge) $loomHome" }
+            if ($Options.Purge) { Write-Step "$(Get-Message Purge) $noniusHome" }
             $stage = $null
             $outcome = 'dry-run'
             return
@@ -281,16 +281,16 @@ param(
 
         if ($Options.Uninstall) {
             if ($Options.Purge) {
-                $full = $loomHome.TrimEnd('\', '/')
+                $full = $noniusHome.TrimEnd('\', '/')
                 $userProfileDir = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\', '/')
-                if ($full -eq [IO.Path]::GetPathRoot($loomHome).TrimEnd('\', '/') -or
+                if ($full -eq [IO.Path]::GetPathRoot($noniusHome).TrimEnd('\', '/') -or
                     ($userProfileDir + '\').StartsWith($full + '\', [StringComparison]::OrdinalIgnoreCase) -or
-                    ((Test-Path -LiteralPath $loomHome) -and (Get-Item -LiteralPath $loomHome).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint))) {
+                    ((Test-Path -LiteralPath $noniusHome) -and (Get-Item -LiteralPath $noniusHome).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint))) {
                     throw (Get-Message Unsafe)
                 }
                 if (-not $Options.Yes) {
                     if (-not $interactive) { throw (Get-Message Confirm) }
-                    if (-not (Read-YesNo "$(Get-Message Purge) $loomHome`? [y/N]" $false)) {
+                    if (-not (Read-YesNo "$(Get-Message Purge) $noniusHome`? [y/N]" $false)) {
                         $stage = $null
                         $outcome = 'cancelled'
                         return
@@ -301,8 +301,8 @@ param(
             if ($changePath) {
                 try { Update-UserPath $Bin $false } catch { Write-Step "$warn $(Get-Message Manual) $Bin" }
             }
-            if ($Options.Purge -and (Test-Path -LiteralPath $loomHome)) {
-                Remove-Item -LiteralPath $loomHome -Recurse -Force
+            if ($Options.Purge -and (Test-Path -LiteralPath $noniusHome)) {
+                Remove-Item -LiteralPath $noniusHome -Recurse -Force
             }
             Write-Step "$ok $(Get-Message Removed) $destination"
             $stage = $null
@@ -310,11 +310,11 @@ param(
             return
         }
 
-        $logDir = Join-Path $loomHome 'logs'
+        $logDir = Join-Path $noniusHome 'logs'
         [void][IO.Directory]::CreateDirectory($logDir)
         $logPath = Join-Path $logDir 'install.log'
         Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "[1/5] $ok $target"
-        $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('loom-install-' + [guid]::NewGuid())
+        $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('nonius-install-' + [guid]::NewGuid())
         [void][IO.Directory]::CreateDirectory($tempDir)
         if (-not $LocalRelease) {
             Add-Type -AssemblyName System.Net.Http
@@ -344,7 +344,7 @@ param(
             if ($answer) {
                 $Bin = [IO.Path]::GetFullPath($answer)
                 if ($Bin -match '[;\x00-\x1f]') { throw (Get-Message Unsafe) }
-                $destination = Join-Path $Bin 'loom.exe'
+                $destination = Join-Path $Bin 'nonius.exe'
             }
             if ($changePath) { $changePath = Read-YesNo (Get-Message Path) $true }
         }
@@ -368,11 +368,11 @@ param(
             Write-Step "[4/5] $ok $(Get-Message Verified)"
             $stage = 'install'
             [void][IO.Directory]::CreateDirectory($Bin)
-            $staged = Join-Path $Bin ('.loom-' + [guid]::NewGuid() + '.exe')
+            $staged = Join-Path $Bin ('.nonius-' + [guid]::NewGuid() + '.exe')
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $zip = [IO.Compression.ZipFile]::OpenRead($archive)
             try {
-                $entries = @($zip.Entries | Where-Object FullName -CEQ 'loom.exe')
+                $entries = @($zip.Entries | Where-Object FullName -CEQ 'nonius.exe')
                 if ($entries.Count -ne 1) { throw (Get-Message Archive) }
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $staged)
             } finally { $zip.Dispose() }
@@ -388,20 +388,20 @@ param(
             } catch { Write-Step "$warn $(Get-Message Manual) $Bin" }
         } else { Write-Step "$warn $(Get-Message Manual) $Bin" }
         Write-Step "[5/5] $ok $(Get-Message Installed) $destination ($validatedVersion)"
-        Write-Step "$(Get-Message Next) loom"
+        Write-Step "$(Get-Message Next) nonius"
         & $destination setup --help *> $null
         if ($LASTEXITCODE -eq 0) {
-            Write-Step '  loom setup'
+            Write-Step '  nonius setup'
             if ($runSetup -and $interactive -and -not $Options.Yes -and (Read-YesNo (Get-Message Setup) $true)) {
                 & $destination setup
                 if ($LASTEXITCODE -ne 0) { Write-Step "$warn $(Get-Message SetupFailed)" }
             }
         }
-        $docs = if ($env:LOOM_DOCS_URL) { $env:LOOM_DOCS_URL } else { $releaseDefault -replace '/releases$', '/blob/main/docs/INSTALL.md' }
+        $docs = if ($env:NONIUS_DOCS_URL) { $env:NONIUS_DOCS_URL } else { $releaseDefault -replace '/releases$', '/blob/main/docs/INSTALL.md' }
         Write-Step "  $docs"
         if ($interactive) {
-            if ($env:NO_COLOR) { Write-Host "`n  +-+-+  Loom`n  |-+-|`n  +-+-+" }
-            else { Write-Host "`n  +-+-+  Loom`n  |-+-|`n  +-+-+" -ForegroundColor Cyan }
+            if ($env:NO_COLOR) { Write-Host "`n  +-+-+  Nonius`n  |-+-|`n  +-+-+" }
+            else { Write-Host "`n  +-+-+  Nonius`n  |-+-|`n  +-+-+" -ForegroundColor Cyan }
         }
         $stage = $null
         $outcome = 'installed'

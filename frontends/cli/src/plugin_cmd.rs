@@ -1,10 +1,10 @@
 //! Install, list, and remove plugins and marketplace indexes.
 
 use clap::Subcommand;
-use loom_core::CoreBuilder;
-use loom_installer::marketplace;
-use loom_marketplace::MarketplaceIndex;
-use loom_protocol::{LoomError, Result};
+use nonius_core::CoreBuilder;
+use nonius_installer::marketplace;
+use nonius_marketplace::MarketplaceIndex;
+use nonius_protocol::{NoniusError, Result};
 use std::path::Path;
 
 /// Plugin commands.
@@ -20,7 +20,7 @@ pub enum PluginCommand {
     },
     /// List installed plugins.
     List,
-    /// Verify installed plugins against loom.lock.
+    /// Verify installed plugins against nonius.lock.
     Verify,
     /// Uninstall an installed plugin.
     Uninstall {
@@ -64,11 +64,11 @@ pub enum MarketplaceCommand {
 pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
     let home = builder
         .data_home()
-        .ok_or_else(|| LoomError::Config("data home not found; set LOOM_HOME".into()))?;
+        .ok_or_else(|| NoniusError::Config("data home not found; set NONIUS_HOME".into()))?;
 
     match command {
         PluginCommand::Install { spec, yes } => {
-            let plugin = loom_installer::install(&spec, home, yes)?;
+            let plugin = nonius_installer::install(&spec, home, yes)?;
             println!(
                 "Installed {} {} from {} ({})",
                 plugin.name,
@@ -78,7 +78,7 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
             );
         }
         PluginCommand::List => {
-            let plugins = loom_installer::installed(home)?;
+            let plugins = nonius_installer::installed(home)?;
             if plugins.is_empty() {
                 println!("No plugins installed.");
                 return Ok(());
@@ -96,7 +96,7 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
             }
         }
         PluginCommand::Verify => {
-            let statuses = loom_installer::verify::verify_installed(home)?;
+            let statuses = nonius_installer::verify::verify_installed(home)?;
             let mut ok = true;
             if statuses.is_empty() {
                 println!("No plugins installed.");
@@ -115,13 +115,13 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
                 );
             }
             if !ok {
-                return Err(LoomError::Config(
+                return Err(NoniusError::Config(
                     "one or more plugins failed verification".into(),
                 ));
             }
         }
         PluginCommand::Uninstall { name } => {
-            let removed = loom_installer::uninstall::uninstall(home, &name)?;
+            let removed = nonius_installer::uninstall::uninstall(home, &name)?;
             if removed {
                 println!("Uninstalled {name}.");
             } else {
@@ -133,7 +133,7 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
                 marketplace::index_path(home, &name)?;
                 if path.starts_with("https://") {
                     if !yes {
-                        return Err(LoomError::Config("review the pinned remote with plugin marketplace preview, then use --yes to add it".into()));
+                        return Err(NoniusError::Config("review the pinned remote with plugin marketplace preview, then use --yes to add it".into()));
                     }
                     let index = marketplace::preview(&path)?;
                     marketplace::save(home, &name, &index)?;
@@ -148,7 +148,7 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
                 let path = marketplace::index_path(home, &name)?;
                 if path.exists() {
                     std::fs::remove_file(&path).map_err(|source| {
-                        LoomError::Config(format!("could not remove {}: {source}", path.display()))
+                        NoniusError::Config(format!("could not remove {}: {source}", path.display()))
                     })?;
                     println!("Removed marketplace {name}.");
                 } else {
@@ -167,11 +167,11 @@ fn add_marketplace(home: &Path, name: &str, path: &Path) -> Result<()> {
         path.to_path_buf()
     };
     let text = std::fs::read_to_string(&path).map_err(|source| {
-        LoomError::Config(format!("could not read {}: {source}", path.display()))
+        NoniusError::Config(format!("could not read {}: {source}", path.display()))
     })?;
     let index = MarketplaceIndex::parse(&text)?;
     if index.name.is_empty() {
-        return Err(LoomError::Config("marketplace.json has no name".into()));
+        return Err(NoniusError::Config("marketplace.json has no name".into()));
     }
     let mut index = index;
     index.verified_origin = None;
@@ -205,7 +205,7 @@ fn list_marketplaces(home: &Path) -> Result<()> {
             return Ok(());
         }
         Err(source) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "could not read marketplace directory {}: {source}",
                 directory.display()
             )))
@@ -214,7 +214,7 @@ fn list_marketplaces(home: &Path) -> Result<()> {
     let mut found = false;
     for entry in entries {
         let entry = entry.map_err(|source| {
-            LoomError::Config(format!("could not read marketplace entry: {source}"))
+            NoniusError::Config(format!("could not read marketplace entry: {source}"))
         })?;
         let path = entry.path();
         if path.extension().and_then(|value| value.to_str()) != Some("json") {
@@ -241,11 +241,11 @@ mod tests {
 
     #[test]
     fn parses_plugin_commands() {
-        assert!(crate::Cli::try_parse_from(["loom", "plugin", "list"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["loom", "plugin", "install", "demo", "--yes"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["loom", "plugin", "uninstall", "demo"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "plugin", "list"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "plugin", "install", "demo", "--yes"]).is_ok());
+        assert!(crate::Cli::try_parse_from(["nonius", "plugin", "uninstall", "demo"]).is_ok());
         assert!(crate::Cli::try_parse_from([
-            "loom",
+            "nonius",
             "plugin",
             "marketplace",
             "add",

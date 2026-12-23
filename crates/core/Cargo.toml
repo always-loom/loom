@@ -1,5 +1,5 @@
 [package]
-name = "loom-core"
+name = "nonius-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,37 +10,37 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-loom-protocol = { workspace = true }
-loom-agent = { workspace = true }
-loom-config = { workspace = true }
-loom-auth = { workspace = true, features = ["device-oauth"] }
-loom-workspace = { workspace = true }
-loom-logging = { workspace = true }
-loom-security = { workspace = true }
-loom-clipboard = { workspace = true }
-loom-models = { workspace = true }
-loom-runtime = { workspace = true }
-loom-sandbox = { workspace = true }
-loom-permission = { workspace = true }
-loom-provider = { workspace = true }
-loom-tools = { workspace = true, features = ["web-tools"] }
-loom-mcp = { workspace = true }
-loom-skills = { workspace = true }
-loom-custom_tools = { workspace = true }
-loom-attachments = { workspace = true }
-loom-prompt = { workspace = true }
-loom-session = { workspace = true }
-loom-hooks = { workspace = true }
-loom-commands = { workspace = true }
-loom-plugin = { workspace = true }
-loom-marketplace = { workspace = true }
-loom-installer = { workspace = true }
-loom-checkpoint = { workspace = true }
-loom-memory = { workspace = true }
-loom-git = { workspace = true }
-loom-lsp = { workspace = true }
-loom-acp = { workspace = true }
-loom-platform = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-agent = { workspace = true }
+nonius-config = { workspace = true }
+nonius-auth = { workspace = true, features = ["device-oauth"] }
+nonius-workspace = { workspace = true }
+nonius-logging = { workspace = true }
+nonius-security = { workspace = true }
+nonius-clipboard = { workspace = true }
+nonius-models = { workspace = true }
+nonius-runtime = { workspace = true }
+nonius-sandbox = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-provider = { workspace = true }
+nonius-tools = { workspace = true, features = ["web-tools"] }
+nonius-mcp = { workspace = true }
+nonius-skills = { workspace = true }
+nonius-custom_tools = { workspace = true }
+nonius-attachments = { workspace = true }
+nonius-prompt = { workspace = true }
+nonius-session = { workspace = true }
+nonius-hooks = { workspace = true }
+nonius-commands = { workspace = true }
+nonius-plugin = { workspace = true }
+nonius-marketplace = { workspace = true }
+nonius-installer = { workspace = true }
+nonius-checkpoint = { workspace = true }
+nonius-memory = { workspace = true }
+nonius-git = { workspace = true }
+nonius-lsp = { workspace = true }
+nonius-acp = { workspace = true }
+nonius-platform = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 crossterm = { workspace = true }
 serde_json = { workspace = true }
@@ -48,4 +48,4 @@ url = { workspace = true }
 tracing = "0.1"
 
 [dev-dependencies]
-loom-plugin = { workspace = true }
+nonius-plugin = { workspace = true }

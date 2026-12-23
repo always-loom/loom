@@ -3,7 +3,7 @@
 use crate::{LlmProvider, ProviderCapabilities, ProviderStream};
 use async_trait::async_trait;
 use futures_util::stream;
-use loom_protocol::{ChatRequest, LoomError, Result, StreamEvent};
+use nonius_protocol::{ChatRequest, NoniusError, Result, StreamEvent};
 use std::{collections::VecDeque, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
@@ -27,14 +27,14 @@ impl MockProvider {
         self.push_script(Ok(events))
     }
 
-    pub fn push_error(&self, error: LoomError) -> Result<()> {
+    pub fn push_error(&self, error: NoniusError) -> Result<()> {
         self.push_script(Err(error))
     }
 
     fn push_script(&self, response: Result<Vec<StreamEvent>>) -> Result<()> {
         self.script
             .lock()
-            .map_err(|_| LoomError::Internal("mock response queue lock is poisoned".into()))?
+            .map_err(|_| NoniusError::Internal("mock response queue lock is poisoned".into()))?
             .push_back(response);
         Ok(())
     }
@@ -61,14 +61,14 @@ impl LlmProvider for MockProvider {
         cancel: CancellationToken,
     ) -> Result<ProviderStream> {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let response = self
             .script
             .lock()
-            .map_err(|_| LoomError::Internal("mock response queue lock is poisoned".into()))?
+            .map_err(|_| NoniusError::Internal("mock response queue lock is poisoned".into()))?
             .pop_front()
-            .ok_or_else(|| LoomError::Provider("skrip mock habis".into()))??;
+            .ok_or_else(|| NoniusError::Provider("skrip mock habis".into()))??;
         Ok(Box::pin(stream::unfold(
             (VecDeque::from(response), cancel, false),
             |(mut events, cancel, finished)| async move {
@@ -76,7 +76,7 @@ impl LlmProvider for MockProvider {
                     return None;
                 }
                 if cancel.is_cancelled() {
-                    return Some((Err(LoomError::Cancelled), (events, cancel, true)));
+                    return Some((Err(NoniusError::Cancelled), (events, cancel, true)));
                 }
                 events
                     .pop_front()
@@ -126,7 +126,7 @@ mod tests {
         let provider = MockProvider::new();
         assert!(matches!(
             provider.stream(request(), CancellationToken::new()).await,
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
 
         provider
@@ -136,7 +136,7 @@ mod tests {
         let mut stream = provider.stream(request(), cancel.clone()).await.unwrap();
         assert!(matches!(stream.next().await, Some(Ok(_))));
         cancel.cancel();
-        assert_eq!(stream.next().await, Some(Err(LoomError::Cancelled)));
+        assert_eq!(stream.next().await, Some(Err(NoniusError::Cancelled)));
         assert!(stream.next().await.is_none());
     }
 
@@ -144,11 +144,11 @@ mod tests {
     async fn reports_scripted_provider_errors() {
         let provider = MockProvider::new();
         provider
-            .push_error(LoomError::Provider("fixture error".into()))
+            .push_error(NoniusError::Provider("fixture error".into()))
             .unwrap();
         assert!(matches!(
             provider.stream(request(), CancellationToken::new()).await,
-            Err(LoomError::Provider(message)) if message == "fixture error"
+            Err(NoniusError::Provider(message)) if message == "fixture error"
         ));
     }
 }

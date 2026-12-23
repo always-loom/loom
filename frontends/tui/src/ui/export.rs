@@ -236,7 +236,7 @@ mod tests {
             ["AIza", "SyFakeKey", "1234567890"].concat(),
             ["ghp_", "FakeToken", "1234567890"].concat(),
             ["Bearer ", "eyJhbGciOi", "FakeJwtToken"].concat(),
-            ["postgres://", "admin:supersecret", "@localhost:5432/loom"].concat(),
+            ["postgres://", "admin:supersecret", "@localhost:5432/nonius"].concat(),
         ]
     }
 
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_outside_workspace() {
-        let workspace = Path::new("/tmp/loom-workspace");
+        let workspace = Path::new("/tmp/nonius-workspace");
 
         assert!(validate_export_path("../outside.md", workspace).is_err());
         assert!(validate_export_path("sub/../../outside.json", workspace).is_err());
@@ -306,7 +306,7 @@ mod tests {
             workspace.join("exports/chat.md")
         );
         assert_eq!(
-            validate_export_path("/tmp/loom-workspace/chat.json", workspace)
+            validate_export_path("/tmp/nonius-workspace/chat.json", workspace)
                 .expect("valid absolute inside workspace"),
             workspace.join("chat.json")
         );

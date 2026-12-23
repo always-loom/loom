@@ -1,33 +1,33 @@
 # Konfigurasi
 
-Loom memuat konfigurasi global dari `~/.loom/config.toml`, konfigurasi proyek dari
-`./loom.toml`, dan environment proyek dari `./.env`. `LOOM_HOME` dapat mengganti direktori
+Nonius memuat konfigurasi global dari `~/.nonius/config.toml`, konfigurasi proyek dari
+`./nonius.toml`, dan environment proyek dari `./.env`. `NONIUS_HOME` dapat mengganti direktori
 global di semua OS.
 
-Jalankan `loom setup` untuk memilih preset provider (OpenAI, Anthropic, Google Gemini, Ollama,
+Jalankan `nonius setup` untuk memilih preset provider (OpenAI, Anthropic, Google Gemini, Ollama,
 endpoint Custom kompatibel OpenAI, atau `custom-anthropic` untuk proxy kompatibel Anthropic),
 memasukkan endpoint kustom bila perlu dan API key (kecuali Ollama), lalu memilih model dari
-daftar yang terdeteksi otomatis. Wizard menulis `~/.loom/config.toml` beserta pengaturan opsional sebagai komentar. Jalankan
-`loom setup --model <id>` untuk membuat `loom.toml` Ollama di proyek tanpa prompt.
+daftar yang terdeteksi otomatis. Wizard menulis `~/.nonius/config.toml` beserta pengaturan opsional sebagai komentar. Jalankan
+`nonius setup --model <id>` untuk membuat `nonius.toml` Ollama di proyek tanpa prompt.
 
-Gunakan `loom provider` untuk mengelola provider pada konfigurasi yang sudah ada:
+Gunakan `nonius provider` untuk mengelola provider pada konfigurasi yang sudah ada:
 
-- `loom provider add` (interaktif atau non-interaktif dengan `--provider`, `--endpoint`, `--id`,
+- `nonius provider add` (interaktif atau non-interaktif dengan `--provider`, `--endpoint`, `--id`,
   `--model`, `--key-stdin`, `--key-env`):
   ```bash
-  loom provider add --provider custom --endpoint https://router.example/v1 --key-stdin --model <id>
+  nonius provider add --provider custom --endpoint https://router.example/v1 --key-stdin --model <id>
   ```
-- `loom provider list`: daftar provider tersimpan beserta endpoint dan sumber autentikasi.
-- `loom provider test <id>`: cek konektivitas dan autentikasi ke endpoint daftar model provider.
-- `loom provider remove <id>`: hapus provider beserta model miliknya.
+- `nonius provider list`: daftar provider tersimpan beserta endpoint dan sumber autentikasi.
+- `nonius provider test <id>`: cek konektivitas dan autentikasi ke endpoint daftar model provider.
+- `nonius provider remove <id>`: hapus provider beserta model miliknya.
 
-Gunakan `loom model` untuk mengelola model yang terdaftar:
+Gunakan `nonius model` untuk mengelola model yang terdaftar:
 
-- `loom model list`: daftar model tersimpan beserta penanda `*` pada model aktif.
-- `loom model default <id>`: tetapkan `default_model` di konfigurasi.
-- `loom model remove <id>`: hapus entri model dari konfigurasi.
+- `nonius model list`: daftar model tersimpan beserta penanda `*` pada model aktif.
+- `nonius model default <id>`: tetapkan `default_model` di konfigurasi.
+- `nonius model remove <id>`: hapus entri model dari konfigurasi.
 
-Gunakan `loom config --schema` untuk mencetak JSON Schema Draft-07 (`config.toml` / `loom.toml`)
+Gunakan `nonius config --schema` untuk mencetak JSON Schema Draft-07 (`config.toml` / `nonius.toml`)
 untuk autocomplete dan validasi editor.
 
 Endpoint daftar model per protokol:
@@ -50,8 +50,8 @@ Aturan normalisasi base URL dan model:
   ditentukan lewat `--id`; konflik endpoint berbeda pada ID yang sama ditolak.
 - Key disimpan di OS keyring secara default atau memakai `api_key_env` bila memilih env; key
   tidak pernah ditulis ke TOML, dan `--key-env` menghapus `api_key_keyring`.
-- Perintah gagal sebelum menulis bila model/provider bertabrakan atau `LOOM_PROVIDER`/profil
-  memaku provider lain; `LOOM_MODEL`/`default_model` proyek yang menunjuk model lain memberi
+- Perintah gagal sebelum menulis bila model/provider bertabrakan atau `NONIUS_PROVIDER`/profil
+  memaku provider lain; `NONIUS_MODEL`/`default_model` proyek yang menunjuk model lain memberi
   peringatan.
 
 Setup membuat `.env.example` di proyek jika berkas itu belum ada. Salin ke `.env`
@@ -62,27 +62,27 @@ kredensial OS bila tersedia. Kamu bisa menyimpan key baru di penyimpanan kredens
 OS atau menekan Enter untuk mengisi key nanti. Provider cloud yang memerlukan key
 baru bisa dipakai setelah key tersedia.
 
-`loom resume` menampilkan sesi tersimpan di
-workspace dan `loom resume <id>` membukanya di REPL. `loom update` memasang versi
+`nonius resume` menampilkan sesi tersimpan di
+workspace dan `nonius resume <id>` membukanya di REPL. `nonius update` memasang versi
 rilis stabil terbaru setelah memverifikasi checksum dan menampilkan tautan catatan rilis.
 
 ## Presedensi
 
 Nilai digabung bertingkat dengan urutan dari prioritas rendah ke tinggi:
 
-1. `~/.loom/config.toml`
-2. `./loom.toml`
+1. `~/.nonius/config.toml`
+2. `./nonius.toml`
 3. `./.env`
 4. environment proses
 
 Untuk konfigurasi TOML, tabel digabung secara rekursif; nilai atau tabel model/provider yang
 didefinisikan proyek mengganti nilai global dengan nama yang sama. Environment proses
-mengalahkan nilai `.env`. Variabel `LOOM_PROFILE`, `LOOM_MODEL`, dan `LOOM_PROVIDER` memilih
+mengalahkan nilai `.env`. Variabel `NONIUS_PROFILE`, `NONIUS_MODEL`, dan `NONIUS_PROVIDER` memilih
 profil/model/provider aktif. `.env` dibaca tanpa mengubah environment proses.
 
-`loom.toml` proyek digabung otomatis dengan konfigurasi global. Tool tetap memakai permission
-dan sandbox Loom; MCP meminta approval saat dijalankan. Tinjau konfigurasi proyek sebelum
-menjalankan Loom di repo yang tidak dikenal.
+`nonius.toml` proyek digabung otomatis dengan konfigurasi global. Tool tetap memakai permission
+dan sandbox Nonius; MCP meminta approval saat dijalankan. Tinjau konfigurasi proyek sebelum
+menjalankan Nonius di repo yang tidak dikenal.
 
 ## Contoh
 
@@ -113,7 +113,7 @@ model = "claude-sonnet"
 ```
 
 Harga dinyatakan dalam USD per satu juta token. Nilai harga boleh dihilangkan jika tidak
-diketahui; Loom tidak mengisi harga model secara otomatis. API key tidak ditulis di TOML:
+diketahui; Nonius tidak mengisi harga model secara otomatis. API key tidak ditulis di TOML:
 `api_key_env` menunjuk ke nama variabel yang nilainya diambil dari `.env` atau environment
 proses. Debug konfigurasi meredaksi nilainya.
 
@@ -130,9 +130,9 @@ default konservatif, dan keduanya harus lebih besar dari nol dengan `max_output`
 
 ### Pemilihan model dan provider
 
-Loom memilih adapter berdasarkan `provider` pada entri model. `LOOM_MODEL` yang memilih model
+Nonius memilih adapter berdasarkan `provider` pada entri model. `NONIUS_MODEL` yang memilih model
 berbeda dari pilihan profil atau `default_model` memakai provider dari model tersebut.
-`LOOM_PROVIDER` tetap berlaku sebagai pilihan eksplisit dan harus cocok dengan entri model.
+`NONIUS_PROVIDER` tetap berlaku sebagai pilihan eksplisit dan harus cocok dengan entri model.
 
 TUI `/model` memakai provider dari model yang dipilih untuk sesi aktif, dan `/resume` memakai
 model yang tercatat di sesi. Untuk ID versi yang belum terdaftar secara eksplisit, router mencari
@@ -153,12 +153,12 @@ fallback_models = ["claude-backup", "local-backup"]
 ```
 
 Setiap ID harus unik dalam daftar dan merujuk ke entri model lain. Konfigurasi bawaan memakai
-daftar kosong. Untuk model yang memiliki daftar cadangan, Loom dapat berpindah setelah retry
+daftar kosong. Untuk model yang memiliki daftar cadangan, Nonius dapat berpindah setelah retry
 adapter habis atau stream terputus sebelum event pertama. Fallback berlaku untuk kegagalan
 jaringan dan status HTTP yang dapat diulang, termasuk 429 dan 503. Pembatalan, penolakan
 pemeriksaan outbound, dan error permanen seperti 401 langsung menghentikan percobaan.
 
-Loom melewati cadangan dengan adapter yang tidak tersedia, kapabilitas yang belum mencukupi,
+Nonius melewati cadangan dengan adapter yang tidak tersedia, kapabilitas yang belum mencukupi,
 atau estimasi konteks yang terlalu kecil. Riwayat, tool, serta lampiran yang disetujui ikut
 terkirim ke provider cadangan. Batas token keluaran disesuaikan dengan kemampuan model cadangan
 dan ruang konteks yang diperkirakan. Daftar cadangan milik model cadangan tidak diikuti.
@@ -170,7 +170,7 @@ token memakai ID model yang mengirim stream.
 ### Prompt caching
 
 Tetapkan `prompt_cache = true` di entri provider untuk mengaktifkan dukungan cache pada
-semua model yang memakai adapter tersebut, termasuk saat fallback. Nilai bawaan Loom adalah
+semua model yang memakai adapter tersebut, termasuk saat fallback. Nilai bawaan Nonius adalah
 `false`.
 
 ```toml
@@ -183,7 +183,7 @@ api_key_env = "OPENAI_API_KEY"
 prompt_cache = true
 ```
 
-Untuk Anthropic Messages, Loom meminta caching otomatis dengan `cache_control` bertipe
+Untuk Anthropic Messages, Nonius meminta caching otomatis dengan `cache_control` bertipe
 `ephemeral`. Provider menentukan prefiks yang dapat disimpan dan dipakai ulang. Jika memakai
 endpoint Anthropic kustom, pastikan endpoint mendukung `cache_control` pada level request.
 [Dokumentasi Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
@@ -195,14 +195,14 @@ perlu mendukung `stream_options.include_usage`.
 [Dokumentasi cache OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching)
 [Dokumentasi streaming OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)
 
-Cache dikelola oleh provider. Loom mencatat statistiknya di usage sesi, menampilkannya di TUI
+Cache dikelola oleh provider. Nonius mencatat statistiknya di usage sesi, menampilkannya di TUI
 saat dilaporkan, dan menyertakan `cache_read_tokens` serta `cache_write_tokens` di event
 `usage` pada keluaran JSON. Harga cache memakai `cache_read_usd_per_mtok` dan
 `cache_write_usd_per_mtok` per model jika tersedia, dengan harga input biasa sebagai nilai
 pengganti.
 
 Berkas tanpa `version` dimigrasikan dari versi 0 ke versi 1 saat dimuat. Versi yang lebih baru
-ditolak dengan pesan untuk memperbarui Loom. Berkas yang tidak ada dianggap opsional; TOML
+ditolak dengan pesan untuk memperbarui Nonius. Berkas yang tidak ada dianggap opsional; TOML
 yang rusak, versi tidak valid, profil/model yang tidak ditemukan, dan nilai yang tidak valid
 dilaporkan sebagai error konfigurasi.
 
@@ -222,10 +222,10 @@ bebas dipilih.
 
 | Provider | API key | Pilihan eksplisit |
 | --- | --- | --- |
-| Brave Search | `BRAVE_SEARCH_API_KEY` | `LOOM_WEB_SEARCH_PROVIDER=brave` |
-| Firecrawl Search | `FIRECRAWL_API_KEY` | `LOOM_WEB_SEARCH_PROVIDER=firecrawl` |
+| Brave Search | `BRAVE_SEARCH_API_KEY` | `NONIUS_WEB_SEARCH_PROVIDER=brave` |
+| Firecrawl Search | `FIRECRAWL_API_KEY` | `NONIUS_WEB_SEARCH_PROVIDER=firecrawl` |
 
-Jika pilihan provider kosong, Loom memilih Brave saat key Brave tersedia dan
+Jika pilihan provider kosong, Nonius memilih Brave saat key Brave tersedia dan
 memilih Firecrawl saat hanya key Firecrawl yang tersedia. Tool absen jika kedua
 key kosong. Pilihan eksplisit memerlukan key provider tersebut. Setiap kueri
 dikirim hanya ke provider terpilih. [Dokumentasi Firecrawl Search](https://docs.firecrawl.dev/api-reference/endpoint/search)
@@ -253,11 +253,11 @@ enabled = false
 ```
 
 `sandbox.policy` berlaku untuk tool `shell`, hook, dan server MCP stdio (subprocess). Server MCP
-HTTP berjalan sebagai client di dalam proses Loom, sehingga sandbox OS tidak membungkusnya.
+HTTP berjalan sebagai client di dalam proses Nonius, sehingga sandbox OS tidak membungkusnya.
 Setiap pemanggilan tool HTTP memerlukan approval jaringan satu kali; izin sesi tidak berlaku.
 Default `workspace-write`; `read-only`
 menolak penulisan dan jaringan, sedangkan `full` menonaktifkan sandbox OS secara sengaja (tampil
-sebagai peringatan di `loom doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
+sebagai peringatan di `nonius doctor`). Pada Linux Landlock membatasi filesystem serta TCP/UDP;
 `workspace-write` **menolak jaringan**, sehingga `npx -y ...` yang mengunduh paket hanya berhasil
 dengan `policy = "full"` atau setelah paket tersedia lokal. macOS memakai Seatbelt. Windows
 memakai AppContainer tanpa kapabilitas jaringan dan tetap memerlukan approval shell.
@@ -270,14 +270,14 @@ subprocess stdio, atau `url` untuk server remote Streamable HTTP (+ `headers` st
 konfigurasi dimuat dan tidak bisa ditulis langsung di TOML. Query string pada `url` tidak pernah
 ditampilkan utuh, dan nilai header/token tidak pernah dicetak. Header `Accept`, `Mcp-Session-Id`,
 `Mcp-Protocol-Version`, `Last-Event-Id`, nama yang hanya berbeda kapitalisasi, serta kombinasi
-header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang membawa token/header memunculkan Warning di `loom doctor` (bukan error load).
+header `Authorization` dengan `bearer_token_env` ditolak. `http://` ke host non-loopback yang membawa token/header memunculkan Warning di `nonius doctor` (bukan error load).
 
 ### Tes koneksi dan OAuth
 
 ```text
-loom mcp test <server> [--yes]
-loom mcp login <server>
-loom mcp logout <server>
+nonius mcp test <server> [--yes]
+nonius mcp login <server>
+nonius mcp logout <server>
 ```
 
 `test` menghubungi satu server, menjalankan handshake, dan meminta daftar tool. Perintah
@@ -288,8 +288,8 @@ menampilkan metode autentikasi atau transport yang dipakai lalu menutup koneksi 
 mendengarkan di loopback selama lima menit. Untuk client publik yang terdaftar, pakai
 `oauth_client_id` dan, bila pendaftaran membutuhkan port tetap, `oauth_callback_port`.
 Daftarkan URL callback seperti `http://127.0.0.1:41237/callback` jika portnya 41237.
-Loom menyimpan token client terdaftar di keyring OS. Konfigurasi DCR menyimpan token di
-file privat dalam `<LOOM_HOME>/mcp-oauth/`.
+Nonius menyimpan token client terdaftar di keyring OS. Konfigurasi DCR menyimpan token di
+file privat dalam `<NONIUS_HOME>/mcp-oauth/`.
 [Registrasi client MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)
 
 OAuth membutuhkan URL HTTPS atau HTTP loopback. Kombinasi dengan `bearer_token_env`
@@ -299,10 +299,10 @@ kredensial. Pada Linux, keyring OS memerlukan layanan Secret Service yang aktif.
 
 ### Skills
 
-Skill ditulis sebagai `SKILL.md` di `~/.loom/skills/<nama>/SKILL.md` atau
-`./.loom/skills/<nama>/SKILL.md`; skill proyek menimpa skill global dengan nama sama. Hanya
+Skill ditulis sebagai `SKILL.md` di `~/.nonius/skills/<nama>/SKILL.md` atau
+`./.nonius/skills/<nama>/SKILL.md`; skill proyek menimpa skill global dengan nama sama. Hanya
 `name` dan `description` (opsional `disable-model-invocation`) masuk prompt; isi dimuat saat
-relevan lewat tool `skill` atau `loom skills load <nama>`.
+relevan lewat tool `skill` atau `nonius skills load <nama>`.
 
 ```
 ---
@@ -313,11 +313,11 @@ description: Kapan skill ini dipakai.
 Instruksi skill...
 ```
 
-Dengan `disable-model-invocation: true`, skill tetap terlihat di `loom skills list` tetapi tidak
+Dengan `disable-model-invocation: true`, skill tetap terlihat di `nonius skills list` tetapi tidak
 masuk prompt model dan tidak bisa dimuat lewat tool `skill`; gunakan untuk manual-only. Skill yang
 rusak (frontmatter tidak valid, body kosong, field unknown) dilewati dengan warning di
-`loom skills list` dan tidak menggagalkan sesi. Isi skill adalah instruksi dari filesystem, bukan kode
-yang dijalankan Loom; skill dari repo pihak ketiga tetap perlu ditinjau.
+`nonius skills list` dan tidak menggagalkan sesi. Isi skill adalah instruksi dari filesystem, bukan kode
+yang dijalankan Nonius; skill dari repo pihak ketiga tetap perlu ditinjau.
 
 Field lain pada `[mcp.servers.<nama>]`: `enabled` (default `true`), `command` (wajib untuk stdio),
 `args`, `env`, dan `cwd`. Nama server tidak boleh kosong atau mengandung karakter kontrol; nama
@@ -327,17 +327,17 @@ pemisah diselesaikan terhadap akar workspace. `cwd` relatif juga diselesaikan te
 workspace dan harus ada; default-nya akar workspace. `env` ditambahkan ke environment yang
 diwarisi proses.
 
-Server MCP **tidak** dijalankan saat Loom start. Pada mode Build, server aktif dijalankan saat
+Server MCP **tidak** dijalankan saat Nonius start. Pada mode Build, server aktif dijalankan saat
 turn pertama membutuhkannya dan setiap server meminta approval sekali dengan ringkasan command,
 args, cwd, backend sandbox, dan nama kunci `env` (bukan nilainya). Penolakan atau kegagalan start
-tidak dicoba ulang selama proses Loom hidup; bila server berhenti, tool-nya ditarik dan statusnya
+tidak dicoba ulang selama proses Nonius hidup; bila server berhenti, tool-nya ditarik dan statusnya
 menjadi gagal tanpa auto-restart. Mode Plan tidak pernah menjalankan server. Hasil tool MCP
 diperlakukan sebagai data eksternal yang tidak tepercaya dan dipotong ke `max_output_bytes`.
 
 ## Custom tools dari konfigurasi
 
-Definisi tool lokal ditulis sebagai tabel `[[tools]]` di `loom.toml` proyek atau
-`~/.loom/config.toml`:
+Definisi tool lokal ditulis sebagai tabel `[[tools]]` di `nonius.toml` proyek atau
+`~/.nonius/config.toml`:
 
 ```toml
 [[tools]]
@@ -372,15 +372,15 @@ load agar skema tidak lolos tanpa validasi. Skema atau placeholder yang tidak ko
 ditolak saat load. Definisi global dan proyek digabung seperti konfigurasi lain; array `[[tools]]`
 diganti (bukan digabung) saat proyek mendefinisikan tool.
 
-Tool custom muncul di prompt mode Build seperti tool bawaan, tersedia untuk `loom tools list`, dan
-tidak butuh plugin atau jaringan. `loom tools list` menampilkan nama, deskripsi, dan schema semua
-tool registry tanpa memulai model atau sesi. Tool custom tidak menggagalkan `loom doctor`; pemeriksaan
+Tool custom muncul di prompt mode Build seperti tool bawaan, tersedia untuk `nonius tools list`, dan
+tidak butuh plugin atau jaringan. `nonius tools list` menampilkan nama, deskripsi, dan schema semua
+tool registry tanpa memulai model atau sesi. Tool custom tidak menggagalkan `nonius doctor`; pemeriksaan
 eksekusi command dioptimalkan nanti.
 
 ## Hooks
 
-Definisi hook ditulis sebagai array tabel `[[hooks]]` di `loom.toml` proyek atau
-`~/.loom/config.toml`:
+Definisi hook ditulis sebagai array tabel `[[hooks]]` di `nonius.toml` proyek atau
+`~/.nonius/config.toml`:
 
 | Field | Default | Isi |
 |---|---|---|
@@ -408,7 +408,7 @@ timeout_ms = 5000
 
 ## Custom commands dari berkas Markdown
 
-Command kustom berada di `~/.loom/commands/<nama>.md` dan `./.loom/commands/<nama>.md`;
+Command kustom berada di `~/.nonius/commands/<nama>.md` dan `./.nonius/commands/<nama>.md`;
 command proyek menimpa global dengan nama sama. Berkas memakai frontmatter
 `description` dan opsional `argument-hint`; isi di bawah frontmatter adalah prompt yang
 diekspansi sebelum dikirim ke model:
@@ -425,30 +425,30 @@ Review $ARGUMENTS untuk blocker rilis.
 Ekspansi mendukung `$ARGUMENTS`/`${ARGUMENTS}` (semua argumen), `$1`–`$9` (argumen ke-n,
 kosong bila kurang), dan `$0` hanya sebagai literal. Command yang butuh argumen dan dipanggil
 tanpa argumen menghasilkan error jelas. Jalankan dengan `/nama argumen`; daftar/isi command
-tanpa model: `loom commands list` dan `loom commands load <nama>`. Command tetap masuk ke
+tanpa model: `nonius commands list` dan `nonius commands load <nama>`. Command tetap masuk ke
 `resolve_input`, jadi TUI dan REPL sama; command yang tidak dikenali menampilkan daftar command
 kustom yang tersedia.
 
 ## Plugin dan marketplace
 
 Lihat `docs/EXTENSIONS.md` untuk manifest lengkap. Ringkasnya: plugin disimpan di
-`~/.loom/plugins/<nama>` dengan lock di `~/.loom/loom.lock`; indeks marketplace disimpan di
-`~/.loom/marketplaces/<name>.json`. Core memuat plugin otomatis saat startup dan menggabungkan
+`~/.nonius/plugins/<nama>` dengan lock di `~/.nonius/nonius.lock`; indeks marketplace disimpan di
+`~/.nonius/marketplaces/<name>.json`. Core memuat plugin otomatis saat startup dan menggabungkan
 skill, command, server MCP, serta hook-nya. Sumber remote (git/npx) memerlukan `--yes`;
 path lokal tidak. `npx` membutuhkan Node/npm dan `tar`; git memerlukan Git di `PATH`.
 
 ## Perintah CLI
 
-- `loom config` menampilkan pilihan aktif, model/provider terdaftar, lokasi berkas konfigurasi, dan daftar tool custom.
-- `loom auth` melaporkan ketersediaan kredensial tanpa menampilkan nilainya. Subperintah
+- `nonius config` menampilkan pilihan aktif, model/provider terdaftar, lokasi berkas konfigurasi, dan daftar tool custom.
+- `nonius auth` melaporkan ketersediaan kredensial tanpa menampilkan nilainya. Subperintah
   `store`, `login`, dan `remove` mengelola entri keyring OS.
-- `loom doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
-- `loom exec "tugas"` dan `loom-exec "tugas"` menjalankan satu turn. Gunakan
-  `loom exec --stdin --output-format stream-json < tugas.txt` untuk prompt multiline UTF-8
+- `nonius doctor` memeriksa konfigurasi, direktori data, pola secret umum, dan batas sandbox platform.
+- `nonius exec "tugas"` dan `nonius-exec "tugas"` menjalankan satu turn. Gunakan
+  `nonius exec --stdin --output-format stream-json < tugas.txt` untuk prompt multiline UTF-8
   dengan batas 1 MiB. Keluaran bisa berupa teks, `json`, atau `stream-json`.
   Saat stdin berasal dari pipe atau file, permintaan persetujuan tool ditolak otomatis.
-- `loom memory list` menampilkan ID dan isi catatan workspace aktif, dari yang terbaru.
-  `loom memory forget <id>` menghapus catatan dari memori. Salinan yang sudah tersimpan dalam
+- `nonius memory list` menampilkan ID dan isi catatan workspace aktif, dari yang terbaru.
+  `nonius memory forget <id>` menghapus catatan dari memori. Salinan yang sudah tersimpan dalam
   riwayat sesi mengikuti aturan penyimpanan sesi.
 
 Untuk menyimpan catatan, minta agent mengingat fakta atau preferensi proyek. Tool `memory`
@@ -456,7 +456,7 @@ menampilkan isi catatan saat meminta persetujuan, termasuk ketika sandbox memaka
 Di TUI, gunakan panah atas atau bawah bila isi dialog melebihi tinggi layar.
 Nama `memory` dicadangkan untuk tool bawaan ketika memori tersedia.
 Sandbox `read-only` menolak penyimpanan oleh agent. Memori dibuat saat catatan pertama disimpan di
-`<LOOM_HOME>/memory.sqlite3` dan dikelompokkan berdasarkan path kanonik workspace. Satu workspace
+`<NONIUS_HOME>/memory.sqlite3` dan dikelompokkan berdasarkan path kanonik workspace. Satu workspace
 menyimpan sampai 64 catatan, masing-masing satu baris dengan maksimal 512 byte UTF-8. Catatan yang
 sama memakai ID yang sudah ada. Setiap turn sesi utama dapat memakai delapan catatan terbaru
 sebagai konteks untuk model yang sedang aktif. Simpan informasi yang memang boleh dikirim ke model.
@@ -469,22 +469,22 @@ audit_log = true
 max_session_cost_usd = 1.00
 ```
 
-**Deteksi secret.** Loom memeriksa pesan, argumen dan hasil tool, skema tool, serta metadata
+**Deteksi secret.** Nonius memeriksa pesan, argumen dan hasil tool, skema tool, serta metadata
 dan teks mentah yang terlihat dalam lampiran sebelum request dikirim ke provider. Pemindai
 mencocokkan pola kredensial umum serta nilai API key provider dan bearer token MCP dari
 konfigurasi sepanjang minimal delapan byte. Input pengguna yang terdeteksi ditolak sebelum
 ditulis ke sesi. Hasil tool yang terdeteksi bisa tetap ada di riwayat lokal. Deteksi lampiran
 menggunakan byte yang tersedia, dengan cakupan terbatas untuk gambar dan dokumen terkompresi.
 
-**Audit log.** Default `audit_log = true` menulis JSON Lines ke `<LOOM_HOME>/audit.jsonl`.
+**Audit log.** Default `audit_log = true` menulis JSON Lines ke `<NONIUS_HOME>/audit.jsonl`.
 Setiap tool call agent memiliki ID audit lokal, ID sesi dan turn, nama tool terdaftar, waktu,
 serta hasil seperti `started`, `succeeded`, `blocked`, `failed`, atau `cancelled`.
 Payload yang disimpan terbatas pada metadata tersebut. Jika catatan awal gagal ditulis,
-eksekusi tool diblokir. Jika penulisan hasil gagal setelah tool berjalan, Loom melaporkan error
+eksekusi tool diblokir. Jika penulisan hasil gagal setelah tool berjalan, Nonius melaporkan error
 pada turn tersebut.
 
 **Batas biaya.** `max_session_cost_usd` opsional dan menerima angka positif yang finite.
-Loom mencadangkan perkiraan biaya sebelum request dikirim, termasuk untuk compaction dan setiap
+Nonius mencadangkan perkiraan biaya sebelum request dikirim, termasuk untuk compaction dan setiap
 perpindahan ke model cadangan. Model harus memiliki harga input serta output di konfigurasi.
 Sesi induk dan subagent berbagi anggaran. Cadangan disimpan di SQLite bersama catatan sesi,
 sehingga pemeriksaan tetap berlaku setelah resume dan pada request paralel.

@@ -19,7 +19,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 12. **Lint `unused_dependencies` dimatikan di workspace** karena stub sengaja sudah memasang dependensi lapisan.
 13. **Versi dependensi longgar + `Cargo.lock` di-commit.** Pin `=` hanya sempat dipakai saat lingkungan awal
     memakai Rust 1.75; sudah dihapus setelah diverifikasi dengan Rust 1.100.1.
-14. **Satu direktori data `~/.loom` di semua OS** (override `LOOM_HOME`; Windows `%USERPROFILE%\.loom`). Alasan: sederhana
+14. **Satu direktori data `~/.nonius` di semua OS** (override `NONIUS_HOME`; Windows `%USERPROFILE%\.nonius`). Alasan: sederhana
     dan konsisten di dokumentasi. Alternatif ditolak: XDG / `~/Library/Application Support` / `%APPDATA%` (lebih sesuai
     konvensi OS tetapi menambah cabang kode dan kebingungan dokumentasi). Bisa diubah bila pemilik menginginkannya.
 15. **Crate `platform` untuk kode spesifik OS yang bisa diuji di Linux**: fungsi murni dengan `Os`/`PathStyle`/`ShellKind`/env/jam
@@ -38,7 +38,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     pembukaan request sampai respons HTTP diterima. Setelah delta mulai dikirim, error diteruskan tanpa membuka ulang stream
     agar output parsial tidak terduplikasi. Parser SSE membatasi ukuran baris dan event.
 22. **5 Des 2026 — Provider HTTP memakai reqwest dengan rustls.** `aws-lc-sys` memerlukan toolchain C untuk target asing, sehingga
-    `loom-provider` dikecualikan dari cross-check cepat; build dan tes provider tetap dicakup oleh CI native per OS.
+    `nonius-provider` dikecualikan dari cross-check cepat; build dan tes provider tetap dicakup oleh CI native per OS.
 23. **5 Des 2026 — Konfigurasi menggabungkan global → proyek → `.env` → environment proses tanpa memutasi environment proses.**
     Ini mempertahankan prioritas environment yang mudah diprediksi sekaligus membuat pemuatan deterministik untuk tes. API key
     hanya dirujuk lewat nama variabel `api_key_env`, dan tampilan Debug meredaksi nilai; alternatif menulis secret langsung di
@@ -48,13 +48,13 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     menjaga batas arsitektur. Konfigurasi versi lebih baru ditolak agar tidak diam-diam kehilangan opsi.
 25. **5 Des 2026 — Shell tool terkunci kecuali pemanggil memberikan izin eksplisit; pembatalan/timeout menghentikan process group
     atau Windows Job Object melalui `command-group`.** Batas izin terlihat pada kontrak tool; sandbox OS diterapkan oleh
-    `loom-sandbox`, sementara peminta approval runtime dihubungkan oleh agent loop.
+    `nonius-sandbox`, sementara peminta approval runtime dihubungkan oleh agent loop.
 26. **5 Des 2026 — Permission manager bergantung pada `protocol::Approval`, bukan `runtime`; approval sekali pakai dikonsumsi
     oleh request tool yang cocok, sedangkan approval sesi dibatasi pada tool, aksi, dan resource yang sama.** Agent loop roadmap 1.7
     menjadi penghubung dengan `ApprovalBroker`, menjaga arah dependensi.
 27. **5 Des 2026 — Landlock dijalankan pada thread launcher khusus, bukan thread aplikasi; filesystem dan TCP/UDP memakai
     persyaratan ABI v10 hard dan eksekusi ditolak bila penerapan tidak penuh.** Landlock melekat pada thread serta turunannya,
-    sehingga membatasi worker thread aplikasi dapat membatasi proses Loom sendiri. macOS memakai profil Seatbelt melalui
+    sehingga membatasi worker thread aplikasi dapat membatasi proses Nonius sendiri. macOS memakai profil Seatbelt melalui
     `sandbox-exec` deprecated. Implementasi Windows dijelaskan pada keputusan AppContainer.
 28. **5 Des 2026 — Prompt dibangun deterministik dari instruksi dasar, `AGENTS.md` di akar proyek, skema tool, dan konteks runtime.**
     File instruksi dibatasi 64 KiB dan symlink yang keluar dari akar proyek ditolak. Compaction memakai estimator token yang
@@ -115,12 +115,12 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     Token di-resolve saat load dari `.env` + environment proses (pola `ProviderConfig::api_key`), tidak bisa diisi
     TOML, dan Debug/approval/doctor hanya menampilkan nama variabel serta kunci header. Query URL diredaksi;
     `http://` non-loopback dengan secret menjadi Warning doctor, bukan error load. OAuth interaktif ditunda ke 3.1c,
-    sementara 401/403 dilaporkan sebagai pesan autentikasi yang jelas. Client HTTP berjalan di dalam proses Loom,
+    sementara 401/403 dilaporkan sebagai pesan autentikasi yang jelas. Client HTTP berjalan di dalam proses Nonius,
     sehingga sandbox subprocess tidak berlaku; approval menampilkannya sebagai "not applicable".
 
 42. **6 Des 2026 — OAuth MCP memakai alur eksplisit, file 0600, DCR + PKCE, dan binding URL/issuer.**
-    Hanya `loom mcp login <server>` yang membuka browser; agent loop tidak pernah membuka browser atau
-    menunggu OAuth di tengah turn. Kredensial disimpan per server di `<LOOM_HOME>/mcp-oauth` sebagai
+    Hanya `nonius mcp login <server>` yang membuka browser; agent loop tidak pernah membuka browser atau
+    menunggu OAuth di tengah turn. Kredensial disimpan per server di `<NONIUS_HOME>/mcp-oauth` sebagai
     file JSON atomik 0600 (direktori 0700 Unix), terikat pada URL server dan issuer OAuth yang
     menerbitkan token; `rmcp` membuang kredensial bila issuer berubah dan refresh bersamaan
     diserialkan dengan lock `fs4`. Transport HTTP memakai `AuthClient` hanya bila kredensial ada dan
@@ -132,7 +132,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     `SKILL.md` hanya frontmatter subset YAML (`name`, `description`, opsional `disable-model-invocation`)
     dan body. Indeks dibaca saat sesi dibuat; prompt memuat daftar `name`/`description`, sedangkan isi
     dibaca ulang saat tool `skill` memanggil sehingga edit langsung berlaku. Lokasi
-    `~/.loom/skills` + `<workspace>/.loom/skills`; root akhir menang, skill rusak menjadi warning,
+    `~/.nonius/skills` + `<workspace>/.nonius/skills`; root akhir menang, skill rusak menjadi warning,
     `disable-model-invocation` menyembunyikan dari model/tool tetapi tetap di CLI. Tanpa plugin/marketplace/
     URL jarak jauh di 3.2; skill proyek dianggap instruksi pengguna dan perlu ditinjau bila dari repo pihak
     ketiga. Tool tidak mengeksekusi isi skill; tool lain tetap lewat permission/sandbox.
@@ -144,10 +144,10 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     `shlex` lalu disubstitusi setelah split, jadi nilai dari model tidak bisa memutus argumen; eksekusi
     memakai `launch.run(...)` agar Landlock/Seatbelt benar-benar diterapkan, dengan approval, timeout,
     batas output, dan pembatalan yang sama dengan tool shell. Tidak ada plugin/URL/setting per tool di 3.3;
-    tool local hanya ditampilkan prompt dan `loom tools list`.
+    tool local hanya ditampilkan prompt dan `nonius tools list`.
 
 45. **6 Des 2026 — Checkpoint memakai shadow Git repository bare di luar workspace, bukan `.git` proyek.**
-    Lokasi `<LOOM_HOME>/checkpoints/<fnv1a(canonical workspace)>/repo`; tiap checkpoint adalah commit
+    Lokasi `<NONIUS_HOME>/checkpoints/<fnv1a(canonical workspace)>/repo`; tiap checkpoint adalah commit
     penuh dari snapshot file non-ignored, dan restore dilakukan `git checkout`/`read-tree` ke workspace
     tanpa menjadikannya work tree Git kedua. Alasan: history/status/ignore milik pengguna tidak terkontaminasi,
     checkpoint bisa dibersihkan terpisah, dan kerja di repo yang sudah punya `.git` tetap aman. Alternatif
@@ -194,11 +194,11 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     panjang riwayat cabang, sedangkan `--all` mencegah checkpoint tertinggal rapi setelah rewind.
 
 52. **6 Des 2026 — Memori menyimpan catatan yang disetujui pengguna berdasarkan path kanonik workspace.**
-    Database `<LOOM_HOME>/memory.sqlite3` memakai transaksi SQLite untuk mencegah duplikasi dan menjaga
+    Database `<NONIUS_HOME>/memory.sqlite3` memakai transaksi SQLite untuk mencegah duplikasi dan menjaga
     batas 64 catatan saat beberapa proses menulis bersamaan. Penyimpanan ditolak pada sandbox
     `read-only` dan persetujuan berlaku untuk isi catatan yang ditampilkan. Delapan catatan terbaru
     masuk prompt sesi utama sebagai data latar, melalui pemindai outbound yang sama dengan pesan lain.
-    `loom memory forget` mengeluarkan catatan dari recall, sementara riwayat sesi disimpan terpisah.
+    `nonius memory forget` mengeluarkan catatan dari recall, sementara riwayat sesi disimpan terpisah.
     Worktree subagent memiliki path sendiri dan tidak dapat menulis ke memori workspace induk.
 
 53. **6 Des 2026 — Router memilih adapter dari entri model dan memakai ulang adapter per ID provider.**
@@ -206,8 +206,8 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     dibuat saat startup untuk melaporkan kesalahan konfigurasi lebih awal. Adapter tambahan dibuat
     saat dipilih, sehingga konfigurasi provider tambahan yang belum siap tidak menghalangi sesi
     default. Jika ID versi memakai metadata dari prefiks yang terdaftar, model request dan metadata
-    sesi tetap memakai ID versi. Saat `LOOM_MODEL` memilih model lain, provider model tersebut
-    berlaku kecuali pengguna menetapkan `LOOM_PROVIDER`, yang harus cocok. TUI memakai kapabilitas
+    sesi tetap memakai ID versi. Saat `NONIUS_MODEL` memilih model lain, provider model tersebut
+    berlaku kecuali pengguna menetapkan `NONIUS_PROVIDER`, yang harus cocok. TUI memakai kapabilitas
     gabungan model dan adapter dari sesi aktif untuk pratinjau dan persiapan lampiran.
 
 54. **6 Des 2026 — Fallback bersifat opsional dan hanya berlaku sebelum event pertama dari stream.**
@@ -243,7 +243,7 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     yang dapat terlihat pada byte lampiran. File riwayat sesi tetap terpisah dari audit.
 
 57. **7 Des 2026 — Watcher menginvalidasi indeks dan kredensial OS melengkapi environment.**
-    Pencarian memakai aturan ignore standar dan `.loomignore`. Perubahan watcher ditandai
+    Pencarian memakai aturan ignore standar dan `.noniusignore`. Perubahan watcher ditandai
     secara atomik. Bila backend watcher bermasalah, indeks dipindai pada pencarian berikutnya.
     API key dari environment diprioritaskan atas keyring. Token OAuth Device Authorization
     Grant menyimpan waktu kedaluwarsa pada entri keyring. Tracing ke stderr menyunting seluruh
@@ -264,11 +264,11 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 
 60. **7 Des 2026 — Daftar tugas mengikuti umur runner dan pembaruan CLI bersifat manual.**
     Daftar tugas terpisah per runner, termasuk subagent, dan kosong saat sesi dibuka ulang.
-    `loom update` membandingkan versi binary dengan rilis stabil dan menampilkan tautan
+    `nonius update` membandingkan versi binary dengan rilis stabil dan menampilkan tautan
     GitHub saat versi yang lebih baru tersedia.
 
 61. **7 Des 2026 — Web search memilih satu provider dari environment proses.**
-    Loom mempertahankan Brave sebagai default bila key Brave tersedia dan dapat memakai
+    Nonius mempertahankan Brave sebagai default bila key Brave tersedia dan dapat memakai
     Firecrawl dengan key tersendiri. Pemilik proses dapat memilih provider secara eksplisit.
     Kueri hanya dikirim ke satu backend, termasuk saat layanan gagal. Kedua key dicakup
     pemindai secret Core.
@@ -291,13 +291,13 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
     agar Esc tetap responsif. Alternatif ditolak: field flavor baru di config (memperluas skema/router
     untuk kasus jarang) dan menulis ulang seluruh TOML (menghapus komentar pengguna).
 
-- **8 Des 2026 — Distribusi binary Loom.** Rilis memakai satu ZIP atau TAR.GZ
+- **8 Des 2026 — Distribusi binary Nonius.** Rilis memakai satu ZIP atau TAR.GZ
   per target dan satu manifest SHA-256. Installer menyelesaikan versi stabil
   dari manifest, kemudian mengambil arsip dari URL bertag. Draft diuji dengan
   aset yang diambil lewat autentikasi GitHub, dan rilis yang diterbitkan diuji
   lewat URL publik. Website menerima salinan byte dari aset yang sama.
 
-- **8 Des 2026 — Lisensi kode dan installer Loom.** Keduanya memakai Apache 2.0.
+- **8 Des 2026 — Lisensi kode dan installer Nonius.** Keduanya memakai Apache 2.0.
   Setiap paket Cargo mewarisi penetapan lisensi workspace. Arsip binary
   menyertakan berkas `LICENSE` dari root repositori.
 
@@ -311,11 +311,11 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   konfigurasi aktif. Variabel kosong ditulis ke `.env.example` di proyek.
   Pengguna provider cloud dapat menunda pengisian API key sampai diperlukan.
 
-- **11 Des 2026 — Impor MCP eksternal hanya menerima subset yang Loom jalankan.**
-  `loom mcp import <path>` menerima root `mcpServers`, stdio (`command`, `args`,
+- **11 Des 2026 — Impor MCP eksternal hanya menerima subset yang Nonius jalankan.**
+  `nonius mcp import <path>` menerima root `mcpServers`, stdio (`command`, `args`,
   `env`, `cwd`) atau HTTP (`url`, `headers`), lalu menulis server baru ke
-  `loom.toml`. Nama konflik dan field tak dikenal gagal tanpa menimpa config.
-  Loom tidak mengimpor SSE, OAuth credential, atau opsi khusus klien. Nilai env
+  `nonius.toml`. Nama konflik dan field tak dikenal gagal tanpa menimpa config.
+  Nonius tidak mengimpor SSE, OAuth credential, atau opsi khusus klien. Nilai env
   dan header disalin verbatim; pengguna harus meninjau config sebelum commit.
   Bentuk `mcpServers` umum dipakai klien, tetapi bukan format resmi universal MCP.
 
@@ -337,10 +337,10 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
   lain. Ketiganya memakai pemeriksaan izin saat pengguna memilih tujuan.
 
 - **11 Des 2026 — Batas instalasi pihak ketiga tetap fail-closed.** Marketplace
-  menerima path lokal sampai Loom dapat memverifikasi sumber Git remote dan pin
+  menerima path lokal sampai Nonius dapat memverifikasi sumber Git remote dan pin
   immutable sebelum mengeksekusi hook. MCP OAuth tetap memakai DCR dan file private
-  Loom sampai alur client pra-terdaftar serta keyring lintas OS tersedia. Plugin
-  `npx` tetap memerlukan Node/npm/tar; Loom tidak mengunduh toolchain otomatis.
+  Nonius sampai alur client pra-terdaftar serta keyring lintas OS tersedia. Plugin
+  `npx` tetap memerlukan Node/npm/tar; Nonius tidak mengunduh toolchain otomatis.
 
 - **11 Des 2026 — Windows OS sandbox memakai AppContainer, bukan Job Object saja.**
   Target desain: AppContainer membatasi akses filesystem/jaringan; Job Object
@@ -376,7 +376,7 @@ ini menjaga keputusan izin tool berbeda dari jawaban pertanyaan pengguna.
 54. **12 Des 2026 — File eksternal dan perpindahan workspace perlu verifikasi.** TUI
     menggunakan dialog approval dengan pilihan izin sekali, trust persisten, dan tolak.
     Trust baca berlaku untuk satu file kanonis dari workspace asal. Trust navigasi berlaku
-    untuk direktori tujuan yang dipilih. Kedua izin dicatat terpisah di direktori data Loom.
+    untuk direktori tujuan yang dipilih. Kedua izin dicatat terpisah di direktori data Nonius.
     Agent menyiapkan lampiran eksternal setelah izin. Jalur pembacaan memakai broker yang
     sama, dan shell serta tool tulis tetap mengikuti kebijakan sandbox.
 
@@ -402,7 +402,7 @@ Runtime dan frontend tetap menggunakan kontrak approval yang sama.
 
 # 2026-12-12 — Terminal persisten dan preset MCP
 
-- Terminal persisten berjalan sebagai child process dari tool native Loom. Start dan input perlu approval shell, sesi memakai launcher sandbox yang sama, terikat ke workspace asal, dan dibatasi delapan proses.
+- Terminal persisten berjalan sebagai child process dari tool native Nonius. Start dan input perlu approval shell, sesi memakai launcher sandbox yang sama, terikat ke workspace asal, dan dibatasi delapan proses.
 - Browser memakai Microsoft Playwright MCP pada commit `a01a6ab31664b05cae989d2037fa3aa373002f46`; media memakai remote ElevenLabs MCP dengan OAuth.
 - Preset MCP hanya mengubah config. Server tetap meminta approval saat pertama dijalankan. Media dapat mengonsumsi kredit akun.
 - Desktop belum diaktifkan. Kontrol GUI butuh akses layar dan input OS yang tidak cocok dengan sandbox workspace saat ini; perlu desain sandbox terbatas khusus desktop.

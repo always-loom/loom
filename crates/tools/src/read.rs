@@ -5,7 +5,7 @@ use crate::{
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
@@ -48,7 +48,7 @@ impl Tool for ReadTool {
         let mut bytes = Vec::new();
         let mut limited_reader = file.take(read_limit);
         tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = limited_reader.read_to_end(&mut bytes) => {
                 result.map_err(|error| crate::io_error(NAME, "failed to read file", error))?
             }
@@ -126,8 +126,8 @@ mod tests {
     #[tokio::test]
     async fn external_reads_require_approval_and_only_trust_the_selected_file() {
         use crate::ToolApprovalHandler;
-        use loom_permission::{path_trust::PathTrust, PermissionRequest};
-        use loom_protocol::op::{Approval, EXTERNAL_FILE_APPROVAL};
+        use nonius_permission::{path_trust::PathTrust, PermissionRequest};
+        use nonius_protocol::op::{Approval, EXTERNAL_FILE_APPROVAL};
         use std::sync::Arc;
 
         struct Decide(Approval);
@@ -202,7 +202,7 @@ mod tests {
             .execute(json!({"path": "missing"}), &context)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 
     #[cfg(unix)]

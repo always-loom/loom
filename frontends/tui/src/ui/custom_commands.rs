@@ -59,14 +59,14 @@ pub fn scan_commands_dir(dir: &Path, source: &str) -> Vec<CustomCommand> {
     commands
 }
 
-/// Loads custom commands from `<workspace>/.loom/commands` (higher priority)
-/// and `<home>/.loom/commands`, deduplicating by command name.
+/// Loads custom commands from `<workspace>/.nonius/commands` (higher priority)
+/// and `<home>/.nonius/commands`, deduplicating by command name.
 pub fn load_custom_commands(workspace: Option<&Path>, home: Option<&Path>) -> Vec<CustomCommand> {
     let mut seen = HashSet::new();
     let mut result = Vec::new();
 
     if let Some(ws) = workspace {
-        let dir = ws.join(".loom").join("commands");
+        let dir = ws.join(".nonius").join("commands");
         for cmd in scan_commands_dir(&dir, "project") {
             if seen.insert(cmd.name.clone()) {
                 result.push(cmd);
@@ -75,7 +75,7 @@ pub fn load_custom_commands(workspace: Option<&Path>, home: Option<&Path>) -> Ve
     }
 
     if let Some(h) = home {
-        let dir = h.join(".loom").join("commands");
+        let dir = h.join(".nonius").join("commands");
         for cmd in scan_commands_dir(&dir, "home") {
             if seen.insert(cmd.name.clone()) {
                 result.push(cmd);
@@ -142,7 +142,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "loom_custom_commands_{}_{}_{}",
+            "nonius_custom_commands_{}_{}_{}",
             label,
             std::process::id(),
             nanos
@@ -156,8 +156,8 @@ mod tests {
     fn discovers_commands_from_project_and_home_dirs() {
         let ws = make_temp_dir("ws");
         let home = make_temp_dir("home");
-        let ws_cmds = ws.join(".loom").join("commands");
-        let home_cmds = home.join(".loom").join("commands");
+        let ws_cmds = ws.join(".nonius").join("commands");
+        let home_cmds = home.join(".nonius").join("commands");
         fs::create_dir_all(&ws_cmds).expect("create ws commands dir");
         fs::create_dir_all(&home_cmds).expect("create home commands dir");
 

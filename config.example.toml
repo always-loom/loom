@@ -1,0 +1,278 @@
+# =============================================================================
+# Nonius Configuration Template
+# =============================================================================
+# Copy this file to ~/.nonius/config.toml (global) or ./nonius.toml (project).
+#
+# Precedence (highest wins):
+#   1. Environment variables (NONIUS_MODEL, NONIUS_PROVIDER, NONIUS_PROFILE)
+#      and project .env values
+#   2. Project configuration (./nonius.toml)
+#   3. Global configuration (~/.nonius/config.toml)
+#   4. Built-in defaults
+#
+# Secrets:
+#   - Never commit API keys or tokens into this file.
+#   - Prefer OS keyring storage (`api_key_keyring = true` via `nonius provider`)
+#     or environment variables (`api_key_env = "PROVIDER_API_KEY"`).
+#
+# Notes:
+#   - Nonius uses `deny_unknown_fields`: only documented keys are accepted.
+#   - All commented (`#`) sections below are optional copy-paste examples.
+#   - The active baseline sets only `version = 1` with no default provider or
+#     model. Run `nonius setup` or configure a provider below before chatting.
+#   - TUI keybindings live separately in ~/.nonius/keybindings.toml
+#     (`preset = "default" | "vim"`, optional action overrides).
+# =============================================================================
+
+# =============================================================================
+# Core / Defaults
+# =============================================================================
+
+# Configuration schema version (required integer; current version: 1).
+version = 1
+
+# Optional default model ID to use when no profile or NONIUS_MODEL is set.
+# Must match a key under [models."<id>"]. Leave unset for no hardcoded default.
+# default_model = "your-model-id"
+
+# Optional default profile name to activate when NONIUS_PROFILE is unset.
+# Must match a key under [profiles.<name>].
+# active_profile = "work"
+
+
+# =============================================================================
+# Profiles
+# =============================================================================
+# Named presets that switch the active provider and/or model together.
+# Override at runtime with NONIUS_PROFILE=<name>.
+#
+# [profiles.work]
+# provider = "openai"
+# model = "gpt-example"
+#
+# [profiles.local]
+# provider = "local-router"
+# model = "router/default"
+
+
+# =============================================================================
+# Providers
+# =============================================================================
+# Define one or more LLM endpoints under [providers.<id>].
+#
+# Supported keys per provider:
+#   base_url         (string, optional)  API base URL (e.g. "https://api.example.com/v1")
+#   protocol         (string, optional)  "openai" | "anthropic"
+#   api_key_env      (string, optional)  Name of env var holding the API key
+#   api_key_keyring  (bool, default: false) Load API key from OS keyring
+#   prompt_cache     (bool, default: false) Enable provider prompt caching
+#
+# --- Example 1: Cloud API with OS keyring (recommended) ---
+# [providers.anthropic]
+# protocol = "anthropic"
+# api_key_keyring = true
+# prompt_cache = true
+#
+# --- Example 2: Cloud API with environment variable ---
+# [providers.openai]
+# protocol = "openai"
+# base_url = "https://api.openai.com/v1"
+# api_key_env = "OPENAI_API_KEY"
+#
+# --- Example 3: Local OpenAI-compatible router / proxy ---
+# [providers.local-router]
+# protocol = "openai"
+# base_url = "http://127.0.0.1:20128/v1"
+# api_key_env = "LOCAL_ROUTER_API_KEY"
+#
+# --- Example 4: Ollama local server (optional; no API key required) ---
+# [providers.ollama]
+# protocol = "openai"
+# base_url = "http://localhost:11434/v1"
+# prompt_cache = false
+
+
+# =============================================================================
+# Models & Fallback Routing
+# =============================================================================
+# Register models under [models."<model-id>"].
+# Quote model IDs that contain `/`, `:`, or `.`.
+#
+# Supported keys per model:
+#   provider                 (string, required)       Key from [providers.<id>]
+#   fallback_models          (string[], default: [])  Registered model IDs tried in order
+#   context_window           (u32, default: 128000)   Max total tokens (> 0)
+#   max_output               (u32, default: 8192)     Max output tokens (> 0, <= context_window)
+#   input_usd_per_mtok       (f64, optional)          Input cost per 1M tokens (>= 0)
+#   output_usd_per_mtok      (f64, optional)          Output cost per 1M tokens (>= 0)
+#   cache_read_usd_per_mtok  (f64, optional)          Cache read cost per 1M tokens (>= 0)
+#   cache_write_usd_per_mtok (f64, optional)          Cache write cost per 1M tokens (>= 0)
+#   supports_images          (bool, default: false)   Accepts image attachments
+#   supports_pdf             (bool, default: false)   Accepts PDF attachments
+#   supports_tools           (bool, default: true)    Supports tool/function calling
+#
+# --- Example: Primary cloud model with fallback chain ---
+# [models."claude-primary"]
+# provider = "anthropic"
+# fallback_models = ["gpt-fallback"]
+# context_window = 200000
+# max_output = 8192
+# input_usd_per_mtok = 3.0
+# output_usd_per_mtok = 15.0
+# cache_read_usd_per_mtok = 0.3
+# cache_write_usd_per_mtok = 3.75
+# supports_images = true
+# supports_pdf = true
+# supports_tools = true
+#
+# --- Example: Fallback OpenAI-compatible model ---
+# [models."gpt-fallback"]
+# provider = "openai"
+# context_window = 128000
+# max_output = 8192
+# supports_images = true
+# supports_tools = true
+#
+# --- Example: Local router or Ollama model ---
+# [models."router/default"]
+# provider = "local-router"
+# context_window = 128000
+# max_output = 8192
+# supports_tools = true
+
+
+# =============================================================================
+# Sandbox & Execution Policy
+# =============================================================================
+# Controls filesystem/command write permissions for agent tools.
+#
+# [sandbox]
+# # Allowed values: "read-only" | "workspace-write" | "full"
+# # Default: "workspace-write"
+# policy = "workspace-write"
+
+
+# =============================================================================
+# Security & Budget
+# =============================================================================
+# Audit logging and optional per-session spending cap.
+#
+# [security]
+# # Record tool and permission events to the audit log. Default: true
+# audit_log = true
+#
+# # Optional hard spending cap per session in USD (finite, > 0).
+# # Unset = no session budget limit.
+# # max_session_cost_usd = 5.0
+
+
+# =============================================================================
+# TUI / Display
+# =============================================================================
+# Terminal UI input and clipboard behavior.
+# For keybinding presets ("default" | "vim") and custom shortcuts, edit:
+#   ~/.nonius/keybindings.toml
+#
+# [tui]
+# # Key combination that submits the prompt editor.
+# # Allowed values: "enter" | "ctrl+enter" | "alt+enter" | "ctrl+shift+enter"
+# # Default: "enter"
+# submit_key = "enter"
+#
+# # Detect rapid multi-line pastes when bracketed paste is unavailable.
+# # Allowed values: "auto" | "off"
+# # Default: "auto"
+# paste_burst = "auto"
+#
+# # Copy via OSC 52 terminal escape sequence.
+# # Allowed values: "auto" | "always" | "never"
+# # Default: "auto"
+# osc52 = "auto"
+#
+# # Automatically copy selected text in the TUI. Default: true
+# copy_on_select = true
+
+
+# =============================================================================
+# MCP (Model Context Protocol) Servers
+# =============================================================================
+# Connect external MCP tool servers under [mcp.servers.<name>].
+# Choose EXACTLY ONE transport per server: stdio (`command`) OR HTTP (`url`).
+#
+# Common key:
+#   enabled             (bool, default: true)
+#
+# Stdio transport keys (do not set url, headers, or bearer_token_env):
+#   command             (string)               Executable to spawn
+#   args                (string[], default: []) Command-line arguments
+#   cwd                 (string, optional)     Working directory
+#   env                 (map, default: {})     Extra environment variables
+#
+# HTTP transport keys (do not set args, env, or cwd):
+#   url                 (string)               http:// or https:// endpoint (no creds/fragment)
+#   headers             (map, default: {})     Custom HTTP headers (no reserved MCP headers)
+#   bearer_token_env    (string, optional)     Env var for Bearer token (conflicts with Authorization header)
+#   oauth_client_id     (string, optional)     Registered OAuth client ID (HTTPS/loopback only)
+#   oauth_callback_port (u16, optional)        Local callback port (> 0; requires oauth_client_id)
+#
+# --- Example 1: Stdio MCP server ---
+# [mcp.servers.filesystem]
+# enabled = true
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+# cwd = "."
+# env = { LOG_LEVEL = "warn" }
+#
+# --- Example 2: Remote HTTP MCP server with env token ---
+# [mcp.servers.remote-api]
+# enabled = true
+# url = "https://mcp.example.com/mcp"
+# headers = { "X-Tenant" = "example" }
+# bearer_token_env = "EXAMPLE_MCP_TOKEN"
+#
+# --- Example 3: Remote HTTP MCP server with OAuth ---
+# [mcp.servers.oauth-service]
+# enabled = true
+# url = "https://mcp.example.com/oauth"
+# oauth_client_id = "your-client-id"
+# oauth_callback_port = 8765
+
+
+# =============================================================================
+# Custom Tools
+# =============================================================================
+# Register external shell commands as callable agent tools using [[tools]].
+#
+# Supported keys:
+#   name         (string, required)  1..=64 chars, starts with ASCII alphanumeric
+#   description  (string, required)  Shown to the model
+#   command      (string, required)  Command to run
+#   input_schema (string, required)  JSON Schema object string
+#
+# [[tools]]
+# name = "preview"
+# description = "Run a local project preview command"
+# command = "./scripts/preview"
+# input_schema = '{"type":"object","properties":{}}'
+
+
+# =============================================================================
+# Hooks
+# =============================================================================
+# Run shell commands on lifecycle events using [[hooks]].
+# Hook payloads are sent as JSON on stdin. A non-zero exit in `before_tool`
+# blocks the tool call.
+#
+# Supported keys:
+#   event      (string, required)        "session_start" | "before_tool" | "after_tool" | "on_message"
+#   command    (string, required)        Shell command to execute
+#   match      (string, optional)        Tool name or `|`-separated glob patterns (tool events only)
+#   enabled    (bool, default: true)     Disable without removing
+#   timeout_ms (u64, default: 10000)     Execution timeout in milliseconds
+#
+# [[hooks]]
+# event = "after_tool"
+# match = "write|edit"
+# command = "./scripts/after-write"
+# enabled = true
+# timeout_ms = 10000

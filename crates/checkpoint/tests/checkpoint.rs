@@ -1,4 +1,4 @@
-use loom_checkpoint::CheckpointStore;
+use nonius_checkpoint::CheckpointStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -34,7 +34,7 @@ fn open(workspace: &Path, temp: &TempDir) -> CheckpointStore {
 
 #[test]
 fn snapshot_undo_and_rewind_restore_tracked_files_and_created_files() {
-    let temp = TempDir::new("loom-checkpoint-basic");
+    let temp = TempDir::new("nonius-checkpoint-basic");
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(workspace.join("sub")).unwrap();
     fs::write(workspace.join("a.txt"), "one\n").unwrap();
@@ -80,7 +80,7 @@ fn snapshot_undo_and_rewind_restore_tracked_files_and_created_files() {
 
 #[test]
 fn rewind_accepts_full_id_prefix_and_one_based_index() {
-    let temp = TempDir::new("loom-checkpoint-resolve");
+    let temp = TempDir::new("nonius-checkpoint-resolve");
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     fs::write(workspace.join("note.txt"), "one\n").unwrap();
@@ -116,7 +116,7 @@ fn rewind_accepts_full_id_prefix_and_one_based_index() {
 
 #[test]
 fn snapshot_is_skipped_when_the_workspace_is_unchanged() {
-    let temp = TempDir::new("loom-checkpoint-noop");
+    let temp = TempDir::new("nonius-checkpoint-noop");
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     fs::write(workspace.join("keep.txt"), "keep\n").unwrap();
@@ -130,7 +130,7 @@ fn snapshot_is_skipped_when_the_workspace_is_unchanged() {
 
 #[test]
 fn preserves_crlf_bom_executable_bit_and_symlinks() {
-    let temp = TempDir::new("loom-checkpoint-metadata");
+    let temp = TempDir::new("nonius-checkpoint-metadata");
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     let file = workspace.join("file.txt");
@@ -165,7 +165,7 @@ fn preserves_crlf_bom_executable_bit_and_symlinks() {
 #[cfg(unix)]
 #[test]
 fn handles_filenames_with_newlines_and_nested_git_directories() {
-    let temp = TempDir::new("loom-checkpoint-names");
+    let temp = TempDir::new("nonius-checkpoint-names");
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(workspace.join("repo/.git")).unwrap();
     fs::write(workspace.join("repo/.git/config"), "not a real repo\n").unwrap();

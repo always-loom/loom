@@ -1,7 +1,7 @@
 //! Import MCP JSON configuration from other clients.
 
 use crate::McpServerConfig;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -30,12 +30,12 @@ struct ExternalServer {
     disabled: bool,
 }
 
-/// Parse the common `mcpServers` JSON shape into Loom server settings.
+/// Parse the common `mcpServers` JSON shape into Nonius server settings.
 pub fn parse(source: &str) -> Result<BTreeMap<String, McpServerConfig>> {
     let imported: ExternalFile = serde_json::from_str(source)
-        .map_err(|error| LoomError::Config(format!("invalid MCP JSON configuration: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("invalid MCP JSON configuration: {error}")))?;
     if imported.servers.is_empty() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "MCP JSON configuration contains no servers".into(),
         ));
     }
@@ -46,13 +46,13 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, McpServerConfig>> {
         .map(|(name, server)| {
             if let Some(transport) = server.transport.as_deref() {
                 if !matches!(transport, "stdio" | "http") {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "MCP server '{name}' uses unsupported transport '{transport}'"
                     )));
                 }
             }
             if name.trim().is_empty() {
-                return Err(LoomError::Config(
+                return Err(NoniusError::Config(
                     "MCP server names must not be empty".into(),
                 ));
             }
@@ -78,7 +78,7 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, McpServerConfig>> {
                 | (Some("http"), false, true)
                 | (None, true, false)
                 | (None, false, true) => Ok((name, config)),
-                _ => Err(LoomError::Config(format!(
+                _ => Err(NoniusError::Config(format!(
                     "MCP server '{name}' must define exactly one supported transport"
                 ))),
             }

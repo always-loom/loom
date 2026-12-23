@@ -27,7 +27,7 @@ input_schema = """
 ```
 
 Tool muncul di registry dan prompt mode Build seperti tool bawaan. Model memanggilnya dengan
-JSON object sesuai `input_schema`; Loom memvalidasi argumen, lalu menjalankan command sebagai
+JSON object sesuai `input_schema`; Nonius memvalidasi argumen, lalu menjalankan command sebagai
 proses terpisah di workspace dengan approval, sandbox, batas output, timeout, dan pembatalan
 yang sama dengan tool `shell`.
 
@@ -46,7 +46,7 @@ yang sama dengan tool `shell`.
 
 ## Format config
 
-`loom.toml` (proyek) atau config global memuat array tabel `[[tools]]`:
+`nonius.toml` (proyek) atau config global memuat array tabel `[[tools]]`:
 
 | Field | Wajib | Isi |
 |---|---|---|
@@ -105,7 +105,7 @@ dianggap kesalahan config), supaya tidak ada argumen tak terduga yang mengalir k
 
 Alor:
 
-1. Validasi JSON arguments terhadap skema. Kesalahan mengembalikan `LoomError::Tool` yang
+1. Validasi JSON arguments terhadap skema. Kesalahan mengembalikan `NoniusError::Tool` yang
    menyebut nama tool, field, dan alasan (mis. `missing required argument 'env'`).
 2. Substitusi placeholder; tool yang placeholder-nya wajib tetapi tidak ada tidak mungkin
    lolos dari langkah 1 bila `required` konsisten.
@@ -118,11 +118,11 @@ Alor:
 6. Output: stdout lalu stderr (dipisah baris bila perlu), lalu `[exit code: N]`; timeout
    menambahkan penanda; output dibulatkan ke batas dan ditandai `truncated` seperti tool shell.
    Exit non-zero adalah output, bukan error tool — model perlu melihat kode exit.
-7. Error pembatalan/kesalahan proses/sandbox disebarkan sebagai `LoomError`; permission denied
+7. Error pembatalan/kesalahan proses/sandbox disebarkan sebagai `NoniusError`; permission denied
    dan timeout command menghasilkan output/exit code yang dapat dibaca model (perilaku shell
    dipakai sebagai acuan).
 
-Tool custom menginherits environment proses Loom, termasuk env bawaan; tidak ada pemindaian
+Tool custom menginherits environment proses Nonius, termasuk env bawaan; tidak ada pemindaian
 secret tambahan di 3.3. Karena definisi config dipercaya, tool yang berjalan dapat membaca
 file yang diizinkan sandbox; gunakan `sandbox.policy` dan approval sebagai kontrol.
 
@@ -130,15 +130,15 @@ file yang diizinkan sandbox; gunakan `sandbox.policy` dan approval sebagai kontr
 
 - Tool custom muncul di `ToolRegistry` saat `CoreBuilder::build`, bersama tool bawaan dan
   `skill` bila ada. Tidak ada lazy loading: nama/description/schema ikut prompt mode Build.
-- `loom config` menampilkan daftar nama custom tool.
-- `loom tools list` menampilkan definisi (nama, description, schema) semua tool registry
+- `nonius config` menampilkan daftar nama custom tool.
+- `nonius tools list` menampilkan definisi (nama, description, schema) semua tool registry
   tanpa memulai model atau sesi, untuk memeriksa config sebelum menjalankan agent.
-- `loom doctor` tetap memeriksa config/provider/session; custom tool yang command-nya tidak
+- `nonius doctor` tetap memeriksa config/provider/session; custom tool yang command-nya tidak
   ada tidak menggagalkan doctor di 3.3 (pemeriksaan eksekusi dioptimalkan nanti).
 
 ## Tes
 
-Unit/integration `loom-custom_tools`:
+Unit/integration `nonius-custom_tools`:
 - parse config: valid, name invalid/dup, description kosong, command kosong, schema bukan
   object/JSON rusak, placeholder tidak dikenal, placeholder wajib tidak ada, `additionalProperties`
   tanpa `properties`, unsupported keyword.
@@ -150,7 +150,7 @@ Unit/integration `loom-custom_tools`:
 - config: `[[tools]]` di-parse, invalid ditolak, array proyek mengganti global.
 - core: `CoreBuilder::tool_registry` memuat custom tool dan menolak nama bentrok; agent integration
   (Unix) menjalankan script yang menulis file dari argumen tool dan membaca hasilnya.
-- CLI: parsing `loom tools list`.
+- CLI: parsing `nonius tools list`.
 
 ## OS
 

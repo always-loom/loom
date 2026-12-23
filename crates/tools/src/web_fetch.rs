@@ -3,9 +3,9 @@ use crate::{
     bounded_output, parse_arguments, tool_error, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_permission::{PermissionAction, PermissionRequest};
-use loom_protocol::{LoomError, Result};
-use loom_security::secrets::SecretScanner;
+use nonius_permission::{PermissionAction, PermissionRequest};
+use nonius_protocol::{NoniusError, Result};
+use nonius_security::secrets::SecretScanner;
 use reqwest::{Client, ClientBuilder, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -45,7 +45,7 @@ impl Tool for WebFetchTool {
         }
         authorize(context, NAME, url.host_str().unwrap_or_default()).await?;
         let text = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = tokio::time::timeout(Duration::from_secs(20), fetch(url)) => {
                 result.map_err(|_| tool_error(NAME, "HTTPS request timed out"))??
             }
@@ -160,7 +160,7 @@ fn is_public(ip: IpAddr) -> bool {
 
 pub(crate) fn client_builder() -> ClientBuilder {
     Client::builder()
-        .user_agent(concat!("Loom/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Nonius/", env!("CARGO_PKG_VERSION")))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))

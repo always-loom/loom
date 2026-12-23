@@ -6,16 +6,16 @@
 
 **Architecture:** Discovery terpadu di `Core` menghasilkan `Invocable` (nama, deskripsi, argument hint). Pemanggilan tool langsung memakai kontrak baru `Op::RunTool` → `TurnRunner::run_tool` di `AgentRunner`, sehingga permission, sandbox, approval, hook, dan audit yang sudah ada tetap berlaku. TUI hanya memetakan `Invocable`/file/skill menjadi item picker dan mengirim `Op`.
 
-**Tech Stack:** Rust 2021, Tokio, Ratatui, Serde, `loom_protocol`/`runtime`/`agent`/`core`/`commands`/`skills`/`mcp`/`tools`.
+**Tech Stack:** Rust 2021, Tokio, Ratatui, Serde, `nonius_protocol`/`runtime`/`agent`/`core`/`commands`/`skills`/`mcp`/`tools`.
 
 **Spec:** `docs/superpowers/specs/2026-12-10-slash-invocables-design.md`
 
 ## Global Constraints
 
 - Komentar dan dokumen berbahasa Indonesia; identifier berbahasa Inggris.
-- Tidak ada `unwrap()`/`expect()` baru di kode non-tes; error memakai `loom_protocol::{LoomError, Result}` di batas crate.
+- Tidak ada `unwrap()`/`expect()` baru di kode non-tes; error memakai `nonius_protocol::{NoniusError, Result}` di batas crate.
 - Tidak ada I/O jaringan atau API key di tes; tes file memakai direktori sementara dan tidak mengasumsikan path Unix.
-- `protocol` tidak boleh bergantung pada crate Loom lain.
+- `protocol` tidak boleh bergantung pada crate Nonius lain.
 - Setiap perubahan kontrak `Op`/`Event` dicatat di `docs/DESIGN_DECISIONS.md`.
 - Sebelum selesai: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `just platforms`.
 - Commit kecil per tugas dengan pesan `feat:`/`test:`/`docs:`.
@@ -74,7 +74,7 @@ assert_eq!(
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-protocol`
+Run: `cargo test -p nonius-protocol`
 Expected: FAIL karena varian belum ada.
 
 - [ ] **Step 3: Tambahkan varian**
@@ -92,7 +92,7 @@ Event::McpStartFinished { .. } => {}
 
 - [ ] **Step 5: Jalankan tes dan clippy crate terkait**
 
-Run: `cargo test -p loom-protocol`
+Run: `cargo test -p nonius-protocol`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
@@ -127,7 +127,7 @@ fn builtin_descriptions_cover_every_name() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-commands builtin_descriptions_cover_every_name`
+Run: `cargo test -p nonius-commands builtin_descriptions_cover_every_name`
 Expected: FAIL karena `BUILTIN_COMMANDS` belum ada.
 
 - [ ] **Step 3: Tambahkan tabel**
@@ -148,7 +148,7 @@ pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
 
 - [ ] **Step 4: Jalankan tes**
 
-Run: `cargo test -p loom-commands`
+Run: `cargo test -p nonius-commands`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -168,7 +168,7 @@ git commit -m "feat(commands): describe built-in commands"
 
 **Interfaces:**
 - Produces:
-  - `TurnRunner::run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()>` (default: `Err(LoomError::Internal("direct tool invocation is not supported"))`).
+  - `TurnRunner::run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()>` (default: `Err(NoniusError::Internal("direct tool invocation is not supported"))`).
   - `TurnRunner::start_mcp(&self, ctx: TurnContext) -> Result<bool>` (default: `Ok(true)`).
 - Perilaku:
   - `Op::RunTool` → `TurnStarted`, `runner.run_tool`, `TurnFinished` (`Completed`/`Failed`/`Interrupted`).
@@ -217,7 +217,7 @@ async fn start_mcp_emits_only_mcp_finished() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-runtime`
+Run: `cargo test -p nonius-runtime`
 Expected: FAIL karena varian `Op` belum ditangani / trait belum punya metode.
 
 - [ ] **Step 3: Implementasikan antrean**
@@ -242,7 +242,7 @@ fn start_mcp<R: TurnRunner>(...) -> Running {
     let task = tokio::spawn(async move {
         let ok = match runner.start_mcp(ctx).await {
             Ok(ok) => ok && !token.is_cancelled(),
-            Err(LoomError::Cancelled) => false,
+            Err(NoniusError::Cancelled) => false,
             Err(error) => {
                 events.emit(Event::Error { message: error.to_string() });
                 false
@@ -257,7 +257,7 @@ fn start_mcp<R: TurnRunner>(...) -> Running {
 
 - [ ] **Step 4: Jalankan tes**
 
-Run: `cargo test -p loom-runtime`
+Run: `cargo test -p nonius-runtime`
 Expected: PASS (termasuk tes antrean lama).
 
 - [ ] **Step 5: Commit**
@@ -291,8 +291,8 @@ git commit -m "feat(runtime): run direct tool ops and MCP startup"
 #[tokio::test]
 async fn invocables_merge_commands_skills_tools_and_builtins() {
     let root = TempDir::new();
-    write(&root, ".loom/commands/review.md", "---\ndescription: Review the diff\nargument-hint: <files...>\n---\nReview $ARGUMENTS\n");
-    write(&root, ".loom/skills/pdf/SKILL.md", "---\nname: pdf\ndescription: Read and edit PDF files\n---\nUse the PDF workflow.\n");
+    write(&root, ".nonius/commands/review.md", "---\ndescription: Review the diff\nargument-hint: <files...>\n---\nReview $ARGUMENTS\n");
+    write(&root, ".nonius/skills/pdf/SKILL.md", "---\nname: pdf\ndescription: Read and edit PDF files\n---\nUse the PDF workflow.\n");
     let core = CoreBuilder::from_config(config(), root.path())
         .with_provider(Arc::new(MockProvider::new()))
         .with_session_store(SessionStore::in_memory().unwrap())
@@ -303,14 +303,14 @@ async fn invocables_merge_commands_skills_tools_and_builtins() {
     assert!(!get("help").description.is_empty());
     assert_eq!(get("review").argument_hint.as_deref(), Some("<files...>"));
     assert_eq!(get("read").argument_hint.as_deref(), Some("<path>"));
-    assert_eq!(get("pdf").kind, loom_core::InvocableKind::Skill);
+    assert_eq!(get("pdf").kind, nonius_core::InvocableKind::Skill);
 }
 
 #[tokio::test]
 async fn custom_command_wins_over_same_named_tool() {
-    // tulis .loom/commands/read.md, lalu:
+    // tulis .nonius/commands/read.md, lalu:
     let read = core.invocables().into_iter().find(|item| item.name == "read").unwrap();
-    assert_eq!(read.kind, loom_core::InvocableKind::Custom);
+    assert_eq!(read.kind, nonius_core::InvocableKind::Custom);
     assert_eq!(read.description, "Custom read");
 }
 
@@ -324,7 +324,7 @@ async fn search_skills_accepts_skill_prefix_and_name_substring() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-core --test invocables`
+Run: `cargo test -p nonius-core --test invocables`
 Expected: FAIL karena `Core::invocables` belum ada.
 
 - [ ] **Step 3: Implementasikan katalog**
@@ -363,7 +363,7 @@ Re-export `pub use invocables::{Invocable, InvocableKind};`. Jangan menambah I/O
 
 - [ ] **Step 4: Jalankan tes**
 
-Run: `cargo test -p loom-core --test invocables`
+Run: `cargo test -p nonius-core --test invocables`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -383,7 +383,7 @@ git commit -m "feat(core): add unified invocable catalog"
 - Test: `crates/agent/tests/turn_loop.rs`
 
 **Interfaces:**
-- Produces `loom_mcp::TOOL_PREFIX: &str = "mcp__"`.
+- Produces `nonius_mcp::TOOL_PREFIX: &str = "mcp__"`.
 - Produces `AgentRunner` implementations untuk `run_tool`/`start_mcp`.
 - Mengubah internal: `run_tool_call(..., emit_output: bool)`; `run_tool_with_hooks` mengembalikan `(String, ToolOutcome, bool /*truncated*/)`.
 
@@ -432,7 +432,7 @@ async fn direct_mcp_tool_starts_server_then_executes() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-agent --test turn_loop direct_`
+Run: `cargo test -p nonius-agent --test turn_loop direct_`
 Expected: FAIL.
 
 - [ ] **Step 3: Ekspos prefiks MCP**
@@ -457,7 +457,7 @@ async fn ensure_mcp(&self, context: &TurnContext) -> Result<bool> {
     let approval = RuntimeMcpApproval { /* seperti sekarang */ };
     let report = tokio::select! {
         biased;
-        _ = context.cancel.cancelled() => return Err(LoomError::Cancelled),
+        _ = context.cancel.cancelled() => return Err(NoniusError::Cancelled),
         report = mcp.ensure_started(&approval, &context.cancel) => report?,
     };
     for (name, message) in &report.failed {
@@ -476,17 +476,17 @@ Tambahkan ke `impl TurnRunner for AgentRunner`:
 ```rust
 async fn run_tool(&self, context: TurnContext, name: String, arguments: String) -> Result<()> {
     if self.config.mode != AgentMode::Build {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "direct tool invocation requires Build mode".into(),
         ));
     }
     let input: serde_json::Value = serde_json::from_str(&arguments).map_err(|error| {
-        LoomError::Tool { name: name.clone(), message: format!("arguments must be a JSON object: {error}") }
+        NoniusError::Tool { name: name.clone(), message: format!("arguments must be a JSON object: {error}") }
     })?;
     if !input.is_object() {
-        return Err(LoomError::Tool { name: name.clone(), message: "arguments must be a JSON object".into() });
+        return Err(NoniusError::Tool { name: name.clone(), message: "arguments must be a JSON object".into() });
     }
-    if self.tools.get(&name).is_none() && name.starts_with(loom_mcp::TOOL_PREFIX) && self.mcp.is_some() {
+    if self.tools.get(&name).is_none() && name.starts_with(nonius_mcp::TOOL_PREFIX) && self.mcp.is_some() {
         self.ensure_mcp(&context).await?;
     }
     let call = ToolCall { id: format!("direct-{}", context.turn_id), name, input };
@@ -527,7 +527,7 @@ Semua pemanggil `run_tool_call` di `run_build` memakai `false`.
 
 - [ ] **Step 6: Jalankan tes**
 
-Run: `cargo test -p loom-agent`
+Run: `cargo test -p nonius-agent`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -556,7 +556,7 @@ git commit -m "feat(agent): execute direct tool calls and start MCP on demand"
 - `InputCommand::Tool { name: String, arguments: String }`
 - `InputCommand::Skill { name: String, args: String, prompt: String }`
 - `Core::expand_skill_mentions(&self, text: &str) -> Result<String>`
-- `pub async fn run_tool(session, events, name: &str, arguments: &str, format) -> Result<TurnOutcome>` di `loom_exec::output`.
+- `pub async fn run_tool(session, events, name: &str, arguments: &str, format) -> Result<TurnOutcome>` di `nonius_exec::output`.
 
 - [ ] **Step 1: Tulis tes core yang gagal**
 
@@ -566,7 +566,7 @@ git commit -m "feat(agent): execute direct tool calls and start MCP on demand"
 #[tokio::test]
 async fn resolves_tool_from_one_required_string() {
     let command = core().resolve_input("/read Cargo.toml").unwrap();
-    assert_eq!(command, loom_core::InputCommand::Tool {
+    assert_eq!(command, nonius_core::InputCommand::Tool {
         name: "read".into(),
         arguments: r#"{"path":"Cargo.toml"}"#.into(),
     });
@@ -575,7 +575,7 @@ async fn resolves_tool_from_one_required_string() {
 #[tokio::test]
 async fn resolves_tool_from_json_object() {
     let command = core().resolve_input(r#"/grep {"pattern":"TODO","path":"src"}"#).unwrap();
-    assert_eq!(command, loom_core::InputCommand::Tool {
+    assert_eq!(command, nonius_core::InputCommand::Tool {
         name: "grep".into(),
         arguments: r#"{"pattern":"TODO","path":"src"}"#.into(),
     });
@@ -590,13 +590,13 @@ async fn tool_without_arguments_requires_json_usage() {
 #[tokio::test]
 async fn unknown_mcp_tool_is_accepted_before_server_starts() {
     let command = core().resolve_input(r#"/mcp__github__create_issue {"title":"x"}"#).unwrap();
-    assert!(matches!(command, loom_core::InputCommand::Tool { .. }));
+    assert!(matches!(command, nonius_core::InputCommand::Tool { .. }));
 }
 
 #[tokio::test]
 async fn resolves_skill_and_expands_mentions() {
     let core = core_with_skill("pdf", "Read PDF files", "Use the PDF workflow.");
-    assert!(matches!(core.resolve_input("/pdf show page 2").unwrap(), loom_core::InputCommand::Skill { .. }));
+    assert!(matches!(core.resolve_input("/pdf show page 2").unwrap(), nonius_core::InputCommand::Skill { .. }));
     let expanded = core.expand_skill_mentions("read @skill:pdf then summarize").unwrap();
     assert_eq!(expanded, "read Use the PDF workflow. then summarize");
     assert!(core.expand_skill_mentions("mail a@skill:pdf").unwrap().contains("a@skill:pdf"));
@@ -606,7 +606,7 @@ async fn resolves_skill_and_expands_mentions() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-core --test invocations`
+Run: `cargo test -p nonius-core --test invocations`
 Expected: FAIL.
 
 - [ ] **Step 3: Implementasikan resolver dan ekspansi**
@@ -623,11 +623,11 @@ pub(crate) fn expand_skill_mentions(
 ) -> Result<String>
 ```
 
-Aturan `tool_arguments`: JSON object bila diawali `{`; satu `required` bertipe `string` memakai teks apa adanya; tanpa `required` menerima `{}` hanya bila args kosong; selain itu `LoomError::Config("Usage: /<name> <hint>")`. Untuk schema `None` (MCP belum berjalan) perlakukan seperti tanpa `required`.
+Aturan `tool_arguments`: JSON object bila diawali `{`; satu `required` bertipe `string` memakai teks apa adanya; tanpa `required` menerima `{}` hanya bila args kosong; selain itu `NoniusError::Config("Usage: /<name> <hint>")`. Untuk schema `None` (MCP belum berjalan) perlakukan seperti tanpa `required`.
 
 Aturan ekspansi: token `@skill:<nama>` harus di awal atau didahului karakter non-alphanumerik; nama berakhir di spasi atau `,;!?)]}`; muat body lewat closure; satu lintasan, tanpa ekspansi rekursif.
 
-Di `Core::resolve_input`, setelah custom command dan setelah built-in non-`Unknown`, coba tool (registry atau prefiks `mcp__`), lalu skill yang tersedia. `Core::expand_skill_mentions` memanggil helper dengan `|name| self.skills.load_content(name).map_err(|error| LoomError::Config(format!("could not load skill '{name}': {error}")))`.
+Di `Core::resolve_input`, setelah custom command dan setelah built-in non-`Unknown`, coba tool (registry atau prefiks `mcp__`), lalu skill yang tersedia. `Core::expand_skill_mentions` memanggil helper dengan `|name| self.skills.load_content(name).map_err(|error| NoniusError::Config(format!("could not load skill '{name}': {error}")))`.
 
 Di `crates/attachments/src/path_resolver.rs`, lewati kandidat yang diawali `skill:` di `mention_paths`, dan tambahkan tes `@skill:pdf` tidak menghasilkan path.
 
@@ -660,7 +660,7 @@ Tambahkan helper `#[cfg(test)] fn transcript_contains(&self, needle: &str) -> bo
 
 - [ ] **Step 6: Jalankan tes**
 
-Run: `cargo test -p loom-core --test invocations && cargo test -p loom-attachments && cargo test -p loom-tui && cargo test -p loom-agent`
+Run: `cargo test -p nonius-core --test invocations && cargo test -p nonius-attachments && cargo test -p nonius-tui && cargo test -p nonius-agent`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -686,8 +686,8 @@ git commit -m "feat: resolve and dispatch direct tool and skill invocations"
 **Interfaces:**
 - `pub struct PickerItem { pub label: String, pub detail: String, pub hint: String, pub insert: String }`
 - `FilePickerState::results(&self) -> &[PickerItem]`, `set_results(Vec<PickerItem>)`
-- `pub fn command_items(invocables: Vec<loom_core::Invocable>, query: &str) -> Vec<PickerItem>`
-- `pub fn file_items(files: Vec<String>, skills: Vec<loom_core::Invocable>) -> Vec<PickerItem>`
+- `pub fn command_items(invocables: Vec<nonius_core::Invocable>, query: &str) -> Vec<PickerItem>`
+- `pub fn file_items(files: Vec<String>, skills: Vec<nonius_core::Invocable>) -> Vec<PickerItem>`
 
 - [ ] **Step 1: Tulis tes yang gagal**
 
@@ -730,7 +730,7 @@ fn file_items_append_skills_with_skill_insert() {
 
 - [ ] **Step 2: Jalankan tes, pastikan gagal**
 
-Run: `cargo test -p loom-tui`
+Run: `cargo test -p nonius-tui`
 Expected: FAIL.
 
 - [ ] **Step 3: Implementasikan tipe item dan builder**
@@ -785,7 +785,7 @@ Pada event loop, setelah `app.apply_event(event)`, bila event adalah `Event::Mcp
 
 - [ ] **Step 6: Jalankan tes**
 
-Run: `cargo test -p loom-tui`
+Run: `cargo test -p nonius-tui`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
@@ -826,11 +826,11 @@ Expected: PASS untuk ketiga target yang didukung (atau catat target yang tidak t
 Bangun dan pasang binary:
 
 ```bash
-cargo build --release -p loom-cli
-install -m 755 target/release/loom ~/.local/bin/loom
+cargo build --release -p nonius-cli
+install -m 755 target/release/nonius ~/.local/bin/nonius
 ```
 
-Jalankan `loom`, lalu verifikasi:
+Jalankan `nonius`, lalu verifikasi:
 - `/` menampilkan nama + deskripsi + hint, tanpa heading kategori.
 - `/read Cargo.toml` meminta approval (bila kebijakan meminta) lalu menampilkan isi file sebagai output tool.
 - `@` menampilkan file dan `skill:<nama>`; memilih skill menyisipkan `@skill:<nama> `.

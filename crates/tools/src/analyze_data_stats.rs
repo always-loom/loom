@@ -47,7 +47,7 @@ impl Tool for AnalyzeDataStatsTool {
         &self,
         arguments: Value,
         context: &ToolContext,
-    ) -> loom_protocol::Result<ToolOutput> {
+    ) -> nonius_protocol::Result<ToolOutput> {
         let arguments: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &arguments.file_path, NAME).await?;
         let text = read_text_file(context, &path, NAME).await?;
@@ -67,7 +67,7 @@ impl Tool for AnalyzeDataStatsTool {
         let mut rows = 0usize;
         for record in reader.records() {
             if context.cancellation().is_cancelled() {
-                return Err(loom_protocol::LoomError::Cancelled);
+                return Err(nonius_protocol::NoniusError::Cancelled);
             }
             let record =
                 record.map_err(|error| tool_error(NAME, format!("invalid CSV row: {error}")))?;

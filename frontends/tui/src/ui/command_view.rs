@@ -169,7 +169,7 @@ const HELP_SECTIONS: [HelpSection; 4] = [
             },
             HelpEntry {
                 command: "/exit",
-                description: "Quit Loom",
+                description: "Quit Nonius",
             },
         ],
     },
@@ -263,7 +263,7 @@ pub fn format_help(
         effective_width,
     ));
     lines.push(truncate_display(
-        "Custom commands: ~/.loom/commands or .loom/commands",
+        "Custom commands: ~/.nonius/commands or .nonius/commands",
         effective_width,
     ));
     lines.join("\n")
@@ -386,7 +386,7 @@ pub fn render_help(
     )));
     out.push(Line::from(Span::styled(
         truncate_display(
-            "Custom commands: ~/.loom/commands or .loom/commands",
+            "Custom commands: ~/.nonius/commands or .nonius/commands",
             effective_width,
         ),
         strip_style,
@@ -870,7 +870,7 @@ mod tests {
         for section in ["Navigation", "Session", "Model & Mode", "System"] {
             assert!(rendered.contains(section));
         }
-        assert!(rendered.contains("~/.loom/commands"));
+        assert!(rendered.contains("~/.nonius/commands"));
     }
 
     #[test]

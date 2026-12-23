@@ -1,7 +1,7 @@
 //! Manage trusted workspaces for project configuration.
 
-use loom_core::{is_workspace_trusted, trust_workspace, untrust_workspace, CoreBuilder};
-use loom_protocol::{LoomError, Result};
+use nonius_core::{is_workspace_trusted, trust_workspace, untrust_workspace, CoreBuilder};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -36,10 +36,10 @@ fn context() -> Result<(PathBuf, PathBuf)> {
     let builder = CoreBuilder::discover()?;
     let data_home = builder
         .data_home()
-        .ok_or_else(|| LoomError::Config("data directory not found; set LOOM_HOME or HOME".into()))?
+        .ok_or_else(|| NoniusError::Config("data directory not found; set NONIUS_HOME or HOME".into()))?
         .to_path_buf();
     let workspace = std::env::current_dir()
-        .map_err(|error| LoomError::Config(format!("working directory is unavailable: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("working directory is unavailable: {error}")))?;
     Ok((data_home, workspace))
 }
 
@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn trust_status_lists_and_untrusts_workspace() {
         let dir = tempfile::tempdir().unwrap();
-        let data_home = dir.path().join("loom-home");
+        let data_home = dir.path().join("nonius-home");
         let workspace = dir.path().join("repo");
         fs::create_dir_all(&workspace).unwrap();
 

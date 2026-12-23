@@ -1,12 +1,12 @@
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    if let Some(code) = loom_core::run_sandbox_worker() {
+    if let Some(code) = nonius_core::run_sandbox_worker() {
         std::process::exit(code);
     }
-    match loom_tui::run().await {
+    match nonius_tui::run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("loom-tui: {error}");
+            eprintln!("nonius-tui: {error}");
             std::process::ExitCode::FAILURE
         }
     }

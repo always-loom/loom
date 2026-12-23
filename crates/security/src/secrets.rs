@@ -1,6 +1,6 @@
 //! Detect common credential patterns in content sent to a provider.
 
-use loom_protocol::{ChatRequest, ContentBlock, LoomError, Message, Result};
+use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Message, Result};
 use regex::{Regex, RegexSet};
 use serde_json::Value;
 
@@ -35,13 +35,13 @@ pub struct SecretScanner {
 impl SecretScanner {
     pub fn new() -> Result<Self> {
         let patterns = RegexSet::new(SECRET_PATTERNS).map_err(|error| {
-            LoomError::Internal(format!("invalid secret scanner pattern: {error}"))
+            NoniusError::Internal(format!("invalid secret scanner pattern: {error}"))
         })?;
         let replace_patterns = SECRET_PATTERNS
             .iter()
             .map(|pattern| {
                 Regex::new(pattern).map_err(|error| {
-                    LoomError::Internal(format!("invalid secret scanner pattern: {error}"))
+                    NoniusError::Internal(format!("invalid secret scanner pattern: {error}"))
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -233,7 +233,7 @@ pub fn has_high_entropy_token(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_protocol::{Message, Role};
+    use nonius_protocol::{Message, Role};
 
     #[test]
     fn detects_common_tokens_and_private_key_headers() {
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn checks_request_metadata_structured_credentials_and_visible_attachment_bytes() {
-        use loom_protocol::ToolDefinition;
+        use nonius_protocol::ToolDefinition;
         use serde_json::json;
 
         let scanner = SecretScanner::new()

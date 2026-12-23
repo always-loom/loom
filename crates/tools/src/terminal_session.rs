@@ -5,9 +5,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use command_group::{CommandGroup, GroupChild};
-use loom_permission::PermissionRequest;
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxLaunch;
+use nonius_permission::PermissionRequest;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxLaunch;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -108,7 +108,7 @@ impl TerminalSessionTool {
             .authorize_permission(PermissionRequest::command(NAME, &command))
             .await?;
         if context.cancellation().is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let sessions = SESSIONS.get_or_init(|| Mutex::new(BTreeMap::new()));
         if sessions
@@ -144,7 +144,7 @@ impl TerminalSessionTool {
                 let mut child = std::process::Command::new(program)
                     .args(args)
                     .env_clear()
-                    .envs(loom_platform::process::safe_child_environment(
+                    .envs(nonius_platform::process::safe_child_environment(
                         os,
                         std::env::vars_os(),
                     ))
@@ -286,7 +286,7 @@ impl TerminalSessionTool {
                 )));
             }
             tokio::select! {
-                _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+                _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
                 _ = tokio::time::sleep(remaining.min(Duration::from_millis(50))) => {}
             }
         }
@@ -414,7 +414,7 @@ mod tests {
 
         let cancelled = ToolContext::new(workspace.path(), CancellationToken::new())
             .unwrap()
-            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full);
         let error = tool
             .execute(
                 json!({"action":"wait","session_id":"missing","timeout_ms":300001}),
@@ -441,7 +441,7 @@ mod tests {
                 }
             }
         }
-        let secret = "loom-terminal-secret-value-do-not-leak";
+        let secret = "nonius-terminal-secret-value-do-not-leak";
         let _guard = EnvGuard {
             key: "OPENAI_API_KEY",
             previous: std::env::var_os("OPENAI_API_KEY"),
@@ -458,7 +458,7 @@ mod tests {
         };
         context.permissions().resolve(
             &PermissionRequest::command(NAME, command),
-            loom_protocol::op::Approval::Allow,
+            nonius_protocol::op::Approval::Allow,
         );
         let started = tool
             .execute(json!({"action":"start","command":command}), &context)

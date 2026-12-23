@@ -5,7 +5,7 @@ use landlock::{
     Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, RestrictionStatus,
     Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, ABI,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     path::{Path, PathBuf},
     thread,
@@ -37,7 +37,7 @@ const MINIMAL_READ_PATHS: &[&str] = &[
 
 const TOOL_CACHE_VARS: &[&str] = &["CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "PYENV_ROOT"];
 
-const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".loom", ".gnupg", ".config/gcloud"];
+const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".nonius", ".gnupg", ".config/gcloud"];
 
 fn is_sensitive_path(path: &Path, home: Option<&Path>) -> bool {
     if path == Path::new("/") {
@@ -86,13 +86,13 @@ fn add_read_if_exists(
     };
     ruleset
         .add_rule(PathBeneath::new(
-            PathFd::new(path).map_err(|error| LoomError::Tool {
+            PathFd::new(path).map_err(|error| NoniusError::Tool {
                 name: "sandbox".into(),
                 message: format!("failed to open {} for Landlock: {error}", path.display()),
             })?,
             access,
         ))
-        .map_err(|error| LoomError::Tool {
+        .map_err(|error| NoniusError::Tool {
             name: "sandbox".into(),
             message: format!(
                 "failed to add Landlock read rule for {}: {error}",
@@ -116,16 +116,16 @@ where
 
     let workspace = workspace.to_path_buf();
     thread::Builder::new()
-        .name("loom-landlock-launcher".into())
+        .name("nonius-landlock-launcher".into())
         .spawn(move || {
             apply(policy, &workspace)?;
             action()
         })
         .map_err(|error| {
-            LoomError::Internal(format!("failed to create Landlock launcher: {error}"))
+            NoniusError::Internal(format!("failed to create Landlock launcher: {error}"))
         })?
         .join()
-        .map_err(|_| LoomError::Internal("Landlock launcher stopped unexpectedly".into()))?
+        .map_err(|_| NoniusError::Internal("Landlock launcher stopped unexpectedly".into()))?
 }
 
 const SUPPORTED_ABIS: [ABI; 10] = [
@@ -165,7 +165,7 @@ fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
             Err(error) => last_error = Some(error),
         }
     }
-    Err(LoomError::Tool {
+    Err(NoniusError::Tool {
         name: "sandbox".into(),
         message: format!(
             "kernel does not support any usable Landlock ABI: {}",
@@ -178,7 +178,7 @@ fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
 
 pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatus> {
     if policy == SandboxPolicy::Full {
-        return Err(LoomError::Tool {
+        return Err(NoniusError::Tool {
             name: "sandbox".into(),
             message: "Landlock is not applied for the full policy".into(),
         });
@@ -208,23 +208,23 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
     };
     ruleset = ruleset
         .add_rule(PathBeneath::new(
-            PathFd::new(workspace).map_err(|error| LoomError::Tool {
+            PathFd::new(workspace).map_err(|error| NoniusError::Tool {
                 name: "sandbox".into(),
                 message: format!("failed to open workspace for Landlock: {error}"),
             })?,
             workspace_access,
         ))
-        .map_err(|error| LoomError::Tool {
+        .map_err(|error| NoniusError::Tool {
             name: "sandbox".into(),
             message: format!("failed to add Landlock workspace rule: {error}"),
         })?;
 
-    let status = ruleset.restrict_self().map_err(|error| LoomError::Tool {
+    let status = ruleset.restrict_self().map_err(|error| NoniusError::Tool {
         name: "sandbox".into(),
         message: format!("Landlock failed to restrict the process: {error}"),
     })?;
     if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs {
-        return Err(LoomError::Tool {
+        return Err(NoniusError::Tool {
             name: "sandbox".into(),
             message: "Landlock is only partially active; the shell was not started".into(),
         });
@@ -249,7 +249,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "loom-landlock-{}-{}",
+                "nonius-landlock-{}-{}",
                 std::process::id(),
                 NEXT_DIR.fetch_add(1, Ordering::Relaxed)
             ));
@@ -265,7 +265,7 @@ mod tests {
     }
 
     fn skip_if_landlock_unavailable(policy: SandboxPolicy, workspace: &Path) -> bool {
-        let result = run_in_restricted_thread(policy, workspace, || Ok::<_, LoomError>(()));
+        let result = run_in_restricted_thread(policy, workspace, || Ok::<_, NoniusError>(()));
         if result.is_err() {
             eprintln!(
                 "skipping: runner does not provide the Landlock rights required by {policy:?}"
@@ -286,7 +286,7 @@ mod tests {
         let outside_file = outside.0.join("denied.txt");
         let result =
             run_in_restricted_thread(SandboxPolicy::WorkspaceWrite, &workspace.0, move || {
-                fs::write(&in_workspace, "allowed").map_err(|error| LoomError::Tool {
+                fs::write(&in_workspace, "allowed").map_err(|error| NoniusError::Tool {
                     name: "test".into(),
                     message: error.to_string(),
                 })?;
@@ -364,7 +364,7 @@ mod tests {
             home.clone(),
             home.join(".ssh"),
             home.join(".aws"),
-            home.join(".loom"),
+            home.join(".nonius"),
             home.join(".gnupg"),
             home.join(".config/gcloud"),
             home.join(".cargo"),

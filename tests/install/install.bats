@@ -5,15 +5,15 @@ setup() {
     installer="$BATS_TEST_DIRNAME/../../install.sh"
     lib="$root/functions.sh"
     sed '$d' "$installer" >"$lib"
-    export HOME="$root/home" LOOM_HOME="$root/home/.loom"
-    export TMPDIR="$root/tmp" LOOM_INSTALL_DIR="$root/home/with space/bin"
+    export HOME="$root/home" NONIUS_HOME="$root/home/.nonius"
+    export TMPDIR="$root/tmp" NONIUS_INSTALL_DIR="$root/home/with space/bin"
     export LANG=C LC_ALL=C CI=1 SHELL=/bin/bash
-    export LOOM_SKIP_SETUP=1
-    unset LOOM_RELEASE_DIR LOOM_RELEASE_BASE LOOM_VERSION LOOM_NO_MODIFY_PATH
+    export NONIUS_SKIP_SETUP=1
+    unset NONIUS_RELEASE_DIR NONIUS_RELEASE_BASE NONIUS_VERSION NONIUS_NO_MODIFY_PATH
     mkdir -p "$HOME" "$TMPDIR"
     source "$lib"
     target=$(detect_target "$(uname -s)" "$(uname -m)" "${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}")
-    case "$target" in *windows*) command_path="$LOOM_INSTALL_DIR/loom.exe" ;; *) command_path="$LOOM_INSTALL_DIR/loom" ;; esac
+    case "$target" in *windows*) command_path="$NONIUS_INSTALL_DIR/nonius.exe" ;; *) command_path="$NONIUS_INSTALL_DIR/nonius" ;; esac
 }
 
 teardown() {
@@ -28,13 +28,13 @@ start_release() {
         kill -0 "$server" || { cat "$root/server.log"; return 1; }
         sleep 0.2
     done
-    export LOOM_RELEASE_BASE="https://127.0.0.1:$(cat "$root/release/port")/releases"
+    export NONIUS_RELEASE_BASE="https://127.0.0.1:$(cat "$root/release/port")/releases"
     export CURL_CA_BUNDLE="$root/release/cert.pem"
     if command -v cygpath >/dev/null; then export CURL_CA_BUNDLE="$(cygpath -w "$CURL_CA_BUNDLE")"; fi
 }
 
 install() {
-    "${LOOM_TEST_SHELL:-sh}" "$installer" "$@" </dev/null
+    "${NONIUS_TEST_SHELL:-sh}" "$installer" "$@" </dev/null
 }
 
 @test "target detection includes Rosetta, emulated Windows and WSL" {
@@ -57,13 +57,13 @@ install() {
 }
 
 @test "dry run has no side effects and uses a plain output snapshot" {
-    [[ "$release_base_default" == https://github.com/always-loom/loom/releases ]]
+    [[ "$release_base_default" == https://github.com/koff1ee/nonius/releases ]]
     run install --dry-run --plain --version 9.1.2 --no-modify-path
     [[ "$status" == 0 ]]
-    expected=$(printf 'Loom Installer\nAI coding agent for your terminal\n[1/5] [ok] Detected %s\nDry run %s\n%s/download/v9.1.2/SHA256SUMS' \
+    expected=$(printf 'Nonius Installer\nAI coding agent for your terminal\n[1/5] [ok] Detected %s\nDry run %s\n%s/download/v9.1.2/SHA256SUMS' \
         "$target" "$command_path" "$release_base_default")
     [[ "$output" == "$expected" ]]
-    [[ ! -e "$LOOM_HOME" && ! -e "$HOME/.bashrc" ]]
+    [[ ! -e "$NONIUS_HOME" && ! -e "$HOME/.bashrc" ]]
 }
 
 @test "an unset SHELL uses the standard profile" {
@@ -77,34 +77,34 @@ install() {
     run install --no-modify-path --json
     [[ "$status" == 0 ]]
     [[ "$output" == *'"version":"9.1.2"'* ]]
-    [[ "$("$command_path" --version)" == "loom 9.1.2" ]]
+    [[ "$("$command_path" --version)" == "nonius 9.1.2" ]]
     run install --no-modify-path --version 9.1.2
     [[ "$status" == 0 && "$output" == *'Already installed'* ]]
     run install --no-modify-path --version 9.1.2 --force
     [[ "$status" == 0 && "$output" == *'checksum verified'* ]]
     run install --uninstall --no-modify-path
-    [[ "$status" == 0 && ! -e "$command_path" && -s "$LOOM_HOME/logs/install.log" ]]
+    [[ "$status" == 0 && ! -e "$command_path" && -s "$NONIUS_HOME/logs/install.log" ]]
     run install --uninstall --no-modify-path
     [[ "$status" == 0 ]]
     run install --uninstall --purge --no-modify-path
-    [[ "$status" == 2 && -d "$LOOM_HOME" ]]
+    [[ "$status" == 2 && -d "$NONIUS_HOME" ]]
     run install --uninstall --purge --yes --no-modify-path
-    [[ "$status" == 0 && ! -e "$LOOM_HOME" ]]
+    [[ "$status" == 0 && ! -e "$NONIUS_HOME" ]]
 }
 
 @test "PATH blocks preserve content, quote filenames, and are idempotent" {
     if [[ "$target" == *windows* ]]; then skip 'Unix shell profile'; fi
     printf '# preserved\n' >"$HOME/.bashrc"
-    export LOOM_INSTALL_DIR="$root/home/with 'quote/bin"
+    export NONIUS_INSTALL_DIR="$root/home/with 'quote/bin"
     start_release good
     run install
     [[ "$status" == 0 ]]
     run install
     [[ "$status" == 0 ]]
-    [[ "$(grep -c '^# >>> loom >>>$' "$HOME/.bashrc")" == 1 ]]
+    [[ "$(grep -c '^# >>> nonius >>>$' "$HOME/.bashrc")" == 1 ]]
     run sh -c '. "$1"; . "$1"; printf "%s\n" "$PATH"' sh "$HOME/.bashrc"
-    [[ "$status" == 0 && "$output" == "$LOOM_INSTALL_DIR:"* ]]
-    [[ "${output#"$LOOM_INSTALL_DIR:"}" != *"$LOOM_INSTALL_DIR:"* ]]
+    [[ "$status" == 0 && "$output" == "$NONIUS_INSTALL_DIR:"* ]]
+    [[ "${output#"$NONIUS_INSTALL_DIR:"}" != *"$NONIUS_INSTALL_DIR:"* ]]
     run install --uninstall
     [[ "$status" == 0 ]]
     [[ "$(cat "$HOME/.bashrc")" == '# preserved' ]]

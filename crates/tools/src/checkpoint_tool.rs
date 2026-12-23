@@ -2,7 +2,7 @@
 
 use crate::{parse_arguments, tool_error, Tool, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -81,7 +81,7 @@ impl<A: CheckpointApi + 'static> Tool for CheckpointTool<A> {
 
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         if context.cancellation().is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let arguments: Arguments = parse_arguments(NAME, arguments)?;
         if matches!(arguments.action, Action::Undo | Action::Rewind) {
@@ -93,7 +93,7 @@ impl<A: CheckpointApi + 'static> Tool for CheckpointTool<A> {
         let api = Arc::clone(&self.api);
         let output = tokio::task::spawn_blocking(move || execute_action(&api, &arguments))
             .await
-            .map_err(|_| LoomError::Internal("checkpoint: tool task failed".into()))??;
+            .map_err(|_| NoniusError::Internal("checkpoint: tool task failed".into()))??;
         Ok(output)
     }
 }
@@ -199,7 +199,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .clone()
-                .ok_or_else(|| LoomError::Internal("fake undo missing".into()))
+                .ok_or_else(|| NoniusError::Internal("fake undo missing".into()))
         }
 
         fn rewind(&self, target: &str) -> Result<CheckpointInfo> {
@@ -208,7 +208,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .clone()
-                .ok_or_else(|| LoomError::Internal("fake rewind missing".into()))
+                .ok_or_else(|| NoniusError::Internal("fake rewind missing".into()))
         }
     }
 

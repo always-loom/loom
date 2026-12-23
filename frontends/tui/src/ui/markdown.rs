@@ -35,7 +35,7 @@ pub fn status_badge(label: &str, theme: &Theme) -> Span<'static> {
             .bg(Color::Rgb(20, 54, 72))
             .add_modifier(Modifier::BOLD),
         "You" => theme.user,
-        "Loom" => Style::default()
+        "Nonius" => Style::default()
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD),
         _ => theme.muted,
@@ -540,18 +540,18 @@ mod tests {
     #[test]
     fn renders_aligned_markdown_tables() {
         let theme = Theme::default();
-        let table = "| Name | Role |\n| --- | --- |\n| Loom | Rust Agent |\n| AI | Assistant |";
+        let table = "| Name | Role |\n| --- | --- |\n| Nonius | Rust Agent |\n| AI | Assistant |";
         let lines = render_markdown(table, theme.assistant, &theme);
 
         assert_eq!(lines.len(), 4);
-        assert_eq!(line_text(&lines[0]), "Name │ Role      ");
+        assert_eq!(line_text(&lines[0]), "Name   │ Role      ");
         assert!(lines[0].spans[0]
             .style
             .add_modifier
             .contains(Modifier::BOLD));
-        assert_eq!(line_text(&lines[1]), "─────┼───────────");
-        assert_eq!(line_text(&lines[2]), "Loom │ Rust Agent");
-        assert_eq!(line_text(&lines[3]), "AI   │ Assistant ");
+        assert_eq!(line_text(&lines[1]), "───────┼───────────");
+        assert_eq!(line_text(&lines[2]), "Nonius │ Rust Agent");
+        assert_eq!(line_text(&lines[3]), "AI     │ Assistant ");
     }
 
     #[test]
@@ -580,7 +580,7 @@ mod tests {
 
         assert_eq!(status_badge("You", &theme).style, theme.user);
         assert_eq!(
-            status_badge("Loom", &theme).style.fg,
+            status_badge("Nonius", &theme).style.fg,
             Some(Color::Cyan)
         );
         assert_eq!(status_badge("Other", &theme).style, theme.muted);
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn styles_urls_paths_line_numbers_home_mentions_and_commands() {
         let theme = Theme::default();
-        let text = "See https://example.com, edit path/to/file.rs:42 and ~/.loom/config.toml, check crates/agent, ask @notes.md, run /help and /mode.";
+        let text = "See https://example.com, edit path/to/file.rs:42 and ~/.nonius/config.toml, check crates/agent, ask @notes.md, run /help and /mode.";
         let lines = render_markdown(text, theme.assistant, &theme);
         let spans = &lines[0].spans;
 
@@ -603,7 +603,7 @@ mod tests {
             .any(|span| span.content == "path/to/file.rs:42" && span.style == theme.path_file));
         assert!(spans
             .iter()
-            .any(|span| span.content == "~/.loom/config.toml" && span.style == theme.path_file));
+            .any(|span| span.content == "~/.nonius/config.toml" && span.style == theme.path_file));
         assert!(spans
             .iter()
             .any(|span| span.content == "crates/agent" && span.style == theme.path_directory));

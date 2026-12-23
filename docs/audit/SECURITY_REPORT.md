@@ -1,4 +1,4 @@
-# Loom — Audit keamanan
+# Nonius — Audit keamanan
 
 **G5 dan G6: FAIL.** Pada default `workspace-write`, tool biasa memeriksa izin sebelum eksekusi. Hook dan checkpoint memiliki jalur eksekusi sendiri dengan kontrol yang kurang. Konfigurasi proyek juga dapat mengubah kebijakan yang seharusnya dikendalikan pengguna.
 
@@ -6,17 +6,17 @@ Bukti di bawah berasal dari penelusuran source pada commit `f343e861ebd049415e46
 
 ## Threat model
 
-Loom berjalan dengan hak akun lokal, mengirim konteks ke provider, dan dapat menjalankan subprocess. Aset utamanya adalah isi workspace, perubahan yang belum di-commit, kredensial akun, sesi SQLite, catatan memori, snapshot, dan konfigurasi. Provider dan server MCP merupakan tujuan pengiriman data terpisah. Berkas proyek, konfigurasi proyek, output tool, hasil web, hasil subagent dan paket pihak ketiga dapat berasal dari pihak yang berbeda dengan pengguna yang menyetujui sesi.
+Nonius berjalan dengan hak akun lokal, mengirim konteks ke provider, dan dapat menjalankan subprocess. Aset utamanya adalah isi workspace, perubahan yang belum di-commit, kredensial akun, sesi SQLite, catatan memori, snapshot, dan konfigurasi. Provider dan server MCP merupakan tujuan pengiriman data terpisah. Berkas proyek, konfigurasi proyek, output tool, hasil web, hasil subagent dan paket pihak ketiga dapat berasal dari pihak yang berbeda dengan pengguna yang menyetujui sesi.
 
 | Batas kepercayaan | Permukaan dan risiko | Kontrol yang terlihat di source |
 |---|---|---|
-| Pengguna → workspace yang diambil dari pihak lain | `loom.toml`, `.env`, instruksi proyek, skill, custom command. Proyek dapat mengubah konfigurasi berhak tinggi. | Loader memvalidasi format. Otorisasi asal konfigurasi belum ada pada jalur yang ditinjau. F-001. |
+| Pengguna → workspace yang diambil dari pihak lain | `nonius.toml`, `.env`, instruksi proyek, skill, custom command. Proyek dapat mengubah konfigurasi berhak tinggi. | Loader memvalidasi format. Otorisasi asal konfigurasi belum ada pada jalur yang ditinjau. F-001. |
 | Model → operasi lokal | Shell, file, hooks, checkpoint, LSP dan subagent. Instruksi dalam data dapat mendorong tool call yang merusak atau mengungkap data. | Izin dievaluasi pada tool standar. Tool memakai jalur eksekusi yang berbeda. F-002, F-003, F-005 dan F-008. |
 | Agent utama → subagent | Sesi disimpan terpisah, provider dan registry dipakai bersama. Worktree bersifat opsional dan dapat mengubah metadata Git. | Konfigurasi dasar disalin, tool approval diteruskan atau ditolak jika handler absen. Registry bersama dan hook perlu diuji untuk efek lintas worktree. [subagent.rs](../../crates/agent/src/subagent.rs#L403). |
-| Proses Loom → child lokal | Subprocess dapat membaca environment dan data yang masih dapat dijangkau oleh sandbox. Dependency command berasal dari lingkungan host. | Linux memakai Landlock, macOS memakai Seatbelt. Windows memakai path policy di tingkat aplikasi. F-002, F-003, F-004. |
-| Loom → provider, web, MCP dan layanan chat | Konten proyek, output, lampiran, kunci dan data lintas sesi. Konten eksternal dapat berisi instruksi yang tidak berwenang. | Guard teks pada permintaan LLM. `web_fetch` memvalidasi HTTPS dan DNS, menambatkan alamat, menonaktifkan proxy dan redirect. Bukti dinamis SSRF, prompt injection, gateway dan OAuth masih dibutuhkan. F-001, F-006, F-007. [web_fetch.rs](../../crates/tools/src/web_fetch.rs#L59). |
+| Proses Nonius → child lokal | Subprocess dapat membaca environment dan data yang masih dapat dijangkau oleh sandbox. Dependency command berasal dari lingkungan host. | Linux memakai Landlock, macOS memakai Seatbelt. Windows memakai path policy di tingkat aplikasi. F-002, F-003, F-004. |
+| Nonius → provider, web, MCP dan layanan chat | Konten proyek, output, lampiran, kunci dan data lintas sesi. Konten eksternal dapat berisi instruksi yang tidak berwenang. | Guard teks pada permintaan LLM. `web_fetch` memvalidasi HTTPS dan DNS, menambatkan alamat, menonaktifkan proxy dan redirect. Bukti dinamis SSRF, prompt injection, gateway dan OAuth masih dibutuhkan. F-001, F-006, F-007. [web_fetch.rs](../../crates/tools/src/web_fetch.rs#L59). |
 | Pengguna lokal → data persisten | Sesi, checkpoint, memori, audit log, token OAuth dan keyring. Risiko akses akun lokal lain atau pengungkapan setelah resume. | Guard input awal, redaksi log dan API key Debug, keyring opsional. Penyimpanan OAuth memakai mode Unix eksplisit untuk file baru. F-007. [secrets.rs](../../crates/security/src/secrets.rs#L57) · [oauth.rs](../../crates/mcp/src/oauth.rs#L128). |
-| Client → server Loom | Permintaan, tool approval dan output sesi melewati WebSocket lokal. | Hanya bind loopback, bearer token, batas koneksi dan ukuran pesan, serta penolakan approval cakupan sesi melalui WS. Isolasi pengguna dan perilaku runtime masih UNVERIFIED. [server/main.rs](../../frontends/server/src/main.rs#L12) · [routes.rs](../../frontends/server/src/routes.rs#L23) · [events.rs](../../frontends/server/src/events.rs#L39). |
+| Client → server Nonius | Permintaan, tool approval dan output sesi melewati WebSocket lokal. | Hanya bind loopback, bearer token, batas koneksi dan ukuran pesan, serta penolakan approval cakupan sesi melalui WS. Isolasi pengguna dan perilaku runtime masih UNVERIFIED. [server/main.rs](../../frontends/server/src/main.rs#L12) · [routes.rs](../../frontends/server/src/routes.rs#L23) · [events.rs](../../frontends/server/src/events.rs#L39). |
 
 ## Permission dan sandbox
 
@@ -38,9 +38,9 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Provenans dan tingkat kepercayaan hilang saat seluruh TOML digabung. Workspace yang berasal dari pihak lain dapat memperluas hak executable atau mengubah tujuan pengiriman data dan kunci.
 - **Solusi dan file** — Di `crates/config`, pisahkan pengaturan organisasi/pengguna dan proyek melalui allowlist. Blok penurunan sandbox, perubahan endpoint/kredensial, dan konfigurasi executable dari proyek sebelum ada trust store yang dikelola pengguna. Terapkan di `crates/core`, termasuk mode non-interaktif. Tampilkan asal keputusan dalam `doctor`.
 - **Dependensi dan estimasi** — Dasar untuk F-002 dan F-006. L.
-- **Verifikasi dan penerimaan** — Setelah menambah regresi, `cargo test -p loom-config -p loom-core --locked`. Konfigurasi proyek yang belum dipercaya hanya dapat memilih pengaturan yang diizinkan, hasil merge tidak menurunkan policy pengguna dan tidak mengubah tujuan kredensial. Mode headless gagal tertutup ketika trust dibutuhkan.
+- **Verifikasi dan penerimaan** — Setelah menambah regresi, `cargo test -p nonius-config -p nonius-core --locked`. Konfigurasi proyek yang belum dipercaya hanya dapat memilih pengaturan yang diizinkan, hasil merge tidak menurunkan policy pengguna dan tidak mengubah tujuan kredensial. Mode headless gagal tertutup ketika trust dibutuhkan.
 
-## F-002 — Hook memakai hak proses Loom sebelum persetujuan tool
+## F-002 — Hook memakai hak proses Nonius sebelum persetujuan tool
 
 - **Gate, severity, target, status, confidence** — G5/G6 · BLOCKER · A/B/C · FAIL · Tinggi.
 - **Komponen dan file** — [Core](../../crates/core/src/lib.rs#L1211) · [dispatch session_start](../../crates/agent/src/loop.rs#L220) · [dispatch before_tool](../../crates/agent/src/loop.rs#L432) · [HookRunner](../../crates/hooks/src/runner.rs#L148).
@@ -50,7 +50,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Dispatcher lifecycle memiliki jalur peluncuran terpisah. Script plugin atau proyek dapat memakai hak akun lokal. Penolakan tool selanjutnya tidak dapat membatalkan efek hook.
 - **Solusi dan file** — Ubah `crates/hooks`, `crates/core` dan `crates/agent` agar hook eksternal memakai broker izin, launcher sandbox dan payload minimum. Pisahkan observer checkpoint internal dari subprocess. Nonaktifkan hook eksternal di profil rilis awal bila perubahan belum tersedia.
 - **Dependensi dan estimasi** — F-001 dan F-003 untuk rancangan akhir. M untuk menutup jalur rilis, L untuk integrasi.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-hooks -p loom-core -p loom-agent --locked` setelah menambah regresi. Observer internal tetap berfungsi. Counter peluncuran pada fake launcher tetap nol untuk hook belum disetujui, policy yang menolak, dan keputusan batal.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-hooks -p nonius-core -p nonius-agent --locked` setelah menambah regresi. Observer internal tetap berfungsi. Counter peluncuran pada fake launcher tetap nol untuk hook belum disetujui, policy yang menolak, dan keputusan batal.
 
 ## F-003 — Subprocess mewarisi rahasia dan dapat membaca terlalu luas
 
@@ -62,7 +62,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Launcher mengasumsikan pembatasan write cukup untuk mengisolasi pekerjaan. Kredensial dan berkas host dapat terekspos ke child atau hasil eksekusi. Egress proses serta akses socket lokal di luar hak yang dipasang belum diuji.
 - **Solusi dan file** — Pusatkan peluncuran pada `crates/sandbox`. Bersihkan environment, whitelist variabel, gunakan home sementara, allowlist file/toolchain yang diperlukan, dan blok resource sensitif. LSP tool sudah memiliki pola parsial whitelist environment yang dapat ditinjau. [lsp/client.rs](../../crates/lsp/src/client.rs#L173).
 - **Dependensi dan estimasi** — F-004 untuk Windows; F-002 memakai launcher yang sama. L.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-sandbox -p loom-tools -p loom-custom-tools -p loom-mcp --locked` setelah menambah regresi. Child pada profil aman hanya menerima variabel dan mount yang diizinkan. Fixture build masih dapat dieksekusi dengan policy tersebut. Bukti runtime diperlukan per OS yang dinyatakan didukung.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-sandbox -p nonius-tools -p nonius-custom-tools -p nonius-mcp --locked` setelah menambah regresi. Child pada profil aman hanya menerima variabel dan mount yang diizinkan. Fixture build masih dapat dieksekusi dengan policy tersebut. Bukti runtime diperlukan per OS yang dinyatakan didukung.
 
 ## F-004 — Proses Windows tidak diisolasi oleh OS
 
@@ -74,7 +74,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Implementasi OS belum tersedia. Child yang disetujui memiliki jangkauan filesystem/jaringan sesuai proses akun lokal. Pada `read-only`, shell biasa ditolak, tetapi startup MCP memakai approval terpisah dan tetap memilih `PathPolicyOnly`.
 - **Solusi dan file** — Tunda klaim Windows untuk alpha. Untuk mengaktifkannya kembali, implementasikan model isolasi subprocess Windows di `crates/sandbox` dan susun policy bagi turunan. Blok child pada profil aman ketika mekanisme gagal. Alternatifnya, buat Windows resmi hanya mendukung profil yang menonaktifkan tool subprocess dan uji fungsi yang tersisa.
 - **Dependensi dan estimasi** — F-003 dan verifikasi native Windows. L untuk isolasi.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-sandbox -p loom-permission -p loom-mcp --locked` di Windows ditambah pengujian native job/child. Runtime dan dokumentasi harus menyampaikan backend sebenarnya dan capability yang dinonaktifkan.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-sandbox -p nonius-permission -p nonius-mcp --locked` di Windows ditambah pengujian native job/child. Runtime dan dokumentasi harus menyampaikan backend sebenarnya dan capability yang dinonaktifkan.
 
 ## F-005 — Izin path dan operasi file memakai referensi path terpisah
 
@@ -86,7 +86,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Tidak ada handle stabil yang menambatkan akses ke workspace. Efek akses di luar workspace bergantung pada perubahan path bersamaan atau semantik filesystem. Besaran dampak runtime UNVERIFIED.
 - **Solusi dan file** — Di `crates/tools/src/lib.rs` dan tool file, gunakan API filesystem berbasis handle dengan resolusi relatif ke root workspace dan kebijakan symlink eksplisit. Pada edit/write, tahan handle direktori dan pastikan preview tetap cocok saat commit atomik. Audit helper permission di `crates/permission` dan pemanggil lain.
 - **Dependensi dan estimasi** — API OS/volume, F-003 bila dipilih broker file. L.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-tools -p loom-permission --locked` setelah menambah tes invariant object pada pergantian path. Validasi native pada volume peka dan tidak peka kapitalisasi.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-tools -p nonius-permission --locked` setelah menambah tes invariant object pada pergantian path. Validasi native pada volume peka dan tidak peka kapitalisasi.
 
 ## F-006 — MCP HTTP tidak menerapkan kebijakan egress yang setara
 
@@ -98,7 +98,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Izin command digunakan untuk mencakup aksi outbound yang sifatnya berbeda. Data dari prompt/model dapat diteruskan ke pihak lain pada konfigurasi yang diaktifkan dan tool yang telah diizinkan. HTTP MCP bersifat opsional sehingga bisa dikeluarkan dari profil rilis awal.
 - **Solusi dan file** — Tambahkan policy egress tujuan dan data pada `crates/mcp`, `crates/permission`, `crates/security` dan `crates/config`. Identitas approval meliputi tujuan dan ruang lingkup aksi. Tolak kredensial HTTP non-loopback, batasi redirect, dan beri pilihan lokal eksplisit bila dibutuhkan.
 - **Dependensi dan estimasi** — F-001. M hingga L menurut cakupan policy.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-mcp -p loom-permission -p loom-security --locked` setelah menambah regresi. Transport sintetis hanya menerima data yang lolos policy dan approval. Pilihan nonaktif memastikan connector tidak dipanggil.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-mcp -p nonius-permission -p nonius-security --locked` setelah menambah regresi. Transport sintetis hanya menerima data yang lolos policy dan approval. Pilihan nonaktif memastikan connector tidak dipanggil.
 
 ## F-007 — Guard outbound tidak melindungi semua jalur penyimpanan
 
@@ -110,7 +110,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Kontrol digantungkan pada transport LLM. Data sensitif dapat tertahan di sesi, serta berpotensi terbaca lewat ekspor atau pengaturan permission host yang longgar. Gambar/PDF membutuhkan kontrol berbagi tersendiri.
 - **Solusi dan file** — Pindai/redaksi sebelum menyimpan pesan, diff dan output. Terapkan direktori dan file owner-only termasuk SQLite sidecar serta migrasi permission berkas lama. Pertimbangkan deskripsi file dan preview dengan persetujuan eksplisit untuk attachment yang tak dapat dipindai andal.
 - **Dependensi dan estimasi** — `crates/agent`, `crates/session`, `crates/security`, `crates/attachments`, `crates/core`. M untuk kebijakan persist dan permission, L jika mencakup inspeksi format.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-core -p loom-agent -p loom-session -p loom-security --locked`. Canary sintetis tidak muncul sebagai teks mentah di database, ekspor atau session replay. Mode file terbukti per platform. Lampiran yang tidak bisa dipindai memiliki indikasi serta persetujuan berbagi.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-core -p nonius-agent -p nonius-session -p nonius-security --locked`. Canary sintetis tidak muncul sebagai teks mentah di database, ekspor atau session replay. Mode file terbukti per platform. Lampiran yang tidak bisa dipindai memiliki indikasi serta persetujuan berbagi.
 
 ## F-008 — Checkpoint restore dapat mengubah dan menghapus berkas tanpa approval
 
@@ -122,7 +122,7 @@ Izin satu kali dikonsumsi saat eksekusi, sedangkan approval sesi disimpan di mem
 - **Akar dan dampak** — Checkpoint diperlakukan sebagai layanan internal walaupun aksi mutasinya tersedia bagi model. Perubahan lokal dan file untracked dapat hilang. Akses serta integritas workspace menjadi syarat blocker.
 - **Solusi dan file** — Segera keluarkan mutasi checkpoint dari registry model bila release dipersempit. Untuk mendukungnya, tambahkan permission khusus di `crates/tools` dan `crates/permission`, preview dan backup di `crates/checkpoint`, validasi lingkup pada `crates/agent` dan `crates/core`. Mutasi harus mempertahankan file pengguna di luar delta checkpoint.
 - **Dependensi dan estimasi** — F-005 untuk operasi berbasis path. M untuk mitigasi awal, L untuk restore transaksional.
-- **Verifikasi dan penerimaan** — `cargo test -p loom-core -p loom-checkpoint -p loom-tools --locked` setelah regresi. Fake checkpoint backend tidak menerima operasi mutasi ketika read-only, izin ditolak, target berubah, atau scope berbeda. Restore normal mempertahankan perubahan pengguna yang tidak termasuk delta.
+- **Verifikasi dan penerimaan** — `cargo test -p nonius-core -p nonius-checkpoint -p nonius-tools --locked` setelah regresi. Fake checkpoint backend tidak menerima operasi mutasi ketika read-only, izin ditolak, target berubah, atau scope berbeda. Restore normal mempertahankan perubahan pengguna yang tidak termasuk delta.
 
 ## Bukti yang masih diperlukan
 

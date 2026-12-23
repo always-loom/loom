@@ -30,11 +30,11 @@ def version_for(tag):
 
 def package(version, target, output):
     windows = target.endswith("windows-msvc")
-    name = "loom.exe" if windows else "loom"
+    name = "nonius.exe" if windows else "nonius"
     binary = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / target / "release" / name
     files = {
         name: (binary.read_bytes(), 0o755),
-        "README": (f"Loom {version}\nTarget: {target}\nRun {name} --version, then {name} setup.\n".encode(), 0o644),
+        "README": (f"Nonius {version}\nTarget: {target}\nRun {name} --version, then {name} setup.\n".encode(), 0o644),
     }
     if (ROOT / "LICENSE").is_file():
         files["LICENSE"] = ((ROOT / "LICENSE").read_bytes(), 0o644)
@@ -44,7 +44,7 @@ def package(version, target, output):
             0o644,
         )
     output.mkdir(parents=True, exist_ok=True)
-    basename = f"loom-{version}-{target}"
+    basename = f"nonius-{version}-{target}"
     if windows:
         with zipfile.ZipFile(output / f"{basename}.zip", "w") as archive:
             for filename, (data, mode) in files.items():

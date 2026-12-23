@@ -1,5 +1,5 @@
 [package]
-name = "loom-cli"
+name = "nonius-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,14 @@ workspace = true
 [dependencies]
 clap = { workspace = true }
 flate2 = { workspace = true }
-loom-core = { workspace = true }
-loom-exec = { path = "../exec" }
-loom-installer = { workspace = true }
-loom-marketplace = { workspace = true }
-loom-mcp = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
-loom-tui = { path = "../tui" }
+nonius-core = { workspace = true }
+nonius-exec = { path = "../exec" }
+nonius-installer = { workspace = true }
+nonius-marketplace = { workspace = true }
+nonius-mcp = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
+nonius-tui = { path = "../tui" }
 reqwest = { workspace = true }
 rpassword = { workspace = true }
 semver = { workspace = true }
@@ -33,5 +33,5 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [[bin]]
-name = "loom"
+name = "nonius"
 path = "src/main.rs"

@@ -170,7 +170,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!("loom_keybindings_{tag}_{nanos}.toml"))
+        std::env::temp_dir().join(format!("nonius_keybindings_{tag}_{nanos}.toml"))
     }
 
     #[test]

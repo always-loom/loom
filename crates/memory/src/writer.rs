@@ -2,10 +2,10 @@
 
 use crate::store::{MemoryStore, MAX_NOTE_BYTES};
 use async_trait::async_trait;
-use loom_permission::{PermissionAction, PermissionRequest};
-use loom_protocol::{LoomError, Result};
-use loom_security::secrets::SecretScanner;
-use loom_tools::{Tool, ToolContext, ToolDefinition, ToolOutput};
+use nonius_permission::{PermissionAction, PermissionRequest};
+use nonius_protocol::{NoniusError, Result};
+use nonius_security::secrets::SecretScanner;
+use nonius_tools::{Tool, ToolContext, ToolDefinition, ToolOutput};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -51,7 +51,7 @@ impl Tool for MemoryTool {
 
     async fn execute(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutput> {
         if context.cancellation().is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         if context.workspace_root() != self.store.workspace() {
             return Err(tool_error(
@@ -80,13 +80,13 @@ impl Tool for MemoryTool {
         let cancel = context.cancellation().clone();
         let id = tokio::task::spawn_blocking(move || store.save(&note, &cancel))
             .await
-            .map_err(|_| LoomError::Internal("memory write task failed".into()))??;
+            .map_err(|_| NoniusError::Internal("memory write task failed".into()))??;
         Ok(ToolOutput::new(format!("Saved workspace memory #{id}.")))
     }
 }
 
-fn tool_error(message: &str) -> LoomError {
-    LoomError::Tool {
+fn tool_error(message: &str) -> NoniusError {
+    NoniusError::Tool {
         name: NAME.into(),
         message: message.into(),
     }

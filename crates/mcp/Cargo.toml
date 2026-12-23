@@ -1,5 +1,5 @@
 [package]
-name = "loom-mcp"
+name = "nonius-mcp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,14 +9,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-auth = { workspace = true }
-loom-platform = { workspace = true }
-loom-config = { workspace = true }
-loom-sandbox = { workspace = true }
-loom-tools = { workspace = true }
-loom-permission = { workspace = true }
-loom-security = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-auth = { workspace = true }
+nonius-platform = { workspace = true }
+nonius-config = { workspace = true }
+nonius-sandbox = { workspace = true }
+nonius-tools = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-security = { workspace = true }
 async-trait = { workspace = true }
 rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest", "auth"] }
 reqwest = { workspace = true }

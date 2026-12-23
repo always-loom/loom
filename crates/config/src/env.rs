@@ -1,6 +1,6 @@
 //! Read `.env` files without modifying the process environment.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::collections::BTreeMap;
 
 pub type Environment = BTreeMap<String, String>;
@@ -10,7 +10,7 @@ pub fn parse_dotenv(source: &str) -> Result<Environment> {
     let mut variables = Environment::new();
     for (index, entry) in dotenvy::from_read_iter(source.as_bytes()).enumerate() {
         let (key, value) = entry.map_err(|_| {
-            LoomError::Config(format!("invalid .env format at entry {}", index + 1))
+            NoniusError::Config(format!("invalid .env format at entry {}", index + 1))
         })?;
         variables.entry(key).or_insert(value);
     }
@@ -35,12 +35,12 @@ mod tests {
     #[test]
     fn parses_dotenv_values_and_process_environment_wins() {
         let dotenv = parse_dotenv(
-            "OPENAI_API_KEY='from dotenv'\nLOOM_MODEL=small\nDUPLICATE=first\nDUPLICATE=last\n",
+            "OPENAI_API_KEY='from dotenv'\nNONIUS_MODEL=small\nDUPLICATE=first\nDUPLICATE=last\n",
         )
         .unwrap();
         let process = Environment::from([
             ("OPENAI_API_KEY".into(), "from process".into()),
-            ("LOOM_PROFILE".into(), "work".into()),
+            ("NONIUS_PROFILE".into(), "work".into()),
         ]);
         let merged = merge(dotenv, &process);
 
@@ -48,8 +48,8 @@ mod tests {
             merged.get("OPENAI_API_KEY").map(String::as_str),
             Some("from process")
         );
-        assert_eq!(merged.get("LOOM_MODEL").map(String::as_str), Some("small"));
-        assert_eq!(merged.get("LOOM_PROFILE").map(String::as_str), Some("work"));
+        assert_eq!(merged.get("NONIUS_MODEL").map(String::as_str), Some("small"));
+        assert_eq!(merged.get("NONIUS_PROFILE").map(String::as_str), Some("work"));
         assert_eq!(merged.get("DUPLICATE").map(String::as_str), Some("first"));
     }
 

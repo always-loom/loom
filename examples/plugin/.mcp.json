@@ -3,7 +3,7 @@
     "example": {
       "enabled": false,
       "command": "npx",
-      "args": ["-y", "@loom/example-server"]
+      "args": ["-y", "@nonius/example-server"]
     }
   }
 }

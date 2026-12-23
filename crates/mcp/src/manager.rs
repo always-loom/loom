@@ -2,12 +2,12 @@
 
 use crate::{client::McpClient, transport::DefaultConnector};
 use async_trait::async_trait;
-use loom_config::{McpServerConfig, McpSettings};
-use loom_permission::{PermissionAction, PermissionRequest};
-use loom_platform::os::Os;
-use loom_protocol::{op::Approval, LoomError, Result};
-use loom_sandbox::SandboxPolicy;
-use loom_tools::{ToolContext, ToolDefinition, ToolOutput};
+use nonius_config::{McpServerConfig, McpSettings};
+use nonius_permission::{PermissionAction, PermissionRequest};
+use nonius_platform::os::Os;
+use nonius_protocol::{op::Approval, NoniusError, Result};
+use nonius_sandbox::SandboxPolicy;
+use nonius_tools::{ToolContext, ToolDefinition, ToolOutput};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -38,7 +38,7 @@ pub trait McpConnector: Send + Sync {
     ) -> Result<McpClient>;
 }
 
-/// State of an MCP server during the Loom process lifetime.
+/// State of an MCP server during the Nonius process lifetime.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ServerStatus {
     Disabled,
@@ -204,7 +204,7 @@ impl McpProvider for McpManager {
         cancel: &CancellationToken,
     ) -> Result<McpStartReport> {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let pending: Vec<String> = self
             .lock()
@@ -217,7 +217,7 @@ impl McpProvider for McpManager {
         let mut report = McpStartReport::default();
         for name in pending {
             if cancel.is_cancelled() {
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
             let Some(config) = self.settings.servers.get(&name) else {
                 continue;
@@ -250,7 +250,7 @@ impl McpProvider for McpManager {
             let decision = tokio::select! {
                 _ = cancel.cancelled() => {
                     self.set_status(&name, ServerStatus::Pending);
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 decision = approval.approve_server(&name, &summary, cancel) => decision,
             };
@@ -278,7 +278,7 @@ impl McpProvider for McpManager {
             let connected = tokio::select! {
                 _ = cancel.cancelled() => {
                     self.set_status(&name, ServerStatus::Pending);
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 result = tokio::time::timeout(
                     START_TIMEOUT,
@@ -295,9 +295,9 @@ impl McpProvider for McpManager {
                     self.mark_failed(&name, message.clone());
                     report.failed.push((name, message));
                 }
-                Ok(Err(LoomError::Cancelled)) => {
+                Ok(Err(NoniusError::Cancelled)) => {
                     self.set_status(&name, ServerStatus::Pending);
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 Ok(Err(error)) => {
                     let message = error.to_string();
@@ -421,7 +421,7 @@ impl McpProvider for McpManager {
             found
         };
         let Some((server, original, client)) = found else {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: name.to_string(),
                 message: "no running MCP server provides this tool".into(),
             });
@@ -437,7 +437,7 @@ impl McpProvider for McpManager {
         {
             Some(config) => {
                 let serialized =
-                    serde_json::to_vec(&arguments).map_err(|error| LoomError::Tool {
+                    serde_json::to_vec(&arguments).map_err(|error| NoniusError::Tool {
                         name: name.to_owned(),
                         message: format!("could not summarize MCP request: {error}"),
                     })?;
@@ -466,7 +466,7 @@ impl McpProvider for McpManager {
         let limit = context.max_output_bytes();
         let call = client.call(name, arguments, limit);
         let outcome = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = tokio::time::timeout(context.command_timeout(), call) => result,
         };
         match outcome {
@@ -476,7 +476,7 @@ impl McpProvider for McpManager {
                 }
                 result
             }
-            Err(_) => Err(LoomError::Tool {
+            Err(_) => Err(NoniusError::Tool {
                 name: name.to_string(),
                 message: format!(
                     "MCP tool '{server}:{original}' timed out after {} seconds",
@@ -488,17 +488,17 @@ impl McpProvider for McpManager {
 }
 
 fn ensure_no_secret_args(name: &str, arguments: &Value) -> Result<()> {
-    let scanner = loom_security::secrets::SecretScanner::new()?;
-    let message = loom_protocol::Message::with_content(
-        loom_protocol::Role::Assistant,
-        vec![loom_protocol::ContentBlock::ToolUse {
+    let scanner = nonius_security::secrets::SecretScanner::new()?;
+    let message = nonius_protocol::Message::with_content(
+        nonius_protocol::Role::Assistant,
+        vec![nonius_protocol::ContentBlock::ToolUse {
             id: String::new(),
             name: name.to_owned(),
             input: arguments.clone(),
         }],
     );
     if scanner.message_contains_secret(&message) {
-        return Err(LoomError::Tool {
+        return Err(NoniusError::Tool {
             name: name.to_owned(),
             message: "MCP tool arguments appear to contain a secret or credential; refusing to send".into(),
         });
@@ -544,7 +544,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-mcp-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-mcp-test-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -625,7 +625,7 @@ mod tests {
                     Ok(client)
                 }
                 ConnectorMode::Closed => Ok(test_support::closing_client(name).await),
-                ConnectorMode::Fail => Err(LoomError::Network("boom".into())),
+                ConnectorMode::Fail => Err(NoniusError::Network("boom".into())),
             }
         }
     }
@@ -845,7 +845,7 @@ mod tests {
         let full = ToolContext::new(temp.path(), CancellationToken::new())
             .unwrap()
             .with_sandbox_policy(SandboxPolicy::Full);
-        if full.os() == loom_platform::os::Os::Windows {
+        if full.os() == nonius_platform::os::Os::Windows {
             let error = manager
                 .execute("mcp__test__echo", json!({"text": "hi"}), &full)
                 .await
@@ -854,8 +854,8 @@ mod tests {
             let request = PermissionRequest::command("mcp__test__echo", "mcp test:echo");
             assert!(matches!(
                 full.permissions()
-                    .resolve(&request, loom_protocol::op::Approval::Allow),
-                loom_permission::PermissionOutcome::Allowed
+                    .resolve(&request, nonius_protocol::op::Approval::Allow),
+                nonius_permission::PermissionOutcome::Allowed
             ));
         }
         let output = manager
@@ -895,7 +895,7 @@ mod tests {
             .ensure_started(&FakeApproval::allowing(), &cancel)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
         assert_eq!(manager.status("test"), Some("pending"));
     }
 
@@ -906,7 +906,7 @@ mod tests {
             &json!({"token": "ghp_abcdefghijklmnopqrstuvwxyz123456"}),
         )
         .unwrap_err();
-        assert!(matches!(err, LoomError::Tool { .. }));
+        assert!(matches!(err, NoniusError::Tool { .. }));
         assert!(err.to_string().contains("secret"), "{err}");
 
         let key_err = ensure_no_secret_args(
@@ -914,7 +914,7 @@ mod tests {
             &json!({"nested": {"api_key": "super-secret-value"}}),
         )
         .unwrap_err();
-        assert!(matches!(key_err, LoomError::Tool { .. }));
+        assert!(matches!(key_err, NoniusError::Tool { .. }));
 
         ensure_no_secret_args("mcp__test__echo", &json!({"text": "hello world"})).unwrap();
     }

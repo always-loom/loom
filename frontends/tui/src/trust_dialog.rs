@@ -14,8 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const PROJECT_CONFIG_FILES: [&str; 2] = [".loom/config.toml", "loom.toml"];
-const TRUST_ENV_VAR: &str = "LOOM_TRUST_PROJECT_CONFIG";
+const PROJECT_CONFIG_FILES: [&str; 2] = [".nonius/config.toml", "nonius.toml"];
+const TRUST_ENV_VAR: &str = "NONIUS_TRUST_PROJECT_CONFIG";
 
 /// User decision from the workspace trust prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,7 +140,7 @@ fn should_prompt_workspace_trust_with_env(
     let Some(home) = data_home else {
         return false;
     };
-    has_project_config_risks(workspace) && !loom_core::is_workspace_trusted(home, workspace)
+    has_project_config_risks(workspace) && !nonius_core::is_workspace_trusted(home, workspace)
 }
 
 fn content_has_risky_section(content: &str) -> bool {
@@ -218,7 +218,7 @@ mod tests {
         fn new(prefix: &str) -> Self {
             let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "loom-tui-trust-{prefix}-{}-{id}",
+                "nonius-tui-trust-{prefix}-{}-{id}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).unwrap();
@@ -280,39 +280,39 @@ mod tests {
         let ws = TempDir::new("risks");
         assert!(!has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "model = \"safe\"\n# [hooks]\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "model = \"safe\"\n# [hooks]\n").unwrap();
         assert!(!has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "[hooks]\npost_write = \"echo\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "[hooks]\npost_write = \"echo\"\n").unwrap();
         assert!(has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "[[hooks]]\nevent = \"stop\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "[[hooks]]\nevent = \"stop\"\n").unwrap();
         assert!(has_project_config_risks(&ws.0));
 
-        fs::remove_file(ws.0.join("loom.toml")).unwrap();
-        fs::create_dir_all(ws.0.join(".loom")).unwrap();
+        fs::remove_file(ws.0.join("nonius.toml")).unwrap();
+        fs::create_dir_all(ws.0.join(".nonius")).unwrap();
         fs::write(
-            ws.0.join(".loom/config.toml"),
+            ws.0.join(".nonius/config.toml"),
             "[custom_tools.lint]\ncommand = \"cargo\"\n",
         )
         .unwrap();
         assert!(has_project_config_risks(&ws.0));
 
         fs::write(
-            ws.0.join(".loom/config.toml"),
+            ws.0.join(".nonius/config.toml"),
             "[[custom_tools]]\nname = \"lint\"\n",
         )
         .unwrap();
         assert!(has_project_config_risks(&ws.0));
 
         fs::write(
-            ws.0.join(".loom/config.toml"),
+            ws.0.join(".nonius/config.toml"),
             "[mcp.servers.fs]\ncommand = \"npx\"\n",
         )
         .unwrap();
         assert!(has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join(".loom/config.toml"), "[mcp]\nenabled = true\n").unwrap();
+        fs::write(ws.0.join(".nonius/config.toml"), "[mcp]\nenabled = true\n").unwrap();
         assert!(has_project_config_risks(&ws.0));
     }
 
@@ -320,30 +320,30 @@ mod tests {
     fn has_project_config_risks_detects_inline_dotted_keys() {
         let ws = TempDir::new("inline-dotted");
 
-        fs::write(ws.0.join("loom.toml"), "hooks.pre_tool = \"echo hi\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "hooks.pre_tool = \"echo hi\"\n").unwrap();
         assert!(has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "custom_tools.tools = []\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "custom_tools.tools = []\n").unwrap();
         assert!(has_project_config_risks(&ws.0));
 
         fs::write(
-            ws.0.join("loom.toml"),
+            ws.0.join("nonius.toml"),
             "mcp.servers.foo = { command = \"x\" }\n",
         )
         .unwrap();
         assert!(has_project_config_risks(&ws.0));
 
         fs::write(
-            ws.0.join("loom.toml"),
+            ws.0.join("nonius.toml"),
             "description = \"mcp.servers.foo = bar\"\n",
         )
         .unwrap();
         assert!(!has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "# hooks.pre_tool = \"echo hi\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "# hooks.pre_tool = \"echo hi\"\n").unwrap();
         assert!(!has_project_config_risks(&ws.0));
 
-        fs::write(ws.0.join("loom.toml"), "default_model = \"gpt-4o\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "default_model = \"gpt-4o\"\n").unwrap();
         assert!(!has_project_config_risks(&ws.0));
     }
 
@@ -351,7 +351,7 @@ mod tests {
     fn should_prompt_respects_trust_store_and_env() {
         let data_home = TempDir::new("home");
         let ws = TempDir::new("ws");
-        fs::write(ws.0.join("loom.toml"), "[hooks]\npre = \"echo hi\"\n").unwrap();
+        fs::write(ws.0.join("nonius.toml"), "[hooks]\npre = \"echo hi\"\n").unwrap();
 
         assert!(!should_prompt_workspace_trust_with_env(None, &ws.0, None));
         assert!(should_prompt_workspace_trust_with_env(
@@ -370,7 +370,7 @@ mod tests {
             Some("true")
         ));
 
-        loom_core::trust_workspace(&data_home.0, &ws.0).unwrap();
+        nonius_core::trust_workspace(&data_home.0, &ws.0).unwrap();
         assert!(!should_prompt_workspace_trust_with_env(
             Some(&data_home.0),
             &ws.0,

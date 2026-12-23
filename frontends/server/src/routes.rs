@@ -10,7 +10,7 @@ use axum::{
     routing::get,
     Router,
 };
-use loom_core::Core;
+use nonius_core::Core;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Arc,
@@ -29,7 +29,7 @@ struct Server {
 }
 
 pub fn router(core: Arc<RwLock<Core>>, token: String, stop: CancellationToken) -> Router {
-    let allowed_origins = std::env::var("LOOM_SERVER_ALLOWED_ORIGINS")
+    let allowed_origins = std::env::var("NONIUS_SERVER_ALLOWED_ORIGINS")
         .ok()
         .map(|raw| parse_allowed_origins(&raw))
         .unwrap_or_default();
@@ -166,15 +166,15 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
     use futures_util::{SinkExt, StreamExt};
-    use loom_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
-    use loom_core::CoreBuilder;
-    use loom_provider::mock::MockProvider;
-    use loom_session::SessionStore;
+    use nonius_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
+    use nonius_core::CoreBuilder;
+    use nonius_provider::mock::MockProvider;
+    use nonius_session::SessionStore;
     use std::time::Duration;
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError, Message};
 
     fn test_core(label: &str) -> (Core, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("loom-server-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nonius-server-{label}-{}", std::process::id()));
         let home = dir.join("home");
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&home).unwrap();

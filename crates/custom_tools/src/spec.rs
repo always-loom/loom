@@ -1,6 +1,6 @@
 //! Validated definition of a config-backed custom tool.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -56,12 +56,12 @@ pub fn validate_input(spec: &CustomToolSpec, arguments: &Value) -> Result<()> {
     validate_value(&spec.name, &spec.input_schema, arguments, "arguments")
 }
 
-fn config_error(tool: &str, message: impl std::fmt::Display) -> LoomError {
-    LoomError::Config(format!("custom tool '{tool}': {message}"))
+fn config_error(tool: &str, message: impl std::fmt::Display) -> NoniusError {
+    NoniusError::Config(format!("custom tool '{tool}': {message}"))
 }
 
-fn tool_error(tool: &str, message: impl Into<String>) -> LoomError {
-    LoomError::Tool {
+fn tool_error(tool: &str, message: impl Into<String>) -> NoniusError {
+    NoniusError::Tool {
         name: tool.into(),
         message: message.into(),
     }

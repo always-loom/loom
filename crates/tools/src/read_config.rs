@@ -43,7 +43,7 @@ impl Tool for ReadConfigTool {
         &self,
         arguments: Value,
         context: &ToolContext,
-    ) -> loom_protocol::Result<ToolOutput> {
+    ) -> nonius_protocol::Result<ToolOutput> {
         let arguments: Arguments = parse_arguments(NAME, arguments)?;
         let path = resolve_existing_path(context, &arguments.file_path, NAME).await?;
         let text = read_text_file(context, &path, NAME).await?;
@@ -63,7 +63,7 @@ impl Tool for ReadConfigTool {
     }
 }
 
-fn parse_config(path: &Path, text: &str) -> loom_protocol::Result<Value> {
+fn parse_config(path: &Path, text: &str) -> nonius_protocol::Result<Value> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -90,7 +90,7 @@ fn parse_config(path: &Path, text: &str) -> loom_protocol::Result<Value> {
     }
 }
 
-fn select_section(mut value: Value, section: &str) -> loom_protocol::Result<Value> {
+fn select_section(mut value: Value, section: &str) -> nonius_protocol::Result<Value> {
     for key in section.split('.') {
         if key.is_empty() {
             return Err(tool_error(NAME, "section path contains an empty key"));

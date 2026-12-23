@@ -4,7 +4,7 @@ Fitur 1–15 tersedia sampai commit `1580ef9`. Snapshot verifikasi, binary lokal
 serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-terverifikasi).
 - Checkpoint/undo: `crates/checkpoint`, tool `checkpoint` (`save`/`list`), command pengguna `/undo` `/rewind`; model tidak dapat memulihkan workspace
 - Mode plan: crates/agent/modes.rs + plan_approval.rs
-- Subagent paralel dan progres per tugas pada TUI dan `loom exec`: `crates/agent/src/{subagent,parallel}.rs`, tool `task`, event `subagent_progress`.
+- Subagent paralel dan progres per tugas pada TUI dan `nonius exec`: `crates/agent/src/{subagent,parallel}.rs`, tool `task`, event `subagent_progress`.
 - Prompt builder (instruksi dasar, `AGENTS.md`, skema tool, konteks runtime, gaya jawaban): crates/prompt/builder.rs
 - Konteks proyek terbatas dan validasi path `AGENTS.md`: crates/prompt/project_context.rs
 - Estimasi token, pemilihan riwayat, dan input ringkasan compaction: crates/prompt/compaction.rs
@@ -12,15 +12,15 @@ serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-te
 - Pencarian FTS5, estimasi biaya, resume, ekspor JSON: crates/session/{history,cost,resume,export}.rs
 - Prompt caching: crates/provider/src/{cache,anthropic,openai}.rs
 - Router model & fallback: crates/provider/router.rs, fallback.rs
-- Slash command kustom: crates/commands (dari ~/.loom/commands/*.md)
+- Slash command kustom: crates/commands (dari ~/.nonius/commands/*.md)
 - Picker `/` dan `@` terpadu (command, tool, MCP, skill, file): `crates/core/src/{invocables,input}.rs`, `frontends/tui/src/{file_picker,app}.rs`; tool/skill dipanggil langsung lewat `Op::RunTool`/`InputCommand::Skill`
-- Impor server MCP JSON berformat `mcpServers`: `crates/config/src/external_mcp.rs`, `crates/config/src/update.rs`, `loom mcp import <path>`
+- Impor server MCP JSON berformat `mcpServers`: `crates/config/src/external_mcp.rs`, `crates/config/src/update.rs`, `nonius mcp import <path>`
 - `@skill:<nama>`: ekspansi body skill di `Core::expand_skill_mentions` sebelum mention file diproses
-- Impor konfigurasi MCP klien berbentuk `mcpServers`: `loom mcp import <path>`; server baru ditambahkan ke `loom.toml`, nama konflik ditolak, lalu seluruh config divalidasi sebelum ditulis.
+- Impor konfigurasi MCP klien berbentuk `mcpServers`: `nonius mcp import <path>`; server baru ditambahkan ke `nonius.toml`, nama konflik ditolak, lalu seluruh config divalidasi sebelum ditulis.
 - Hooks: crates/hooks (+ plugin/hook_bridge.rs)
 - @file / !cmd: frontends/tui/{input,file_picker,mentions}.rs, crates/commands/src/builtin.rs, crates/workspace/src/{file_index,mentions}.rs, crates/core/src/lib.rs
-- Resume sesi, pencarian FTS5, auto-judul, ekspor JSON, & rekap biaya per model: `crates/session/{resume,history,export,cost,store}.rs`, `frontends/cli/src/resume_cmd.rs`, `frontends/cli/src/main.rs` (`loom resume --search`, `loom export`, `loom usage`)
-- Diff workspace (`loom diff`, `/diff`): `crates/git/src/lib.rs`, `frontends/cli/src/main.rs`, `frontends/tui/src/{app,lib}.rs`
+- Resume sesi, pencarian FTS5, auto-judul, ekspor JSON, & rekap biaya per model: `crates/session/{resume,history,export,cost,store}.rs`, `frontends/cli/src/resume_cmd.rs`, `frontends/cli/src/main.rs` (`nonius resume --search`, `nonius export`, `nonius usage`)
+- Diff workspace (`nonius diff`, `/diff`): `crates/git/src/lib.rs`, `frontends/cli/src/main.rs`, `frontends/tui/src/{app,lib}.rs`
 - Diff sebelum approval: `crates/permission/diff.rs`, `crates/tools/src/{write,edit,apply_patch}.rs`, `frontends/tui/{diff_view,dialogs}.rs`
 - Approval baca file eksternal dan navigasi `/cd`, `/dir`, `/workspace`: `crates/permission/src/path_trust.rs`, `crates/tools/src/lib.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, dan `frontends/tui/src/{app,dialogs,lib}.rs`.
 - Pengelola lampiran draf `/attachments` dan `Alt+A`, parser path berkutip, dan picker direktori bertingkat. [Pintasan dan perilaku izin](KEYBINDINGS.md#6-path-dari-paste-atau-drag-drop)
@@ -30,17 +30,17 @@ serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-te
 - Fork dan impor sesi memakai `crates/core/src/session_transfer.rs` dan transaksi SQLite di `crates/session`.
 - Picker `/permissions` dan mode keputusan sesi: `frontends/tui/src/{app,lib}.rs`, `crates/core/src/lib.rs`, dan `crates/agent/src/{definitions,loop}.rs`.
 - Picker model/sesi dan resume: `frontends/tui/{model_picker,session_picker,dialogs}.rs`, `crates/core/src/lib.rs` (`available_models`, `list_sessions`, `resume_session`, `session_with_model`)
-- Deteksi model otomatis & setup provider CLI/TUI (`loom setup`, `loom provider add|list|test|remove`, `loom model list|default|remove`, `loom config --schema`, `/provider`, `/model`/`/models` → Add model…/Add provider…): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
+- Deteksi model otomatis & setup provider CLI/TUI (`nonius setup`, `nonius provider add|list|test|remove`, `nonius model list|default|remove`, `nonius config --schema`, `/provider`, `/model`/`/models` → Add model…/Add provider…): `crates/provider/src/discovery.rs`, `crates/config/src/{update,schema}.rs`, `crates/core/src/provider_setup.rs`, `frontends/cli/src/{provider_cmd,model_cmd}.rs`, `frontends/tui/src/provider_dialog.rs`
 - Compaction manual & ringkasan pemakaian sesi (`/compact`, `/usage`, `/cost`): `crates/protocol/src/{op,event}.rs`, `crates/runtime/src/session.rs`, `crates/agent/src/loop.rs`, `crates/core/src/lib.rs`, `frontends/tui/src/{app,lib}.rs`
-- Exec dengan argumen atau stdin dan keluaran JSON/stream-JSON: `frontends/exec`, dipakai oleh `loom exec` dan `loom-exec`
+- Exec dengan argumen atau stdin dan keluaran JSON/stream-JSON: `frontends/exec`, dipakai oleh `nonius exec` dan `nonius-exec`
 - Pintasan kirim prompt TUI: `crates/config/src/keybinds.rs` dan `frontends/tui/src/keymap.rs`
-- LSP: `loom lsp diagnostics|symbols`, `crates/lsp`, tool opsional `lsp_diagnostics`
+- LSP: `nonius lsp diagnostics|symbols`, `crates/lsp`, tool opsional `lsp_diagnostics`
 - Memori lintas sesi: crates/memory
 - Ambil teks HTTPS publik dengan `web_fetch` dan cari lewat Brave atau Firecrawl dengan `web_search` di `crates/tools/src`
 - Daftar tugas selama sesi aktif: `crates/tools/src/todo.rs`
 - Ekstraksi teks lampiran di workspace atau dari file eksternal yang disetujui: `crates/tools/src/read_media.rs`
 - Statistik CSV (maksimal 100.000 baris), baca YAML/TOML/JSON dengan pilihan section bertitik, dan ekstraksi teks Markdown: `crates/tools/src/{analyze_data_stats,read_config,parse_markdown}.rs`. File eksternal memerlukan approval.
-- ACP/IDE memakai `loom acp` dan `crates/acp`, termasuk form pertanyaan pada klien yang mendukungnya.
+- ACP/IDE memakai `nonius acp` dan `crates/acp`, termasuk form pertanyaan pada klien yang mendukungnya.
 - Mode server Axum/WebSocket: `frontends/server`
 - Gateway Telegram/Discord memakai `frontends/gateway`, sesi Plan, dan tanggapan `/answer`.
 - Git workflow: crates/git
@@ -48,11 +48,11 @@ serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-te
 - Copy/paste TUI: crates/clipboard + crates/platform/{paths,terminal} + frontends/tui/{input,selection,paste,clipboard_bridge}.rs (desain: docs/KEYBINDINGS.md)
 - Lampiran (gambar/PDF/office/path): `crates/attachments`, `crates/protocol/src/attachment.rs`, dan `frontends/tui/src/{paste,mentions,image_chip}.rs`. Core meneruskan referensi eksternal ke agent untuk approval sebelum membaca isi file.
 - Login/API key/OAuth: crates/auth, frontends/cli/auth_cmd.rs
-- Indeks file, watcher, `.gitignore` dan `.loomignore`: `crates/workspace`
+- Indeks file, watcher, `.gitignore` dan `.noniusignore`: `crates/workspace`
 - Log & redaksi: crates/logging
-- `loom doctor` memeriksa konfigurasi, `loom setup` membuat konfigurasi Ollama, dan
-  `loom update` memeriksa rilis stabil GitHub. Kodenya di `frontends/cli/src`
-- Tema & markdown di TUI: `frontends/tui/src/{theme,markdown_render}.rs` dengan preset `dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night` serta kustomisasi lewat `~/.loom/theme.toml` dan `/theme`.
+- `nonius doctor` memeriksa konfigurasi, `nonius setup` membuat konfigurasi Ollama, dan
+  `nonius update` memeriksa rilis stabil GitHub. Kodenya di `frontends/cli/src`
+- Tema & markdown di TUI: `frontends/tui/src/{theme,markdown_render}.rs` dengan preset `dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night` serta kustomisasi lewat `~/.nonius/theme.toml` dan `/theme`.
 - Remake TUI (`frontends/tui/src/ui/`):
   - Header dinamis & welcome banner: `header.rs`, `welcome.rs`
   - Composer & footer hint dinamis: `composer.rs`, `statusbar.rs`
@@ -64,9 +64,9 @@ serta pekerjaan yang masih menunggu ada di [status proyek](STATUS.md#snapshot-te
 - Antrean Op/Event + cancellation + approval: crates/runtime (sudah diimplementasi + tes)
 - Katalog model, estimasi token, keputusan compaction, biaya: crates/models (sudah + tes)
 - Konfigurasi berlapis, profil, provider/API key, paths, migrasi: crates/config; harga config → katalog: crates/models
-- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`, `oauth`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`; `loom mcp test` untuk handshake dan daftar tool. OAuth client terdaftar memakai keyring OS.
-- Skills `SKILL.md` (frontmatter, indeks global/proyek, muat on-demand): crates/skills, tool `skill`, bagian `# Skills` di prompt, `loom skills list/load`
-- Custom tool dari `[[tools]]` (command argv + subset JSON Schema): crates/custom_tools, `CoreBuilder::tool_registry`, `loom tools list`
+- MCP (stdio + Streamable HTTP client, manager, approval, tool): crates/mcp (`client`, `stdio`, `http`, `transport`, `manager`, `tool`, `oauth`), resolver executable di crates/platform/src/exec.rs, konfigurasi `[mcp.servers]`; `nonius mcp test` untuk handshake dan daftar tool. OAuth client terdaftar memakai keyring OS.
+- Skills `SKILL.md` (frontmatter, indeks global/proyek, muat on-demand): crates/skills, tool `skill`, bagian `# Skills` di prompt, `nonius skills list/load`
+- Custom tool dari `[[tools]]` (command argv + subset JSON Schema): crates/custom_tools, `CoreBuilder::tool_registry`, `nonius tools list`
 - Retry/backoff/Retry-After: crates/provider/src/retry.rs (sudah + tes)
 - Migrasi SQLite + FTS5: crates/session/src/migrations.rs (sudah + tes)
 - Provider streaming LLM (Anthropic Messages, OpenAI-compatible, Gemini, Ollama), retry, registry, dan mock: `crates/provider` dan `crates/protocol`

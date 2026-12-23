@@ -228,7 +228,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!("loom_file_picker_{name}_{nanos}"))
+        std::env::temp_dir().join(format!("nonius_file_picker_{name}_{nanos}"))
     }
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
@@ -252,7 +252,7 @@ mod tests {
         let ranked = rank_files(&paths, "café", 5);
         assert_eq!(ranked, vec!["dir with spaces/café résumé.rs".to_owned()]);
 
-        let dir = std::env::temp_dir().join(format!("loom-fp-unicode-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nonius-fp-unicode-{}", std::process::id()));
         let nested = dir.join("dir with spaces");
         std::fs::create_dir_all(&nested).unwrap();
         let file = nested.join("café résumé.rs");

@@ -41,11 +41,11 @@ use crate::{
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use loom_core::{
+use nonius_core::{
     BuiltinCommand, DecisionMode, DirectoryListing, DiscoveredModel, Invocable, InvocableKind,
     ModelMetadata, ProviderChoice, SubmitKey, TuiConfig,
 };
-use loom_protocol::{
+use nonius_protocol::{
     attachment::Attachment,
     event::{Event, FinishReason},
     op::{Approval, EXTERNAL_FILE_APPROVAL},
@@ -178,7 +178,7 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
         "Find a symbol across the workspace and selected repositories",
     ),
     ("fork", "Continue from a saved message in a new session"),
-    ("import", "Open a session from a Loom JSON export"),
+    ("import", "Open a session from a Nonius JSON export"),
     ("export", "Export the current session to JSON"),
     ("mode", "Cycle or set mode (build, plan, plan-only)"),
     ("theme", "Switch theme preset (dark, light, catppuccin, gruvbox, tokyo-night)"),
@@ -335,13 +335,13 @@ pub struct App {
     permissions_picker: Option<dialogs::DialogState>,
     directory_picker: Option<DirectoryPicker>,
     session_picker: Option<SessionPickerState>,
-    fork_picker: Option<(Vec<loom_core::ForkPoint>, dialogs::DialogState)>,
+    fork_picker: Option<(Vec<nonius_core::ForkPoint>, dialogs::DialogState)>,
     provider_dialog: Option<ProviderDialog>,
     trust_prompt: Option<TrustPrompt>,
     provider_request_id: u64,
     messages: Vec<ChatMessage>,
     status: StatusBar,
-    context_meter: Option<loom_core::ContextMeter>,
+    context_meter: Option<nonius_core::ContextMeter>,
     scroll: ScrollState,
     spinner: Spinner,
     pending_approval: Option<PendingApproval>,
@@ -557,10 +557,10 @@ impl App {
                     theme,
                 } => {
                     self.onboarding = None;
-                    let home = std::env::var_os("LOOM_HOME")
+                    let home = std::env::var_os("NONIUS_HOME")
                         .map(PathBuf::from)
                         .or_else(|| {
-                            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".loom"))
+                            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".nonius"))
                         });
                     if let Some(dir) = home {
                         match onboarding::write_onboarding_config(&dir, &provider, &model, theme) {
@@ -1346,7 +1346,7 @@ impl App {
         self.push_notice(message);
     }
 
-    pub fn open_model_picker(&mut self, models: Vec<loom_core::ModelChoice>, current: &str) {
+    pub fn open_model_picker(&mut self, models: Vec<nonius_core::ModelChoice>, current: &str) {
         if models.is_empty() {
             self.input_error("No models are configured.".into());
             return;
@@ -1366,7 +1366,7 @@ impl App {
         let approval = PendingApproval {
             call_id: String::new(),
             tool: WORKSPACE_APPROVAL.into(),
-            summary: format!("Open {path:?} as the active workspace? Loom will load its project configuration and tools."),
+            summary: format!("Open {path:?} as the active workspace? Nonius will load its project configuration and tools."),
             diff: None,
             hunks: None,
             selected: 2,
@@ -1379,7 +1379,7 @@ impl App {
         self.directory_picker = Some(DirectoryPicker::new(listing, workspace));
     }
 
-    pub fn open_fork_picker(&mut self, points: Vec<loom_core::ForkPoint>) {
+    pub fn open_fork_picker(&mut self, points: Vec<nonius_core::ForkPoint>) {
         if points.is_empty() {
             self.push_notice("There are no saved messages to fork from.".into());
             return;
@@ -1388,7 +1388,7 @@ impl App {
         self.fork_picker = Some((points, picker));
     }
 
-    pub fn open_session_picker(&mut self, sessions: Vec<loom_core::SessionSummary>) {
+    pub fn open_session_picker(&mut self, sessions: Vec<nonius_core::SessionSummary>) {
         if sessions.is_empty() {
             self.push_notice("There are no saved sessions to resume.".into());
             return;
@@ -1620,13 +1620,13 @@ impl App {
         self.mode_label = label.into();
     }
 
-    pub fn mode(&self) -> loom_core::AgentMode {
+    pub fn mode(&self) -> nonius_core::AgentMode {
         if self.mode_label.eq_ignore_ascii_case("plan-only") {
-            loom_core::AgentMode::PlanOnly
+            nonius_core::AgentMode::PlanOnly
         } else if self.mode_label.eq_ignore_ascii_case("plan") {
-            loom_core::AgentMode::Plan
+            nonius_core::AgentMode::Plan
         } else {
-            loom_core::AgentMode::Build
+            nonius_core::AgentMode::Build
         }
     }
 
@@ -1801,12 +1801,12 @@ impl App {
             .collect()
     }
 
-    pub fn set_context_meter(&mut self, meter: loom_core::ContextMeter) {
+    pub fn set_context_meter(&mut self, meter: nonius_core::ContextMeter) {
         self.context_meter = Some(meter);
         self.status.set_context_meter(Some(meter));
     }
 
-    pub fn context_meter(&self) -> Option<loom_core::ContextMeter> {
+    pub fn context_meter(&self) -> Option<nonius_core::ContextMeter> {
         self.context_meter
     }
 
@@ -1868,7 +1868,7 @@ impl App {
         self.show_toast(message, success);
     }
 
-    pub fn show_doctor_report(&mut self, checks: Vec<loom_core::DoctorCheck>) {
+    pub fn show_doctor_report(&mut self, checks: Vec<nonius_core::DoctorCheck>) {
         let entries: Vec<(String, String, String)> = checks
             .into_iter()
             .map(|check| (check.name, format!("{:?}", check.status), check.detail))
@@ -2049,7 +2049,7 @@ impl App {
                         expanded: false,
                     });
                 }
-                use loom_protocol::event::SubagentState;
+                use nonius_protocol::event::SubagentState;
                 if matches!(
                     state,
                     SubagentState::Completed | SubagentState::Failed | SubagentState::Cancelled
@@ -2858,7 +2858,7 @@ impl App {
             }
             let (label, body_style): (&str, Style) = match message.role {
                 MessageRole::User => ("You", theme.assistant),
-                MessageRole::Assistant => ("Loom", theme.assistant),
+                MessageRole::Assistant => ("Nonius", theme.assistant),
                 MessageRole::Notice => unreachable!("notice messages rendered above"),
                 MessageRole::Activity => unreachable!("activity messages rendered above"),
                 MessageRole::Error => ("Error", theme.error),
@@ -2945,7 +2945,7 @@ fn approval_for_choice(choice: usize, repeat: Approval) -> Approval {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
-    use loom_protocol::event::TokenUsage;
+    use nonius_protocol::event::TokenUsage;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -3055,7 +3055,7 @@ mod tests {
 
     #[test]
     fn subagent_progress_updates_each_row_in_place() {
-        use loom_protocol::event::SubagentState;
+        use nonius_protocol::event::SubagentState;
         let mut app = App::new();
         for (id, state) in [
             ("first", SubagentState::Running),
@@ -3160,7 +3160,7 @@ mod tests {
             })
             .collect::<Vec<String>>();
 
-        assert_eq!(rendered, ["You  hai", "", "Loom  halo"]);
+        assert_eq!(rendered, ["You  hai", "", "Nonius  halo"]);
     }
 
     #[test]
@@ -3870,11 +3870,11 @@ mod tests {
     fn fork_picker_selects_a_saved_message_id() {
         let mut app = App::new();
         app.open_fork_picker(vec![
-            loom_core::ForkPoint {
+            nonius_core::ForkPoint {
                 message_id: 35,
                 label: "Latest answer".into(),
             },
-            loom_core::ForkPoint {
+            nonius_core::ForkPoint {
                 message_id: 12,
                 label: "First question".into(),
             },
@@ -3890,13 +3890,13 @@ mod tests {
     fn session_picker_resumes_the_highlighted_session() {
         let mut app = App::new();
         app.open_session_picker(vec![
-            loom_core::SessionSummary {
+            nonius_core::SessionSummary {
                 id: "one".into(),
                 title: "First".into(),
                 model: Some("m1".into()),
                 updated_at: 2,
             },
-            loom_core::SessionSummary {
+            nonius_core::SessionSummary {
                 id: "two".into(),
                 title: "Second".into(),
                 model: Some("m2".into()),
@@ -4118,10 +4118,10 @@ mod tests {
             "test-model",
             vec![Message::new(Role::Assistant, "Compacted summary.")],
         );
-        app.set_context_meter(loom_core::ContextMeter {
+        app.set_context_meter(nonius_core::ContextMeter {
             capacity: 4000,
             history: 300,
-            ..loom_core::ContextMeter::default()
+            ..nonius_core::ContextMeter::default()
         });
         assert_eq!(app.context_meter().unwrap().remaining(), 3700);
         assert!(app.transcript_contains("Compacted summary."));

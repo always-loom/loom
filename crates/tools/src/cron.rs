@@ -1,9 +1,9 @@
-//! Persistent workspace cron jobs. Jobs run through Loom's approved, sandboxed shell.
+//! Persistent workspace cron jobs. Jobs run through Nonius's approved, sandboxed shell.
 
 use crate::{parse_arguments, shell::ShellTool, Tool, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
-use loom_permission::{PermissionManager, PermissionOutcome, PermissionRequest};
-use loom_protocol::{op::Approval, LoomError, Result};
+use nonius_permission::{PermissionManager, PermissionOutcome, PermissionRequest};
+use nonius_protocol::{op::Approval, NoniusError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -15,7 +15,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const TOOL: &str = "cronjob_manage";
-const STORE: &str = ".loom/cron/jobs.json";
+const STORE: &str = ".nonius/cron/jobs.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -61,7 +61,7 @@ impl Tool for CronJobTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: TOOL.into(),
-            description: "Create and manage persistent workspace cron jobs. Jobs run shell commands through Loom's sandbox after explicit approval. Schedule uses five-field cron syntax in UTC: minute hour day-of-month month day-of-week.".into(),
+            description: "Create and manage persistent workspace cron jobs. Jobs run shell commands through Nonius's sandbox after explicit approval. Schedule uses five-field cron syntax in UTC: minute hour day-of-month month day-of-week.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -107,7 +107,7 @@ impl Tool for CronJobTool {
                 write_store(&store_path, &store)?;
                 Self::activate_job(context, store_path.clone(), id.clone());
                 Ok(ToolOutput::new(format!(
-                    "Created {id}. It runs while Loom is open; schedule is evaluated in UTC."
+                    "Created {id}. It runs while Nonius is open; schedule is evaluated in UTC."
                 )))
             }
             "list" => {
@@ -176,10 +176,10 @@ impl Tool for CronJobTool {
 }
 
 impl CronJobTool {
-    /// Resume saved, enabled jobs when Loom starts inside a Tokio runtime.
+    /// Resume saved, enabled jobs when Nonius starts inside a Tokio runtime.
     pub fn start_existing(
         workspace: impl AsRef<Path>,
-        sandbox: loom_sandbox::SandboxPolicy,
+        sandbox: nonius_sandbox::SandboxPolicy,
     ) -> Result<()> {
         if tokio::runtime::Handle::try_current().is_err() {
             return Ok(());
@@ -407,8 +407,8 @@ fn now_seconds() -> u64 {
         .as_secs()
 }
 
-fn tool_error(message: impl Into<String>) -> LoomError {
-    LoomError::Tool {
+fn tool_error(message: impl Into<String>) -> NoniusError {
+    NoniusError::Tool {
         name: TOOL.into(),
         message: message.into(),
     }
@@ -438,13 +438,13 @@ mod tests {
     #[test]
     fn background_cron_does_not_auto_approve_shell_commands() {
         let workspace = std::env::temp_dir().join(format!(
-            "loom-cron-test-{}",
+            "nonius-cron-test-{}",
             std::process::id()
         ));
         let _ = fs::create_dir_all(&workspace);
-        let os = loom_platform::os::Os::current().unwrap();
+        let os = nonius_platform::os::Os::current().unwrap();
         let permissions = PermissionManager::new(
-            loom_sandbox::SandboxPolicy::WorkspaceWrite,
+            nonius_sandbox::SandboxPolicy::WorkspaceWrite,
             &workspace,
             os,
         );

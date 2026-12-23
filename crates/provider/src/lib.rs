@@ -1,7 +1,7 @@
 //! LLM provider abstractions and vendor API adapters.
 use async_trait::async_trait;
 use futures_util::Stream;
-use loom_protocol::{ChatRequest, LoomError, Result, StreamEvent};
+use nonius_protocol::{ChatRequest, NoniusError, Result, StreamEvent};
 use std::pin::Pin;
 use tokio_util::sync::CancellationToken;
 
@@ -39,10 +39,10 @@ pub trait LlmProvider: Send + Sync {
     ) -> Result<ProviderStream>;
 }
 
-pub(crate) fn map_reqwest_error(error: reqwest::Error) -> LoomError {
+pub(crate) fn map_reqwest_error(error: reqwest::Error) -> NoniusError {
     if error.is_builder() {
-        LoomError::Config("invalid provider request configuration".into())
+        NoniusError::Config("invalid provider request configuration".into())
     } else {
-        LoomError::Network(error.to_string())
+        NoniusError::Network(error.to_string())
     }
 }

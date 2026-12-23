@@ -48,7 +48,7 @@ tidak bisa dipanggil.
 
 ## 4. Constraints
 
-- Lapisan: `protocol` tidak bergantung crate loom lain; frontend memanggil `core`,
+- Lapisan: `protocol` tidak bergantung crate nonius lain; frontend memanggil `core`,
   `runtime`, dan `protocol`, bukan crate kemampuan.
 - `Op` dan `Event` adalah kontrak (prompt.md §5). Perubahan aditif dicatat di
   `docs/DESIGN_DECISIONS.md`.
@@ -98,7 +98,7 @@ pub enum InvocableKind { Builtin, Custom, Skill, Tool, Mcp }
 
 | Sumber | Field | Catatan |
 |---|---|---|
-| `loom_commands::builtin::BUILTIN_COMMANDS` | name, description | tabel baru di crate `commands` |
+| `nonius_commands::builtin::BUILTIN_COMMANDS` | name, description | tabel baru di crate `commands` |
 | `self.commands` (`CommandIndex`) | name, description, argument_hint | global/proyek/plugin sudah digabung saat build |
 | `self.tools.definitions()` | name, description, hint dari schema | termasuk custom tool `[[tools]]` dan checkpoint; tool `task` milik agent tidak termasuk (lihat §3) |
 | `self.mcp.definitions()` | name, description, hint dari schema | hanya server yang `Running` |
@@ -162,7 +162,7 @@ pub enum Event {
 
   ```rust
   async fn run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()> {
-      Err(LoomError::Internal("direct tool invocation is not supported".into()))
+      Err(NoniusError::Internal("direct tool invocation is not supported".into()))
   }
   async fn start_mcp(&self, ctx: TurnContext) -> Result<bool> { Ok(true) }
   ```
@@ -183,15 +183,15 @@ pub enum Event {
 
 `AgentRunner::run_tool`:
 
-0. Bila `self.config.mode != AgentMode::Build`, tolak dengan `LoomError::Config`
+0. Bila `self.config.mode != AgentMode::Build`, tolak dengan `NoniusError::Config`
    ("direct tool invocation requires Build mode") agar mode rencana tetap tidak
    mengeksekusi tool. Frontend yang tidak mengekspos mode rencana (TUI/CLI) tidak
    terpengaruh.
-1. Parse `arguments` menjadi object JSON; error `LoomError::Tool` bila gagal.
+1. Parse `arguments` menjadi object JSON; error `NoniusError::Tool` bila gagal.
 2. Jika nama bukan tool lokal, diawali prefiks `mcp__`, dan MCP ada, jalankan
    `ensure_started` dengan `RuntimeMcpApproval` (mode sudah dijamin Build oleh
    langkah 0). Prefiks dipakai agar typo tool biasa tidak menyalakan semua server;
-   konstanta prefiks diekspos dari `loom_mcp`.
+   konstanta prefiks diekspos dari `nonius_mcp`.
 3. Susun `ToolCall { id: format!("direct-{turn_id}"), name, input }` dan panggil
    `run_tool_call` yang sudah ada, sehingga `before_tool`/`after_tool`, audit log,
    `ToolCallBegin`, dan `ToolCallEnd` berlaku otomatis.
@@ -344,14 +344,14 @@ pub struct PickerItem {
   didahului karakter non-alphanumerik; nama berakhir di spasi atau `,;!?)]}`.
 - `Core::expand_skill_mentions(&self, text) -> Result<String>`: untuk setiap token,
   muat isi skill lewat `SkillIndex::load_content`, ganti token dengan body. Skill
-  tidak dikenal atau disabled → `LoomError::Config` dengan pesan jelas; submit
+  tidak dikenal atau disabled → `NoniusError::Config` dengan pesan jelas; submit
   dibatalkan.
 - Ekspansi dilakukan pada task final (setelah custom command/`Skill` diekspansi),
   sehingga `@skill:` di dalam body command juga bekerja.
 - Urutan di frontend: `resolve_input` → `expand_skill_mentions` → `prepare_session_mentions`
   → `Op::UserInput`. Dengan begitu token `@skill:` sudah diganti body sebelum
   resolver lampiran berjalan.
-- `loom_attachments::path_resolver` melewati kandidat yang diawali `skill:` agar
+- `nonius_attachments::path_resolver` melewati kandidat yang diawali `skill:` agar
   tidak diperlakukan sebagai path file (jaring pengaman bila ekspansi terlewat).
 
 ## 9. Frontend lain

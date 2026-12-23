@@ -1,6 +1,6 @@
 //! Normalize cached token usage from provider streams.
 
-use loom_protocol::TokenUsage;
+use nonius_protocol::TokenUsage;
 
 /// Cumulative usage snapshots may repeat or omit some fields.
 #[derive(Default)]
@@ -29,7 +29,7 @@ impl CumulativeUsage {
     }
 }
 
-/// OpenAI includes cached tokens in the prompt total. Split it into Loom billing categories.
+/// OpenAI includes cached tokens in the prompt total. Split it into Nonius billing categories.
 pub(crate) fn partition_usage(
     prompt_tokens: u32,
     output_tokens: u32,

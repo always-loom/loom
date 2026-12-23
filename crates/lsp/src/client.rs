@@ -1,8 +1,8 @@
 //! Stdio LSP client for document requests.
 use crate::{diagnostics, servers::Server, symbols::DOCUMENT_SYMBOL};
 use command_group::{AsyncCommandGroup, AsyncGroupChild};
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxLaunch;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxLaunch;
 use serde_json::{json, Value};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -164,7 +164,7 @@ async fn run(
         rpc.send(json!({"method":"exit"})).await?;
         child.0.wait().await.map_err(io_error)?;
         child.1 = false;
-        Ok::<(), LoomError>(())
+        Ok::<(), NoniusError>(())
     })
     .await;
     Ok(result)
@@ -303,12 +303,12 @@ async fn read_frame(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Resu
     serde_json::from_slice(&body).map_err(|_| lsp_error("the LSP payload is not valid JSON"))
 }
 
-fn io_error(error: std::io::Error) -> LoomError {
+fn io_error(error: std::io::Error) -> NoniusError {
     lsp_error(&error.to_string())
 }
 
-fn lsp_error(message: &str) -> LoomError {
-    LoomError::Tool {
+fn lsp_error(message: &str) -> NoniusError {
+    NoniusError::Tool {
         name: "lsp".into(),
         message: message.into(),
     }

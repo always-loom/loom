@@ -249,7 +249,7 @@ mod tests {
             WorktreeEntry {
                 id: "wt-1".into(),
                 label: "auth-refactor".into(),
-                branch: "loom/wt-1".into(),
+                branch: "nonius/wt-1".into(),
                 modified: 2,
                 untracked: 1,
                 diff: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,2 @@\n-old_line\n+new_line\n"
@@ -258,7 +258,7 @@ mod tests {
             WorktreeEntry {
                 id: "wt-2".into(),
                 label: "ui-polish".into(),
-                branch: "loom/wt-2".into(),
+                branch: "nonius/wt-2".into(),
                 modified: 1,
                 untracked: 0,
                 diff: String::new(),

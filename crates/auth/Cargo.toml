@@ -1,5 +1,5 @@
 [package]
-name = "loom-auth"
+name = "nonius-auth"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ workspace = true
 device-oauth = ["dep:reqwest", "dep:tokio"]
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-config = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-config = { workspace = true }
 keyring = "4.2"
 serde = { workspace = true }
 serde_json = { workspace = true }

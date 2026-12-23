@@ -1,5 +1,5 @@
 [package]
-name = "loom-tools"
+name = "nonius-tools"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,16 +12,16 @@ workspace = true
 web-tools = ["dep:html2text", "dep:reqwest", "dep:url", "tokio/net"]
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-attachments = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-attachments = { workspace = true }
 reqwest = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
-loom-skills = { workspace = true }
-loom-workspace = { workspace = true }
-loom-sandbox = { workspace = true }
-loom-permission = { workspace = true }
-loom-security = { workspace = true }
-loom-platform = { workspace = true }
+nonius-skills = { workspace = true }
+nonius-workspace = { workspace = true }
+nonius-sandbox = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-security = { workspace = true }
+nonius-platform = { workspace = true }
 html2text = { workspace = true, optional = true }
 csv = { workspace = true }
 pulldown-cmark = { workspace = true }

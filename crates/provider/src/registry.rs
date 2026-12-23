@@ -1,8 +1,8 @@
 //! Provider registry selected by the provider ID in the model configuration.
 
 use crate::LlmProvider;
-use loom_models::ModelInfo;
-use loom_protocol::{LoomError, Result};
+use nonius_models::ModelInfo;
+use nonius_protocol::{NoniusError, Result};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Default)]
@@ -22,10 +22,10 @@ impl ProviderRegistry {
     ) -> Result<()> {
         let id = id.into();
         if id.trim().is_empty() {
-            return Err(LoomError::Config("provider ID must not be empty".into()));
+            return Err(NoniusError::Config("provider ID must not be empty".into()));
         }
         if self.providers.contains_key(&id) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "provider '{id}' is already registered"
             )));
         }
@@ -39,7 +39,7 @@ impl ProviderRegistry {
 
     pub fn for_model(&self, model: &ModelInfo) -> Result<Arc<dyn LlmProvider>> {
         self.get(&model.provider).ok_or_else(|| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "provider '{}' for model '{}' is not registered",
                 model.provider, model.id
             ))
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(registry.for_model(&model("local")).unwrap().name(), "mock");
         assert!(matches!(
             registry.for_model(&model("unknown")),
-            Err(LoomError::Config(_))
+            Err(NoniusError::Config(_))
         ));
     }
 
@@ -90,11 +90,11 @@ mod tests {
             .unwrap();
         assert!(matches!(
             registry.register("", Arc::new(MockProvider::new())),
-            Err(LoomError::Config(_))
+            Err(NoniusError::Config(_))
         ));
         assert!(matches!(
             registry.register("local", Arc::new(MockProvider::new())),
-            Err(LoomError::Config(_))
+            Err(NoniusError::Config(_))
         ));
     }
 }

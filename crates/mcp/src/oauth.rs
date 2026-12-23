@@ -1,13 +1,13 @@
 //! OAuth 2.1 for remote MCP servers using authorization code, PKCE, and DCR.
 //!
 //! Credentials are stored per server in a JSON file with mode 0600 under
-//! `<LOOM_HOME>/mcp-oauth/`, bound to the server URL and the OAuth issuer that
+//! `<NONIUS_HOME>/mcp-oauth/`, bound to the server URL and the OAuth issuer that
 //! issued the token. Tokens are kept out of configuration and command output.
 
 use async_trait::async_trait;
 use fs4::FileExt;
-use loom_config::McpServerConfig;
-use loom_protocol::{LoomError, Result};
+use nonius_config::McpServerConfig;
+use nonius_protocol::{NoniusError, Result};
 use rmcp::transport::auth::{
     AuthError, AuthorizationRequest, CredentialRefreshGuard, CredentialStore, OAuthHttpClient,
     OAuthState, StoredCredentials,
@@ -33,7 +33,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// OAuth credential storage for one MCP server.
 ///
 /// Cloning the store does not duplicate credentials. Atomic file reads and writes
-/// let separate Loom processes safely use different store instances.
+/// let separate Nonius processes safely use different store instances.
 #[derive(Clone)]
 pub struct OAuthStore {
     root: PathBuf,
@@ -79,9 +79,9 @@ impl OAuthStore {
 
     pub async fn remove_registered_credentials(&self) -> Result<()> {
         if let Some(account) = self.keyring_account() {
-            tokio::task::spawn_blocking(move || loom_auth::keyring::remove(&account))
+            tokio::task::spawn_blocking(move || nonius_auth::keyring::remove(&account))
                 .await
-                .map_err(|_| LoomError::Internal("keyring worker stopped".into()))??;
+                .map_err(|_| NoniusError::Internal("keyring worker stopped".into()))??;
         }
         Ok(())
     }
@@ -132,7 +132,7 @@ impl OAuthStore {
     async fn read_credentials(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
         let mut from_keyring = None;
         if let Some(account) = self.keyring_account() {
-            let loaded = tokio::task::spawn_blocking(move || loom_auth::keyring::load(&account))
+            let loaded = tokio::task::spawn_blocking(move || nonius_auth::keyring::load(&account))
                 .await
                 .map_err(store_error)?;
             if let Ok(Some(value)) = loaded {
@@ -185,7 +185,7 @@ impl OAuthStore {
         if let Some(account) = self.keyring_account() {
             let payload = serde_json::to_string(&file).map_err(store_error)?;
             let stored = tokio::task::spawn_blocking(move || {
-                loom_auth::keyring::store(&account, payload, None)
+                nonius_auth::keyring::store(&account, payload, None)
             })
             .await
             .map_err(store_error)?;
@@ -194,7 +194,18 @@ impl OAuthStore {
             }
             // Fall back to a 0600 file when the OS keyring is unavailable or locked.
         }
-        let payload = serde_json::to_vec(&file)
+        self.write_file(&file)
+    }
+
+    fn write_file(&self, file: &StoredFile) -> std::result::Result<(), AuthError> {
+        fs::create_dir_all(&self.root)
+            .map_err(|error| AuthError::CredentialStoreError(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.root, fs::Permissions::from_mode(0o700));
+        }
+        let payload = serde_json::to_vec(file)
             .map_err(|error| AuthError::CredentialStoreError(error.to_string()))?;
         let temp = self.root.join(format!(
             ".{}.{}.{}.tmp",
@@ -309,12 +320,12 @@ pub struct LoginTarget {
 /// Validate configuration before opening the browser.
 pub fn prepare_login(server: &str, config: &McpServerConfig) -> Result<LoginTarget> {
     let Some(url) = config.url.as_deref().filter(|url| !url.trim().is_empty()) else {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "MCP server '{server}' uses stdio; OAuth applies to url servers"
         )));
     };
     if config.bearer_token_env.is_some() || config.bearer_token().is_some() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "MCP server '{server}' uses static credentials; OAuth is only for servers without a bearer token"
         )));
     }
@@ -323,19 +334,19 @@ pub fn prepare_login(server: &str, config: &McpServerConfig) -> Result<LoginTarg
         .keys()
         .any(|header| header.eq_ignore_ascii_case("authorization"))
     {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "MCP server '{server}' uses a static Authorization header; OAuth is only for servers without one"
         )));
     }
 
     let parsed = Url::parse(url).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "MCP server '{server}' has an invalid OAuth URL: {error}"
         ))
     })?;
     let allowed = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback(&parsed));
     if !allowed {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "MCP server '{server}' requires https (or http:// loopback) for OAuth"
         )));
     }
@@ -381,14 +392,14 @@ impl CallbackListener {
         let listener = TcpListener::bind(("127.0.0.1", port))
             .await
             .map_err(|error| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "failed to bind the OAuth callback listener: {error}"
                 ))
             })?;
         let port = listener
             .local_addr()
             .map_err(|error| {
-                LoomError::Internal(format!("failed to read the OAuth callback port: {error}"))
+                NoniusError::Internal(format!("failed to read the OAuth callback port: {error}"))
             })?
             .port();
         Ok(Self {
@@ -418,13 +429,13 @@ impl CallbackListener {
             listener,
         } = self;
         tokio::select! {
-            _ = cancel.cancelled() => Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => Err(NoniusError::Cancelled),
             result = tokio::time::timeout(
                 timeout,
                 accept_callback(listener, redirect_uri.clone()),
             ) => match result {
                 Ok(result) => result,
-                Err(_) => Err(LoomError::Network(format!(
+                Err(_) => Err(NoniusError::Network(format!(
                     "timed out waiting for the OAuth callback at {redirect_uri}"
                 ))),
             },
@@ -438,11 +449,11 @@ async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<
         .and_then(|url| url.port());
     loop {
         let (mut stream, _) = listener.accept().await.map_err(|error| {
-            LoomError::Internal(format!("failed to accept the OAuth callback: {error}"))
+            NoniusError::Internal(format!("failed to accept the OAuth callback: {error}"))
         })?;
         let mut buffer = [0u8; 8192];
         let read = stream.read(&mut buffer).await.map_err(|error| {
-            LoomError::Internal(format!("failed to read the OAuth callback: {error}"))
+            NoniusError::Internal(format!("failed to read the OAuth callback: {error}"))
         })?;
         if read == 0 {
             continue;
@@ -552,7 +563,7 @@ pub(crate) async fn begin_login_with_client(
         manager.set_credential_store(store.clone());
     }
 
-    let mut request = AuthorizationRequest::new(redirect_uri.clone()).with_client_name("Loom");
+    let mut request = AuthorizationRequest::new(redirect_uri.clone()).with_client_name("Nonius");
     if let Some(client_id) = &target.client_id {
         request = request.with_preregistered_client(client_id);
     }
@@ -564,7 +575,7 @@ pub(crate) async fn begin_login_with_client(
     let auth_url = match &state {
         OAuthState::Session(session) => session.get_authorization_url().to_string(),
         _ => {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "OAuth authorization session was not created".into(),
             ))
         }
@@ -589,7 +600,7 @@ pub async fn complete_login(mut pending: PendingLogin, callback_url: &str) -> Re
                 .map_err(|error| auth_error(&server, error))?;
         }
         _ => {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "OAuth authorization session is missing".into(),
             ))
         }
@@ -602,8 +613,8 @@ pub async fn complete_login(mut pending: PendingLogin, callback_url: &str) -> Re
     Ok(())
 }
 
-fn auth_error(server: &str, error: AuthError) -> LoomError {
-    LoomError::Network(format!("MCP server '{server}' OAuth failed: {error}"))
+fn auth_error(server: &str, error: AuthError) -> NoniusError {
+    NoniusError::Network(format!("MCP server '{server}' OAuth failed: {error}"))
 }
 
 /// Open `url` in a browser. The caller displays the URL even if
@@ -616,11 +627,11 @@ pub fn open_browser(url: &str) {
 pub fn logout(root: &Path, server: &str) -> Result<bool> {
     let store = OAuthStore::new(root, server, "");
     let in_keyring = if let Some(account) = store.keyring_account() {
-        let found = loom_auth::keyring::load(&account)
+        let found = nonius_auth::keyring::load(&account)
             .ok()
             .flatten()
             .is_some();
-        let _ = loom_auth::keyring::remove(&account);
+        let _ = nonius_auth::keyring::remove(&account);
         found
     } else {
         false
@@ -631,7 +642,7 @@ pub fn logout(root: &Path, server: &str) -> Result<bool> {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "failed to remove OAuth credentials for '{server}': {error}"
             )))
         }
@@ -654,7 +665,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "loom-oauth-test-{}-{id}",
+                "nonius-oauth-test-{}-{id}",
                 std::process::id(),
                 id = NEXT_TEMP.fetch_add(1, AtomicOrdering::Relaxed)
             ));
@@ -675,7 +686,7 @@ mod tests {
 
     fn credentials(secret: &str) -> StoredCredentials {
         serde_json::from_value(serde_json::json!({
-            "client_id": "loom-test",
+            "client_id": "nonius-test",
             "token_response": {
                 "access_token": secret,
                 "token_type": "Bearer"
@@ -748,7 +759,12 @@ mod tests {
 
         let temp = TempDir::new();
         let store = OAuthStore::new(temp.path(), "github", "https://mcp.example.com/mcp");
-        store.save(credentials("secret")).await.unwrap();
+        let file = StoredFile {
+            version: STORE_VERSION,
+            url: store.url.clone(),
+            credentials: credentials("secret"),
+        };
+        store.write_file(&file).unwrap();
         let directory = std::fs::metadata(temp.path()).unwrap().permissions().mode() & 0o777;
         let file = std::fs::metadata(store.file_path())
             .unwrap()
@@ -790,7 +806,7 @@ mod tests {
         let debug = format!("{store:?}");
         assert!(!debug.contains("secret-token"));
         assert!(!debug.contains("access_token"));
-        assert!(!debug.contains("loom-test"));
+        assert!(!debug.contains("nonius-test"));
     }
 
     #[test]
@@ -964,7 +980,7 @@ mod tests {
                 })
             } else if uri.ends_with("/register") {
                 serde_json::json!({
-                    "client_id": "loom-test",
+                    "client_id": "nonius-test",
                     "redirect_uris": ["http://127.0.0.1:41237/callback"]
                 })
             } else if uri.ends_with("/token") {

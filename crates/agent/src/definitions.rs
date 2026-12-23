@@ -2,13 +2,13 @@
 
 use crate::modes::AgentMode;
 use async_trait::async_trait;
-use loom_models::{estimate_prompt_tokens, Catalog, ModelInfo};
-use loom_prompt::OutputStyle;
-use loom_protocol::{ChatRequest, ContentBlock, LoomError, Result};
-use loom_provider::fallback::FallbackChain;
-use loom_sandbox::SandboxPolicy;
-use loom_security::{audit_log::AuditLog, budget::CostLimit};
-use loom_session::SessionStore;
+use nonius_models::{estimate_prompt_tokens, Catalog, ModelInfo};
+use nonius_prompt::OutputStyle;
+use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Result};
+use nonius_provider::fallback::FallbackChain;
+use nonius_sandbox::SandboxPolicy;
+use nonius_security::{audit_log::AuditLog, budget::CostLimit};
+use nonius_session::SessionStore;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -36,7 +36,7 @@ pub struct AgentConfig {
     pub mode: AgentMode,
     pub sandbox_policy: SandboxPolicy,
     pub decision_mode: watch::Sender<DecisionMode>,
-    pub external_file_trust: Option<loom_permission::path_trust::PathTrust>,
+    pub external_file_trust: Option<nonius_permission::path_trust::PathTrust>,
     pub max_tool_rounds: usize,
     pub compaction_threshold: f32,
     pub preserve_recent_messages: usize,
@@ -69,15 +69,15 @@ impl AgentConfig {
 
     pub(crate) fn validate(&self) -> Result<()> {
         if self.session_id.trim().is_empty() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "agent session ID must not be empty".into(),
             ));
         }
         if self.model.id.trim().is_empty() {
-            return Err(LoomError::Config("agent model ID must not be empty".into()));
+            return Err(NoniusError::Config("agent model ID must not be empty".into()));
         }
         if self.max_tool_rounds == 0 {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "tool round limit must be greater than zero".into(),
             ));
         }
@@ -85,12 +85,12 @@ impl AgentConfig {
             || !(0.0..=1.0).contains(&self.compaction_threshold)
             || self.compaction_threshold == 0.0
         {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "compaction threshold must be greater than zero and at most one".into(),
             ));
         }
         if self.preserve_recent_messages == 0 {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "compaction must retain at least one recent message".into(),
             ));
         }
@@ -107,7 +107,7 @@ pub struct SessionBudget {
 impl SessionBudget {
     pub(crate) fn estimate(&self, request: &ChatRequest) -> Result<f64> {
         let model = self.catalog.get(&request.model).ok_or_else(|| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "session cost limit requires prices for model '{}'",
                 request.model
             ))
@@ -115,7 +115,7 @@ impl SessionBudget {
         let (Some(input_price), Some(output_price)) =
             (model.input_usd_per_mtok, model.output_usd_per_mtok)
         else {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "session cost limit requires input and output prices for model '{}'",
                 request.model
             )));

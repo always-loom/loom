@@ -1,6 +1,6 @@
 //! Shared types: messages, operations (session input), events (session output), and errors.
 //!
-//! This crate does not depend on any other Loom crate.
+//! This crate does not depend on any other Nonius crate.
 pub mod attachment;
 pub mod chat;
 pub mod error;
@@ -9,7 +9,7 @@ pub mod message;
 pub mod op;
 
 pub use chat::{ChatRequest, StreamEvent, ToolDefinition};
-pub use error::{LoomError, Result};
+pub use error::{NoniusError, Result};
 pub use event::TokenUsage;
 pub use message::{ContentBlock, Message, Role};
 

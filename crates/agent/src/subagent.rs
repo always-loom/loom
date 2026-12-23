@@ -6,15 +6,15 @@ use crate::{
     AgentRunner, HookObserver,
 };
 use async_trait::async_trait;
-use loom_permission::PermissionRequest;
-use loom_protocol::{
+use nonius_permission::PermissionRequest;
+use nonius_protocol::{
     event::{Event, SubagentState},
     op::{Approval, UserInput},
-    LoomError, Result, Role,
+    NoniusError, Result, Role,
 };
-use loom_runtime::{ApprovalBroker, EventSink, QuestionBroker, TurnContext, TurnRunner};
-use loom_session::NewSession;
-use loom_tools::{
+use nonius_runtime::{ApprovalBroker, EventSink, QuestionBroker, TurnContext, TurnRunner};
+use nonius_session::NewSession;
+use nonius_tools::{
     registry::ToolRegistry,
     task::{TaskOutcome, TaskRequest, TaskRunner, TaskSpec},
     ToolApprovalHandler,
@@ -112,7 +112,7 @@ impl SubagentSpec {
             Some("plan") => crate::modes::AgentMode::Plan,
             Some("build") | None => crate::modes::AgentMode::Build,
             Some(other) => {
-                return Err(LoomError::Tool {
+                return Err(NoniusError::Tool {
                     name: "task".into(),
                     message: format!("unknown subagent mode '{other}'; expected build or plan"),
                 })
@@ -216,7 +216,7 @@ fn create_worktree_sync(
         .duration_since(UNIX_EPOCH)
         .map_err(|error| format!("system clock is not available: {error}"))?
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("loom-subagent-{id}-{unique}"));
+    let path = std::env::temp_dir().join(format!("nonius-subagent-{id}-{unique}"));
     if path.exists() {
         return Err(format!("worktree path already exists: {}", path.display()));
     }
@@ -282,9 +282,9 @@ pub fn inspect_worktree(path: &Path) -> Result<Option<WorktreeReview>> {
         .arg("status")
         .arg("--porcelain")
         .output()
-        .map_err(|error| LoomError::Internal(format!("git status failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git status failed: {error}")))?;
     if !status_out.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git status failed: {}",
             String::from_utf8_lossy(&status_out.stderr).trim()
         )));
@@ -294,9 +294,9 @@ pub fn inspect_worktree(path: &Path) -> Result<Option<WorktreeReview>> {
         .arg(path)
         .arg("diff")
         .output()
-        .map_err(|error| LoomError::Internal(format!("git diff failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git diff failed: {error}")))?;
     if !diff_out.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git diff failed: {}",
             String::from_utf8_lossy(&diff_out.stderr).trim()
         )));
@@ -329,16 +329,16 @@ pub fn apply_worktree_diff(worktree: &Path, target_workspace: &Path) -> Result<(
         .arg(worktree)
         .arg("diff")
         .output()
-        .map_err(|error| LoomError::Internal(format!("git diff failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git diff failed: {error}")))?;
     if !diff_out.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git diff failed: {}",
             String::from_utf8_lossy(&diff_out.stderr).trim()
         )));
     }
     let untracked = list_untracked_files(worktree)?;
     if diff_out.stdout.is_empty() && untracked.is_empty() {
-        return Err(LoomError::Internal(
+        return Err(NoniusError::Internal(
             "worktree has no diff or untracked files to apply".into(),
         ));
     }
@@ -352,14 +352,14 @@ pub fn apply_worktree_diff(worktree: &Path, target_workspace: &Path) -> Result<(
     for (src, dst) in copies {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|error| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "failed to create directory {}: {error}",
                     parent.display()
                 ))
             })?;
         }
         let mut reader = File::open(&src).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "failed to open untracked file {}: {error}",
                 src.display()
             ))
@@ -369,13 +369,13 @@ pub fn apply_worktree_diff(worktree: &Path, target_workspace: &Path) -> Result<(
             .create_new(true)
             .open(&dst)
             .map_err(|error| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "failed to create target file {}: {error}",
                     dst.display()
                 ))
             })?;
         io::copy(&mut reader, &mut writer).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "failed to copy {} to {}: {error}",
                 src.display(),
                 dst.display()
@@ -394,9 +394,9 @@ fn list_untracked_files(worktree: &Path) -> Result<Vec<PathBuf>> {
         .arg("--exclude-standard")
         .arg("-z")
         .output()
-        .map_err(|error| LoomError::Internal(format!("git ls-files failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git ls-files failed: {error}")))?;
     if !output.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git ls-files failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )));
@@ -407,7 +407,7 @@ fn list_untracked_files(worktree: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let rel = std::str::from_utf8(entry).map_err(|error| {
-            LoomError::Internal(format!("untracked file path is not valid UTF-8: {error}"))
+            NoniusError::Internal(format!("untracked file path is not valid UTF-8: {error}"))
         })?;
         files.push(PathBuf::from(rel));
     }
@@ -417,12 +417,12 @@ fn list_untracked_files(worktree: &Path) -> Result<Vec<PathBuf>> {
 fn validate_untracked_rel_path(rel: &Path) -> Result<()> {
     let raw = rel
         .to_str()
-        .ok_or_else(|| LoomError::Internal("untracked file path is not valid UTF-8".into()))?;
+        .ok_or_else(|| NoniusError::Internal("untracked file path is not valid UTF-8".into()))?;
     if raw.is_empty() {
-        return Err(LoomError::Internal("untracked file path is empty".into()));
+        return Err(NoniusError::Internal("untracked file path is empty".into()));
     }
     if raw.contains('\\') || raw.contains('\0') {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "invalid untracked file path '{raw}'"
         )));
     }
@@ -431,14 +431,14 @@ fn validate_untracked_rel_path(rel: &Path) -> Result<()> {
         match component {
             Component::Normal(_) => saw_component = true,
             _ => {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "untracked file path must be strictly relative: '{raw}'"
                 )));
             }
         }
     }
     if !saw_component {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "untracked file path is empty: '{raw}'"
         )));
     }
@@ -454,7 +454,7 @@ fn prepare_untracked_copies(
         return Ok(Vec::new());
     }
     let canonical_worktree = fs::canonicalize(worktree).map_err(|error| {
-        LoomError::Internal(format!(
+        NoniusError::Internal(format!(
             "failed to canonicalize worktree {}: {error}",
             worktree.display()
         ))
@@ -464,31 +464,31 @@ fn prepare_untracked_copies(
         validate_untracked_rel_path(rel)?;
         let src = worktree.join(rel);
         let meta = fs::symlink_metadata(&src).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "failed to stat untracked file {}: {error}",
                 rel.display()
             ))
         })?;
         if meta.file_type().is_symlink() {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "refusing to copy symlink untracked file: {}",
                 rel.display()
             )));
         }
         if !meta.file_type().is_file() {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "refusing to copy non-regular untracked file: {}",
                 rel.display()
             )));
         }
         let canonical_src = fs::canonicalize(&src).map_err(|error| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "failed to canonicalize untracked file {}: {error}",
                 rel.display()
             ))
         })?;
         if !canonical_src.starts_with(&canonical_worktree) || canonical_src == canonical_worktree {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "untracked file escapes worktree: {}",
                 rel.display()
             )));
@@ -496,7 +496,7 @@ fn prepare_untracked_copies(
         let dst = target_workspace.join(rel);
         validate_target_parent_within(target_workspace, &dst)?;
         if fs::symlink_metadata(&dst).is_ok() {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "target file already exists, refusing to overwrite: {}",
                 rel.display()
             )));
@@ -508,7 +508,7 @@ fn prepare_untracked_copies(
 
 fn validate_target_parent_within(target_root: &Path, dst: &Path) -> Result<()> {
     let canon_target_root = fs::canonicalize(target_root).map_err(|error| {
-        LoomError::Internal(format!(
+        NoniusError::Internal(format!(
             "failed to canonicalize target workspace {}: {error}",
             target_root.display()
         ))
@@ -519,19 +519,19 @@ fn validate_target_parent_within(target_root: &Path, dst: &Path) -> Result<()> {
             Ok(meta) => {
                 let canon_ancestor = fs::canonicalize(dir).map_err(|error| {
                     if meta.file_type().is_symlink() {
-                        LoomError::Internal(format!(
+                        NoniusError::Internal(format!(
                             "refusing to write through unresolvable symlink parent {}: {error}",
                             dir.display()
                         ))
                     } else {
-                        LoomError::Internal(format!(
+                        NoniusError::Internal(format!(
                             "failed to canonicalize target parent {}: {error}",
                             dir.display()
                         ))
                     }
                 })?;
                 if !canon_ancestor.starts_with(&canon_target_root) {
-                    return Err(LoomError::Internal(format!(
+                    return Err(NoniusError::Internal(format!(
                         "target parent escapes workspace: {}",
                         dir.display()
                     )));
@@ -542,14 +542,14 @@ fn validate_target_parent_within(target_root: &Path, dst: &Path) -> Result<()> {
                 current = dir.parent();
             }
             Err(error) => {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "failed to stat target parent {}: {error}",
                     dir.display()
                 )));
             }
         }
     }
-    Err(LoomError::Internal(format!(
+    Err(NoniusError::Internal(format!(
         "target parent has no existing ancestor within workspace: {}",
         dst.display()
     )))
@@ -567,18 +567,18 @@ fn run_git_apply(target_workspace: &Path, patch: &[u8], check_only: bool) -> Res
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| LoomError::Internal(format!("git apply failed to start: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git apply failed to start: {error}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(patch)
-            .map_err(|error| LoomError::Internal(format!("git apply stdin failed: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("git apply stdin failed: {error}")))?;
     }
     let output = child
         .wait_with_output()
-        .map_err(|error| LoomError::Internal(format!("git apply wait failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git apply wait failed: {error}")))?;
     if !output.status.success() {
         let mode = if check_only { " --check" } else { "" };
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git apply{mode} failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )));
@@ -599,9 +599,9 @@ pub fn discard_worktree(repo_root: &Path, worktree: &Path) -> Result<()> {
         .arg("--force")
         .arg(worktree)
         .output()
-        .map_err(|error| LoomError::Internal(format!("git worktree remove failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git worktree remove failed: {error}")))?;
     if !remove.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git worktree remove failed: {}",
             String::from_utf8_lossy(&remove.stderr).trim()
         )));
@@ -612,9 +612,9 @@ pub fn discard_worktree(repo_root: &Path, worktree: &Path) -> Result<()> {
         .arg("worktree")
         .arg("prune")
         .output()
-        .map_err(|error| LoomError::Internal(format!("git worktree prune failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("git worktree prune failed: {error}")))?;
     if !prune.status.success() {
-        return Err(LoomError::Internal(format!(
+        return Err(NoniusError::Internal(format!(
             "git worktree prune failed: {}",
             String::from_utf8_lossy(&prune.stderr).trim()
         )));
@@ -635,7 +635,7 @@ impl Drop for Worktree {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(status) = dirty_worktree_status(&self.path) {
             eprintln!(
-                "loom: removing subagent worktree {} with uncommitted changes:\n{status}",
+                "nonius: removing subagent worktree {} with uncommitted changes:\n{status}",
                 self.path.display()
             );
         }
@@ -667,7 +667,7 @@ impl ToolApprovalHandler for DenyingApproval {
         _reason: &str,
         _diff: Option<&str>,
     ) -> Result<Approval> {
-        Err(LoomError::Tool {
+        Err(NoniusError::Tool {
             name: "task".into(),
             message: "subagent approval is not available".into(),
         })
@@ -676,7 +676,7 @@ impl ToolApprovalHandler for DenyingApproval {
 
 /// Runs subagents with the parent provider, tools, session store, and hooks.
 pub struct SubagentManager {
-    provider: Arc<dyn loom_provider::LlmProvider>,
+    provider: Arc<dyn nonius_provider::LlmProvider>,
     tools: Arc<ToolRegistry>,
     store: SharedSessionStore,
     config: AgentConfig,
@@ -691,7 +691,7 @@ pub struct SubagentManager {
 
 impl SubagentManager {
     pub fn new(
-        provider: Arc<dyn loom_provider::LlmProvider>,
+        provider: Arc<dyn nonius_provider::LlmProvider>,
         tools: Arc<ToolRegistry>,
         store: SharedSessionStore,
         config: AgentConfig,
@@ -699,7 +699,7 @@ impl SubagentManager {
         settings: SubagentConfig,
     ) -> Result<Self> {
         if settings.max_parallel == 0 || settings.max_parallel > MAX_PARALLEL {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "subagent max_parallel must be between 1 and {MAX_PARALLEL}"
             )));
         }
@@ -972,10 +972,10 @@ impl SubagentManager {
 async fn read_final_text(store: &SharedSessionStore, session_id: &str) -> Result<String> {
     let store = store
         .lock()
-        .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+        .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
     let messages = store
         .messages(session_id)
-        .map_err(|error| LoomError::Internal(format!("session store: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("session store: {error}")))?;
     Ok(messages
         .iter()
         .rev()
@@ -986,7 +986,7 @@ async fn read_final_text(store: &SharedSessionStore, session_id: &str) -> Result
                     .content
                     .iter()
                     .filter_map(|block| match block {
-                        loom_protocol::ContentBlock::Text { text } => Some(text.as_str()),
+                        nonius_protocol::ContentBlock::Text { text } => Some(text.as_str()),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
@@ -1123,7 +1123,7 @@ mod tests {
         let parent = AgentConfig::new(
             "parent",
             std::path::Path::new("."),
-            loom_models::ModelInfo::fallback("m"),
+            nonius_models::ModelInfo::fallback("m"),
         );
         parent.decision_mode.send_replace(DecisionMode::AutoApproveEdits);
 
@@ -1144,7 +1144,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let repo =
-            std::env::temp_dir().join(format!("loom-wt-review-{}-{unique}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-wt-review-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&repo).unwrap();
 
         let run_git = |args: &[&str]| {
@@ -1157,8 +1157,8 @@ mod tests {
             assert!(status.success(), "git {args:?} failed");
         };
         run_git(&["init"]);
-        run_git(&["config", "user.name", "Loom Test"]);
-        run_git(&["config", "user.email", "test@loom.local"]);
+        run_git(&["config", "user.name", "Nonius Test"]);
+        run_git(&["config", "user.email", "test@nonius.local"]);
         std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
         run_git(&["add", "file.txt"]);
         run_git(&["commit", "-m", "init"]);
@@ -1226,7 +1226,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let base =
-            std::env::temp_dir().join(format!("loom-wt-symlink-{}-{unique}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-wt-symlink-{}-{unique}", std::process::id()));
         let repo = base.join("repo");
         let outside_dir = base.join("outside");
         std::fs::create_dir_all(&repo).unwrap();
@@ -1242,8 +1242,8 @@ mod tests {
             assert!(status.success(), "git {args:?} failed");
         };
         run_git(&["init"]);
-        run_git(&["config", "user.name", "Loom Test"]);
-        run_git(&["config", "user.email", "test@loom.local"]);
+        run_git(&["config", "user.name", "Nonius Test"]);
+        run_git(&["config", "user.email", "test@nonius.local"]);
         std::fs::write(repo.join("file.txt"), "hello\n").unwrap();
         run_git(&["add", "file.txt"]);
         run_git(&["commit", "-m", "init"]);

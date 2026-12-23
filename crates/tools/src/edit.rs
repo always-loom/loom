@@ -5,7 +5,7 @@ use crate::{
     tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::Result;
+use nonius_protocol::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -100,7 +100,7 @@ fn normalize_newlines(text: &str, newline: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_support::{context, TempDir};
-    use loom_protocol::LoomError;
+    use nonius_protocol::NoniusError;
     use serde_json::json;
     use std::fs;
 
@@ -158,6 +158,6 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(missing, LoomError::Tool { .. }));
+        assert!(matches!(missing, NoniusError::Tool { .. }));
     }
 }

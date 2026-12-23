@@ -34,9 +34,9 @@ pub struct CustomCommand {
 /// Provenance of a command root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandSource {
-    /// Installed under the user data directory (`~/.loom/commands`).
+    /// Installed under the user data directory (`~/.nonius/commands`).
     Global,
-    /// Kept in the project (`.loom/commands`).
+    /// Kept in the project (`.nonius/commands`).
     Project,
     /// Shipped by a plugin.
     Plugin,
@@ -443,7 +443,7 @@ impl CommandIndex {
     /// Render the command list for the terminal.
     pub fn render_list(&self) -> String {
         if self.commands.is_empty() {
-            return "No custom slash commands found. Add a Markdown file to ~/.loom/commands or .loom/commands.".to_string();
+            return "No custom slash commands found. Add a Markdown file to ~/.nonius/commands or .nonius/commands.".to_string();
         }
         let width = self
             .commands
@@ -468,7 +468,7 @@ impl CommandIndex {
         }
         lines.push(String::new());
         lines.push(
-            "Project commands in .loom/commands override global commands with the same name."
+            "Project commands in .nonius/commands override global commands with the same name."
                 .to_string(),
         );
         lines.join("\n")
@@ -484,7 +484,7 @@ impl TempDir {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "loom-commands-{prefix}-{}-{serial}",
+            "nonius-commands-{prefix}-{}-{serial}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();

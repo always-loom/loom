@@ -6,7 +6,7 @@ use crate::{
     ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf};
@@ -150,7 +150,7 @@ impl Tool for ApplyPatchTool {
                 }
                 None => {
                     tokio::select! {
-                        _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+                        _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
                         result = remove_resolved_file(context, &operation.path, NAME) => result?,
                     }
                 }
@@ -506,8 +506,8 @@ mod tests {
 
     #[tokio::test]
     async fn add_refuses_to_overwrite_concurrently_created_file() {
-        use loom_permission::PermissionRequest;
-        use loom_protocol::op::Approval;
+        use nonius_permission::PermissionRequest;
+        use nonius_protocol::op::Approval;
         use tokio_util::sync::CancellationToken;
 
         struct CreateFileBeforeApprove(PathBuf);

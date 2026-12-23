@@ -1,5 +1,5 @@
 //! Redact complete events to detect secrets split across writes.
-use loom_security::secrets::SecretScanner;
+use nonius_security::secrets::SecretScanner;
 use std::io::{self, Write};
 
 pub(crate) struct RedactedEvent<'a> {
@@ -31,7 +31,7 @@ impl Drop for RedactedEvent<'_> {
 
 fn redact<'a>(scanner: &SecretScanner, event: &'a [u8]) -> &'a [u8] {
     if scanner.contains_secret(&String::from_utf8_lossy(event)) {
-        b"[loom] Log event redacted because it contained credentials\n"
+        b"[nonius] Log event redacted because it contained credentials\n"
     } else {
         event
     }
@@ -52,7 +52,7 @@ mod tests {
         ] {
             assert_eq!(
                 redact(&scanner, event),
-                b"[loom] Log event redacted because it contained credentials\n"
+                b"[nonius] Log event redacted because it contained credentials\n"
             );
         }
         assert_eq!(redact(&scanner, b"INFO started"), b"INFO started");

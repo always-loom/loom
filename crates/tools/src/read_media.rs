@@ -4,10 +4,10 @@ use crate::{
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_attachments::{
+use nonius_attachments::{
     limits::AttachmentLimits, prepare_verified_file_from_handle, PreparedAttachment,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -42,7 +42,7 @@ impl Tool for ReadMediaTool {
             prepare_verified_file_from_handle(path, file, &AttachmentLimits::default())
         });
         let prepared = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = worker => result.map_err(|_| tool_error(NAME, "attachment extraction stopped"))?
                 .map_err(|error| tool_error(NAME, error.to_string()))?,
         };

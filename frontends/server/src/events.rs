@@ -1,7 +1,7 @@
 //! Bridge JSON messages to a single runtime session.
 use axum::extract::ws::{Message, WebSocket};
-use loom_core::Core;
-use loom_protocol::{
+use nonius_core::Core;
+use nonius_protocol::{
     event::Event,
     op::{Approval, Op, UserInput},
 };

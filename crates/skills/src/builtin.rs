@@ -1,11 +1,11 @@
-//! Extract bundled skill packages into Loom's data directory.
+//! Extract bundled skill packages into Nonius's data directory.
 
 use crate::SkillError;
 use std::path::Path;
 
 include!(concat!(env!("OUT_DIR"), "/builtin_skills.rs"));
 
-/// Install the bundled skill tree, updating files when Loom ships a newer copy.
+/// Install the bundled skill tree, updating files when Nonius ships a newer copy.
 pub fn install_builtin_skills(root: impl AsRef<Path>) -> Result<(), SkillError> {
     let root = root.as_ref();
     for (relative, contents) in BUILTIN_SKILL_FILES {

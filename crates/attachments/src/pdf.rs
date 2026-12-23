@@ -25,7 +25,7 @@ fn extract_text_with_timeout(data: &[u8], max_chars: usize, timeout: Duration) -
     let owned = data.to_vec();
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
-        .name("loom-pdf-extract".into())
+        .name("nonius-pdf-extract".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&owned));
             let _ = tx.send(result);

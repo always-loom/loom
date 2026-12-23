@@ -1,7 +1,7 @@
 //! Restoring an earlier checkpoint into the workspace.
 
 use crate::snapshot::{Checkpoint, CheckpointStore};
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -12,7 +12,7 @@ impl CheckpointStore {
     pub fn undo(&self) -> Result<Checkpoint> {
         let _lock = self.repo.lock()?;
         let head = self.repo.head_commit()?.ok_or_else(|| {
-            LoomError::Internal("checkpoint: there are no checkpoints yet".into())
+            NoniusError::Internal("checkpoint: there are no checkpoints yet".into())
         })?;
         self.restore_locked(&head)
     }
@@ -60,14 +60,14 @@ impl CheckpointStore {
                     }
                     Ok(_) => {
                         fs::remove_file(&full).map_err(|error| {
-                            LoomError::Internal(format!(
+                            NoniusError::Internal(format!(
                                 "checkpoint: could not remove restored path {path}: {error}"
                             ))
                         })?;
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(error) => {
-                        return Err(LoomError::Internal(format!(
+                        return Err(NoniusError::Internal(format!(
                             "checkpoint: could not inspect restored path {path}: {error}"
                         )))
                     }

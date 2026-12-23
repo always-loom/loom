@@ -1,4 +1,4 @@
-name: Release Loom
+name: Release Nonius
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: loom-release-${{ github.ref }}
+  group: nonius-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -24,11 +24,11 @@ jobs:
       - name: Require a version tag matching Cargo
         id: tag
         env:
-          LOOM_TAG: ${{ github.ref_name }}
+          NONIUS_TAG: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
           test "$REF_TYPE" = tag
-          version=$(python3 scripts/package_release.py "$LOOM_TAG")
+          version=$(python3 scripts/package_release.py "$NONIUS_TAG")
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
   build:
@@ -52,9 +52,9 @@ jobs:
             runner: windows-latest
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
-      LOOM_TARGET: ${{ matrix.target }}
-      LOOM_BUILD_COMMIT: ${{ github.sha }}
-      LOOM_TAG: ${{ github.ref_name }}
+      NONIUS_TARGET: ${{ matrix.target }}
+      NONIUS_BUILD_COMMIT: ${{ github.sha }}
+      NONIUS_TAG: ${{ github.ref_name }}
     defaults:
       run:
         shell: bash
@@ -65,7 +65,7 @@ jobs:
       - name: Install the target for stable Rust
         run: |
           rustup toolchain install stable --profile minimal
-          rustup target add --toolchain stable "$LOOM_TARGET"
+          rustup target add --toolchain stable "$NONIUS_TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
@@ -77,7 +77,7 @@ jobs:
             -o Dir::Etc::sourceparts="-" \
             -o APT::Get::List-Cleanup="0"
           sudo apt-get install -y musl-tools
-          target_env=${LOOM_TARGET//-/_}
+          target_env=${NONIUS_TARGET//-/_}
           printf 'CC_%s=musl-gcc\nAR_%s=ar\n' "$target_env" "$target_env" >> "$GITHUB_ENV"
           printf 'CARGO_TARGET_%s_LINKER=musl-gcc\n' "${target_env^^}" >> "$GITHUB_ENV"
       - name: Configure Visual Studio cross-compilation
@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $arch = if ($env:LOOM_TARGET.StartsWith('aarch64-')) { 'arm64' } else { 'amd64' }
+          $arch = if ($env:NONIUS_TARGET.StartsWith('aarch64-')) { 'arm64' } else { 'amd64' }
           $install = & $vswhere -latest -products '*' -property installationPath
           if (-not $install) { throw 'Visual Studio installation not found' }
           $vcvars = Join-Path $install "VC/Auxiliary/Build/vcvars$($arch -replace '^arm64$', 'amd64_arm64').bat"
@@ -105,10 +105,10 @@ jobs:
           }
       - name: Build and check platform properties
         run: |
-          if [[ "$LOOM_TARGET" == *windows* ]]; then
+          if [[ "$NONIUS_TARGET" == *windows* ]]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
             vctools_unix=$(cygpath -u "$VCToolsInstallDir")
-            if [[ "$LOOM_TARGET" == aarch64-* ]]; then
+            if [[ "$NONIUS_TARGET" == aarch64-* ]]; then
               export PATH="$vctools_unix/bin/Hostx64/arm64:$vctools_unix/bin/Hostx64/x64:$PATH"
               export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "$vctools_unix/bin/Hostx64/x64/link.exe")"
             else
@@ -116,9 +116,9 @@ jobs:
             fi
           fi
           if [[ "$RUNNER_OS" != macOS ]]; then export CARGO_PROFILE_RELEASE_STRIP=symbols; fi
-          cargo +stable build --locked --release --target "$LOOM_TARGET" -p loom-cli --bin loom
-          binary="${CARGO_TARGET_DIR:-target}/$LOOM_TARGET/release/loom"
-          case "$LOOM_TARGET" in
+          cargo +stable build --locked --release --target "$NONIUS_TARGET" -p nonius-cli --bin nonius
+          binary="${CARGO_TARGET_DIR:-target}/$NONIUS_TARGET/release/nonius"
+          case "$NONIUS_TARGET" in
             *linux*)
               if readelf -l "$binary" | grep -F 'INTERP'; then exit 1; fi
               "$binary" --version ;;
@@ -126,11 +126,11 @@ jobs:
             x86_64-pc-windows-msvc) "$binary.exe" --version ;;
           esac
       - name: Package the binary and release information
-        run: python scripts/package_release.py "$LOOM_TAG" --target "$LOOM_TARGET"
+        run: python scripts/package_release.py "$NONIUS_TAG" --target "$NONIUS_TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: loom-${{ matrix.target }}
-          path: dist/loom-*
+          name: nonius-${{ matrix.target }}
+          path: dist/nonius-*
           if-no-files-found: error
           compression-level: 0
 
@@ -145,7 +145,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: loom-*
+          pattern: nonius-*
           merge-multiple: true
           path: dist
       - name: Build the checksum manifest
@@ -153,29 +153,29 @@ jobs:
           cp install.sh install.ps1 dist/
           cd dist
           shopt -s nullglob
-          archives=(loom-*.tar.gz loom-*.zip)
+          archives=(nonius-*.tar.gz nonius-*.zip)
           test "${#archives[@]}" -eq 6
           LC_ALL=C sha256sum "${archives[@]}" install.sh install.ps1 > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Create the draft, or verify that the existing release is still a draft
         env:
           GH_TOKEN: ${{ github.token }}
-          LOOM_TAG: ${{ github.ref_name }}
+          NONIUS_TAG: ${{ github.ref_name }}
         run: |
-          if draft=$(gh release view "$LOOM_TAG" --json isDraft --jq .isDraft); then
+          if draft=$(gh release view "$NONIUS_TAG" --json isDraft --jq .isDraft); then
             test "$draft" = true
-            gh release upload "$LOOM_TAG" dist/* --clobber
+            gh release upload "$NONIUS_TAG" dist/* --clobber
           else
             flags=()
-            if [[ "$LOOM_TAG" == *-* ]]; then flags+=(--prerelease); fi
-            gh release create "$LOOM_TAG" dist/* --verify-tag --draft --generate-notes "${flags[@]}"
+            if [[ "$NONIUS_TAG" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$NONIUS_TAG" dist/* --verify-tag --draft --generate-notes "${flags[@]}"
           fi
       - name: Download and validate the draft assets for smoke tests
         env:
           GH_TOKEN: ${{ github.token }}
-          LOOM_TAG: ${{ github.ref_name }}
+          NONIUS_TAG: ${{ github.ref_name }}
         run: |
-          gh release download "$LOOM_TAG" --dir draft-smoke-assets
+          gh release download "$NONIUS_TAG" --dir draft-smoke-assets
           cd draft-smoke-assets
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

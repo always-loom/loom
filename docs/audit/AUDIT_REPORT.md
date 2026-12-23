@@ -1,4 +1,4 @@
-# Loom — Audit kesiapan deployment
+# Nonius — Audit kesiapan deployment
 
 **Verdict untuk ketiga target: NOT READY.** Target utama adalah Public Alpha / Beta. Analisis kode membuktikan bahwa konfigurasi proyek dapat mengubah kebijakan eksekusi, hook berjalan di luar launcher sandbox sebelum approval, dan checkpoint dapat mengubah atau menghapus file tanpa approval. Kedua lockfile juga memuat dua advisory RustSec pada `serde_json`. Untuk distribusi publik, keseluruhan platform yang diklaim, artefak rilis publik, serta kelengkapan atribusi belum terverifikasi.
 
@@ -7,17 +7,17 @@
 | Atribut | Nilai |
 |---|---|
 | Tanggal lingkungan | 8 Desember 2026, WIB |
-| Repository | `pandhu-rendra/loom`, checkout `/home/rendra/loom` |
+| Repository | `pandhu-rendra/nonius`, checkout `/home/rendra/nonius` |
 | Branch dan commit | `main`, `f343e861ebd049415e46e3c37efca58f85c7a3e0` |
 | Versi | `0.1.0` di kedua snapshot |
 | Snapshot | **HEAD** adalah sumber committed. **Lokal** memuat perubahan pemilik pada 50 path terlacak dan 19 path untracked saat penemuan awal. Installer, packager, dan `LICENSE` hanya ada di Lokal. Bukti Lokal berlaku untuk snapshot audit itu, tanpa identitas commit tersendiri. |
 | Lingkungan | Arch Linux x86_64, kernel 7.3.6-arch1-2, glibc 2.44, AMD A9-9420 dua core, RAM 6,4 GiB, Rust dan Cargo 1.100.1 |
 | MSRV | Manifest mendeklarasikan 1.89. Graph Linux memuat `notify-types 2.3.1` dengan MSRV 1.91. Build terkunci dengan Rust 1.89.0 gagal pada kedua snapshot dengan exit 101. |
-| Workspace | 32 library, 5 frontend, 37 package. Binary `loom`, `loom-exec`, `loom-tui`, `loom-server`, dan `loom-gateway`. Feature Loom `loom-auth/device-oauth` dan `loom-tools/web-tools` aktif lewat Core pada jalur CLI. |
+| Workspace | 32 library, 5 frontend, 37 package. Binary `nonius`, `nonius-exec`, `nonius-tui`, `nonius-server`, dan `nonius-gateway`. Feature Nonius `nonius-auth/device-oauth` dan `nonius-tools/web-tools` aktif lewat Core pada jalur CLI. |
 | Tools dan skill | Git, rg, Rust/Cargo, just, Bash, Python, Gitleaks, cargo-audit 0.23.0, cargo-deny 0.22.3, GitHub REST read-only. Skill `pre-release-review` dipakai untuk telaah rilis dan pengelolaan snapshot. Dua referensi internal skill absen dari direktori instalasi. Tiga subagent membantu telaah keamanan, arsitektur/fitur, dan distribusi. Auditor utama memeriksa bukti sumber dan hasil pengujian yang mendasari verdict. |
 | Akses | Terminal dan konektor GitHub tersedia. Konektor CI, Bitrise, Cloudflare, dan aplikasi lain tidak diperlukan. Docker CLI tersedia, tetapi socket daemon tidak ada saat diperiksa. Bubblewrap dipakai sebagai isolasi tambahan untuk model lokal. |
 
-Audit mencakup runtime dan distribusi Loom. Verifikasi CircleCI merupakan informasi dari pemilik. Website, konfigurasi dan pipeline CI, serta deployment berada di luar lingkup. Pengujian memakai salinan sumber, cache sementara, dan fixture sintetis. Temuan keamanan produk didasarkan pada telaah defensif; skenario runtime berfokus pada perilaku biasa dan kegagalan non-destruktif.
+Audit mencakup runtime dan distribusi Nonius. Verifikasi CircleCI merupakan informasi dari pemilik. Website, konfigurasi dan pipeline CI, serta deployment berada di luar lingkup. Pengujian memakai salinan sumber, cache sementara, dan fixture sintetis. Temuan keamanan produk didasarkan pada telaah defensif; skenario runtime berfokus pada perilaku biasa dan kegagalan non-destruktif.
 
 Jalur agen menjalankan konfigurasi TOML dan environment, menyiapkan provider, lalu mengoordinasikan tool dan SQLite melalui Core/Runtime. Build source memerlukan Rust dan toolchain C untuk komponen seperti SQLite bundled serta AWS-LC. Git dipakai untuk checkpoint/worktree, npm atau Git untuk jalur pemasangan extension tertentu, dan tool LSP memerlukan language server yang dikonfigurasi. Dukungan clipboard bergantung pada OS dan terminal. Kandidat installer menawarkan enam triple; bukti runtime audit dibatasi pada GNU x86_64 Linux. [Matriks fitur](FEATURE_MATRIX.md) · [Bukti](EVIDENCE.md)
 

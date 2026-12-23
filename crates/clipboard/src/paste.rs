@@ -1,7 +1,7 @@
 //! Resolve pasted file paths into references without reading their contents.
 
 use crate::input::sanitize_paste;
-use loom_platform::{
+use nonius_platform::{
     os::PathStyle,
     paths::{dropped_path_prefix, resolve_dropped},
 };
@@ -119,7 +119,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-paste-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-paste-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -167,7 +167,7 @@ mod tests {
         fs::write(&file, "hello").unwrap();
         let path = file.to_str().unwrap();
         let canonical = fs::canonicalize(&file).unwrap();
-        let style = loom_platform::os::Os::current().unwrap().path_style();
+        let style = nonius_platform::os::Os::current().unwrap().path_style();
 
         assert_eq!(
             resolve_pasted_files(path, &workspace.0, style),

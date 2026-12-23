@@ -1,6 +1,6 @@
-# Loom
+# Nonius
 
-Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.7.0`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
+Nonius adalah agen AI open source berbasis Rust untuk terminal (`v0.7.0`). Gunakan TUI interaktif atau CLI untuk meminta bantuan model, menjalankan tool di workspace, dan mengelola sesi.
 
 **Status:** beta, aktif dikembangkan. API dan perilaku dapat berubah. Baca [status proyek](docs/STATUS.md), [roadmap](docs/ROADMAP.md), dan [batasan yang diketahui](docs/PLATFORMS.md) sebelum mengandalkan fitur tertentu.
 
@@ -9,15 +9,15 @@ Loom adalah agen AI open source berbasis Rust untuk terminal (`v0.7.0`). Gunakan
 ## Fitur
 
 - Provider OpenAI-compatible, Anthropic, Gemini, Ollama, dan endpoint kustom; pilihan model, fallback, serta pencatatan token.
-- TUI interaktif dan `loom exec`, sesi tersimpan, pencarian sesi, memory, skills, subagent, dan prompt yang membaca konteks proyek.
+- TUI interaktif dan `nonius exec`, sesi tersimpan, pencarian sesi, memory, skills, subagent, dan prompt yang membaca konteks proyek.
 - Tool workspace untuk membaca, menulis, mengedit, dan menerapkan patch; tool shell berjalan melalui approval dan sandbox platform.
 - Tool web `web_fetch`; `web_search` tersedia dengan API key. Browser dan media dapat ditambahkan melalui MCP.
-- MCP, gateway Telegram/Discord, dan pengelolaan job cron selama proses Loom aktif.
-- Trust workspace interaktif via modal TUI (`trust_dialog.rs`) dengan live reload konfigurasi (`Core::trust_and_reload_workspace`), plus perintah CLI `loom trust [--status]` dan `loom untrust`.
-- Verifikasi plugin (`loom plugin verify`), diagnostik platform (`loom doctor`), dan redaksi rahasia otomatis pada `audit.jsonl` serta ekspor sesi.
+- MCP, gateway Telegram/Discord, dan pengelolaan job cron selama proses Nonius aktif.
+- Trust workspace interaktif via modal TUI (`trust_dialog.rs`) dengan live reload konfigurasi (`Core::trust_and_reload_workspace`), plus perintah CLI `nonius trust [--status]` dan `nonius untrust`.
+- Verifikasi plugin (`nonius plugin verify`), diagnostik platform (`nonius doctor`), dan redaksi rahasia otomatis pada `audit.jsonl` serta ekspor sesi.
 - Installer POSIX dan PowerShell dengan verifikasi SHA-256 serta paket rilis untuk enam target CPU/OS.
 
-Tool khusus memerlukan konfigurasi tambahan. Browser membutuhkan server Playwright MCP; media membutuhkan server/provider MCP. Computer use desktop, Kanban persisten, komentar inline pada artifact, nodes/perangkat, dan cron daemon di luar proses Loom belum tersedia. Rincian ada di [status](docs/STATUS.md).
+Tool khusus memerlukan konfigurasi tambahan. Browser membutuhkan server Playwright MCP; media membutuhkan server/provider MCP. Computer use desktop, Kanban persisten, komentar inline pada artifact, nodes/perangkat, dan cron daemon di luar proses Nonius belum tersedia. Rincian ada di [status](docs/STATUS.md).
 
 ## Fitur TUI
 
@@ -29,16 +29,16 @@ Modul yang aktif di TUI (`frontends/tui/src/app.rs`):
 - Command palette (`Ctrl+K` / `Ctrl+P`).
 - Pencarian dalam percakapan (`Ctrl+F`, `Enter`/`Shift+Enter`, `Esc`).
 - Riwayat input dan auto-save draft (`DraftStore`).
-- Preset tema `/theme [name]` (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) dan konfigurasi `~/.loom/theme.toml`.
+- Preset tema `/theme [name]` (`dark`, `light`, `catppuccin`, `gruvbox`, `tokyo-night`) dan konfigurasi `~/.nonius/theme.toml`.
 - Modal `/sessions` (resume, rename, delete dengan konfirmasi, fork), `/worktrees`, wizard onboarding `/init`, dan kartu diagnostik post-edit (`diagnostics.rs`).
 - Peringatan konteks >80% dengan `/compact`, perintah git `/diff` dan `/status`, serta `/export [md|json]` dengan redaksi rahasia.
-- Auto-checkpoint sebelum edit multi-file/perintah shell berisiko (`Core::maybe_auto_checkpoint`), autocomplete perintah kustom (`.loom/commands/`, `~/.loom/commands/`).
-- Countdown retry streaming, dukungan `NO_COLOR` / mode ASCII (`TERM=dumb`, `LOOM_ASCII=1`), scrollbar + indikator `↓ New messages`, serta viewport clipping untuk scrollback panjang (2.000+ baris).
+- Auto-checkpoint sebelum edit multi-file/perintah shell berisiko (`Core::maybe_auto_checkpoint`), autocomplete perintah kustom (`.nonius/commands/`, `~/.nonius/commands/`).
+- Countdown retry streaming, dukungan `NO_COLOR` / mode ASCII (`TERM=dumb`, `NONIUS_ASCII=1`), scrollbar + indikator `↓ New messages`, serta viewport clipping untuk scrollback panjang (2.000+ baris).
 - Inline diff viewer (`diff_view.rs`), kartu tool collapsible (`tool_card.rs`), panel subagent (`subagent_panel.rs`), dan fuzzy `@file` picker dengan side preview (`file_picker.rs`).
 - Picker seragam (`choice_picker.rs` untuk `/mode`, `/theme`, `/export`) serta divider `─` dan highlight baris terpilih yang aman untuk `NO_COLOR` di semua picker native (`/model`, `/permissions`, `/attachments`, `/cd`/`/dir`/`/workspace`, `/fork`, `/resume`/`/sessions`, `/provider`, `/worktrees`, `/init`).
-- Spacing antar giliran (`You`/`Loom`/`Info`), baris `Info` redup & collapsible, dan gating approval mode `[Plan]` agar obrolan Q&A biasa tidak memicu modal persetujuan.
+- Spacing antar giliran (`You`/`Nonius`/`Info`), baris `Info` redup & collapsible, dan gating approval mode `[Plan]` agar obrolan Q&A biasa tidak memicu modal persetujuan.
 - Guard root luas (`/`, `/home`, ancestor `$HOME`) dengan file watcher non-blocking dan batas `WalkBuilder` (`crates/workspace/src/ignore.rs`).
-- Hardening `v0.7.0`: cache/ranking repo map (`repo_map_cache.rs`), ketahanan LSP (`lsp_resilience.rs`), kesehatan/guard MCP (`mcp_health.rs`), fallback router + tracking cache (`routing_stats.rs`, indikator `↪ {model}`), skema `loom exec --json` & guard debounce Watch Mode (`exec_watch.rs`), manajemen konflik `/skills` (`skills_view.rs`), serta preset `~/.loom/keybindings.toml` (`default`/`vim`).
+- Hardening `v0.7.0`: cache/ranking repo map (`repo_map_cache.rs`), ketahanan LSP (`lsp_resilience.rs`), kesehatan/guard MCP (`mcp_health.rs`), fallback router + tracking cache (`routing_stats.rs`, indikator `↪ {model}`), skema `nonius exec --json` & guard debounce Watch Mode (`exec_watch.rs`), manajemen konflik `/skills` (`skills_view.rs`), serta preset `~/.nonius/keybindings.toml` (`default`/`vim`).
 
 ## Keybindings dan Slash Commands
 
@@ -68,17 +68,17 @@ Referensi lengkap tersedia di [panduan keybindings](docs/KEYBINDINGS.md).
 ### Linux, macOS, WSL, Git Bash, MSYS2, dan Cygwin
 
 ```sh
-curl -fsSL https://useloom.my.id/install.sh | sh
+curl -fsSL https://usenonius.my.id/install.sh | sh
 ```
 
-WSL memasang binary Linux. Git Bash, MSYS2, dan Cygwin memasang `loom.exe`.
+WSL memasang binary Linux. Git Bash, MSYS2, dan Cygwin memasang `nonius.exe`.
 
 ### Windows native
 
 Jalankan di PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -Command "irm https://useloom.my.id/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -Command "irm https://usenonius.my.id/install.ps1 | iex"
 ```
 
 Installer mengambil arsip dari GitHub Releases dan memeriksa SHA-256 sebelum pemasangan. Lihat [panduan instalasi](docs/INSTALL.md) untuk opsi, verifikasi manual, pembaruan, dan penghapusan.
@@ -106,28 +106,28 @@ cargo install --locked --path frontends/cli
 Jalankan wizard untuk memilih provider dan model:
 
 ```sh
-loom setup
-loom doctor
+nonius setup
+nonius doctor
 ```
 
-Atau kelola trust workspace, verifikasi plugin, dan mulai Loom:
+Atau kelola trust workspace, verifikasi plugin, dan mulai Nonius:
 
 ```sh
-loom trust [--status]
-loom untrust
-loom plugin verify
-loom
-loom exec "Ringkas file README.md" --output-format stream-json
-loom --help
+nonius trust [--status]
+nonius untrust
+nonius plugin verify
+nonius
+nonius exec "Ringkas file README.md" --output-format stream-json
+nonius --help
 ```
 
-`loom exec --stdin --output-format stream-json` menerima tugas dari stdin. Hasil terstruktur memakai satu event JSON per baris. Detail provider, kredensial, sandbox, MCP, serta environment variable ada di [panduan konfigurasi](docs/CONFIGURATION.md).
+`nonius exec --stdin --output-format stream-json` menerima tugas dari stdin. Hasil terstruktur memakai satu event JSON per baris. Detail provider, kredensial, sandbox, MCP, serta environment variable ada di [panduan konfigurasi](docs/CONFIGURATION.md).
 
 Web search membutuhkan API key pencarian. Web fetch hanya mengambil halaman publik yang diizinkan, meminta approval jaringan, dan tidak merender JavaScript. Untuk halaman dinamis, pasang browser MCP. Periksa server MCP dan sumbernya sebelum menyetujui pemakaiannya.
 
 ## Keamanan
 
-Loom meminta approval untuk tool yang mengubah workspace, menjalankan shell, atau mengakses jaringan. Sandbox bergantung pada OS: Landlock di Linux, Seatbelt di macOS, dan AppContainer di Windows. `loom doctor` melaporkan kemampuan platform. Mode sandbox `full` menjalankan tool tanpa pembatasan sandbox OS; gunakan hanya untuk lingkungan yang Anda percayai.
+Nonius meminta approval untuk tool yang mengubah workspace, menjalankan shell, atau mengakses jaringan. Sandbox bergantung pada OS: Landlock di Linux, Seatbelt di macOS, dan AppContainer di Windows. `nonius doctor` melaporkan kemampuan platform. Mode sandbox `full` menjalankan tool tanpa pembatasan sandbox OS; gunakan hanya untuk lingkungan yang Anda percayai.
 
 Konten dari model, web, dan MCP adalah data tidak tepercaya. Rahasia disamarkan secara otomatis pada `audit.jsonl` dan ekspor sesi. Jangan berikan kredensial yang tidak diperlukan. Baca [konfigurasi keamanan](docs/CONFIGURATION.md) dan [dukungan platform](docs/PLATFORMS.md).
 
@@ -150,11 +150,11 @@ Issue dan pull request dipersilakan. Untuk perubahan besar, buka issue lebih dul
 
 ## Lisensi
 
-Loom dan skrip instalasinya berlisensi [Apache License 2.0](LICENSE). Dependensi pihak ketiga mengikuti lisensinya masing-masing; lihat [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Nonius dan skrip instalasinya berlisensi [Apache License 2.0](LICENSE). Dependensi pihak ketiga mengikuti lisensinya masing-masing; lihat [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ## Tautan
 
-- [Releases dan unduhan](https://github.com/always-loom/loom/releases)
+- [Releases dan unduhan](https://github.com/koff1ee/nonius/releases)
 - [Panduan instalasi](docs/INSTALL.md)
 - [Konfigurasi](docs/CONFIGURATION.md)
 - [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md)

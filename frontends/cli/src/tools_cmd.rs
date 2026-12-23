@@ -1,7 +1,7 @@
 //! List registered tools, including custom tools from configuration.
 
-use loom_core::CoreBuilder;
-use loom_protocol::Result;
+use nonius_core::CoreBuilder;
+use nonius_protocol::Result;
 use serde_json::Value;
 
 /// Subcommands for the `tools` command.

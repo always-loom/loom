@@ -144,7 +144,7 @@ pub fn open_url_safely(url: &str) -> Result<(), String> {
 }
 
 /// Validates that a raw path (with optional `:line` suffix) resolves inside
-/// either the active `workspace` or `<home>/.loom`.
+/// either the active `workspace` or `<home>/.nonius`.
 pub fn validate_safe_path(
     raw: &str,
     workspace: Option<&Path>,
@@ -161,7 +161,7 @@ pub fn validate_safe_path(
 
     if let Some(rest) = path_str.strip_prefix("~/") {
         let home_dir = home?;
-        let allowed_root = normalize_path(&home_dir.join(".loom"))?;
+        let allowed_root = normalize_path(&home_dir.join(".nonius"))?;
         let candidate = normalize_path(&home_dir.join(rest))?;
         return enforce_root(&candidate, &allowed_root);
     }
@@ -396,9 +396,9 @@ mod tests {
     }
 
     #[test]
-    fn validate_safe_path_enforces_workspace_and_loom_home() {
-        let ws = Path::new("/tmp/loom-workspace");
-        let home = Path::new("/tmp/loom-home");
+    fn validate_safe_path_enforces_workspace_and_nonius_home() {
+        let ws = Path::new("/tmp/nonius-workspace");
+        let home = Path::new("/tmp/nonius-home");
 
         assert_eq!(
             validate_safe_path("src/main.rs", Some(ws), Some(home)),
@@ -409,8 +409,8 @@ mod tests {
             Some(ws.join("frontends/tui/src/app.rs"))
         );
         assert_eq!(
-            validate_safe_path("~/.loom/config.toml", Some(ws), Some(home)),
-            Some(home.join(".loom/config.toml"))
+            validate_safe_path("~/.nonius/config.toml", Some(ws), Some(home)),
+            Some(home.join(".nonius/config.toml"))
         );
 
         assert_eq!(
@@ -418,7 +418,7 @@ mod tests {
             None
         );
         assert_eq!(
-            validate_safe_path("~/.loom/../../etc/passwd", Some(ws), Some(home)),
+            validate_safe_path("~/.nonius/../../etc/passwd", Some(ws), Some(home)),
             None
         );
         assert_eq!(
@@ -435,7 +435,7 @@ mod tests {
     fn extract_regions_from_lines_detects_urls_paths_and_commands() {
         let lines = vec![
             "Docs: https://example.com/guide, and http://localhost:8080/.".to_string(),
-            "Edit src/main.rs or frontends/tui/src/app.rs:42 and ~/.loom/config.toml".to_string(),
+            "Edit src/main.rs or frontends/tui/src/app.rs:42 and ~/.nonius/config.toml".to_string(),
             "Run /doctor or /help; ignore /unknown and user@example.com".to_string(),
         ];
 
@@ -473,8 +473,8 @@ mod tests {
             r.line == 1
                 && r.target
                     == LinkTarget::FilePath {
-                        raw: "~/.loom/config.toml".to_string(),
-                        path: "~/.loom/config.toml".to_string(),
+                        raw: "~/.nonius/config.toml".to_string(),
+                        path: "~/.nonius/config.toml".to_string(),
                         line: None,
                     }
         }));

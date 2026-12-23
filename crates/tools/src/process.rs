@@ -1,7 +1,7 @@
 //! Shared bounded process execution for built-in and custom tools.
 
 use command_group::AsyncCommandGroup;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
@@ -30,8 +30,8 @@ pub async fn run_process(
     command
         .args(args)
         .env_clear()
-        .envs(loom_platform::process::safe_child_environment(
-            loom_platform::os::Os::current().unwrap_or(loom_platform::os::Os::Linux),
+        .envs(nonius_platform::process::safe_child_environment(
+            nonius_platform::os::Os::current().unwrap_or(nonius_platform::os::Os::Linux),
             std::env::vars_os(),
         ))
         .current_dir(workspace)
@@ -83,7 +83,7 @@ pub async fn run_process(
             terminate_group(&mut child, tool).await?;
             let _ = join_output(stdout_task, tool).await?;
             let _ = join_output(stderr_task, tool).await?;
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
     };
 

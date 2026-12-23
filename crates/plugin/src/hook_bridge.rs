@@ -1,6 +1,6 @@
 //! Bridge a plugin's hook declarations into the runtime hook configuration.
 
-use loom_config::HookConfig;
+use nonius_config::HookConfig;
 
 use crate::loader::Plugin;
 

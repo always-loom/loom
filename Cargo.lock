@@ -2496,565 +2496,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "loom-acp"
-version = "0.7.0"
-dependencies = [
- "agent-client-protocol",
- "async-trait",
- "loom-protocol",
- "loom-runtime",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "loom-agent"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "image",
- "loom-attachments",
- "loom-mcp",
- "loom-memory",
- "loom-models",
- "loom-permission",
- "loom-prompt",
- "loom-protocol",
- "loom-provider",
- "loom-runtime",
- "loom-sandbox",
- "loom-security",
- "loom-session",
- "loom-skills",
- "loom-tools",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "which",
-]
-
-[[package]]
-name = "loom-attachments"
-version = "0.7.0"
-dependencies = [
- "calamine",
- "csv",
- "image",
- "loom-platform",
- "loom-protocol",
- "loom-security",
- "loom-workspace",
- "pdf-extract",
- "quick-xml 0.42.0",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "loom-auth"
-version = "0.7.0"
-dependencies = [
- "keyring",
- "loom-config",
- "loom-protocol",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "loom-checkpoint"
-version = "0.7.0"
-dependencies = [
- "fs4",
- "ignore",
- "loom-protocol",
-]
-
-[[package]]
-name = "loom-cli"
-version = "0.7.0"
-dependencies = [
- "clap",
- "flate2",
- "loom-core",
- "loom-exec",
- "loom-installer",
- "loom-marketplace",
- "loom-mcp",
- "loom-protocol",
- "loom-runtime",
- "loom-tui",
- "reqwest",
- "rpassword",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tar",
- "tempfile",
- "tokio",
- "tokio-util",
- "zip",
-]
-
-[[package]]
-name = "loom-clipboard"
-version = "0.7.0"
-dependencies = [
- "arboard",
- "base64 0.23.1",
- "crossterm",
- "image",
- "loom-platform",
- "loom-protocol",
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
-name = "loom-commands"
-version = "0.7.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "loom-config"
-version = "0.7.0"
-dependencies = [
- "dotenvy",
- "http",
- "loom-platform",
- "loom-protocol",
- "serde",
- "serde_json",
- "toml",
- "toml_edit",
- "url",
-]
-
-[[package]]
-name = "loom-core"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "crossterm",
- "loom-acp",
- "loom-agent",
- "loom-attachments",
- "loom-auth",
- "loom-checkpoint",
- "loom-clipboard",
- "loom-commands",
- "loom-config",
- "loom-custom_tools",
- "loom-git",
- "loom-hooks",
- "loom-installer",
- "loom-logging",
- "loom-lsp",
- "loom-marketplace",
- "loom-mcp",
- "loom-memory",
- "loom-models",
- "loom-permission",
- "loom-platform",
- "loom-plugin",
- "loom-prompt",
- "loom-protocol",
- "loom-provider",
- "loom-runtime",
- "loom-sandbox",
- "loom-security",
- "loom-session",
- "loom-skills",
- "loom-tools",
- "loom-workspace",
- "serde_json",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "loom-custom_tools"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "loom-permission",
- "loom-protocol",
- "loom-sandbox",
- "loom-tools",
- "regex",
- "serde_json",
- "shlex",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-exec"
-version = "0.7.0"
-dependencies = [
- "clap",
- "crossterm",
- "futures-util",
- "loom-core",
- "loom-protocol",
- "loom-runtime",
- "loom-sandbox",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "loom-gateway"
-version = "0.7.0"
-dependencies = [
- "loom-core",
- "loom-protocol",
- "loom-runtime",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "loom-git"
-version = "0.7.0"
-dependencies = [
- "loom-protocol",
- "tokio",
-]
-
-[[package]]
-name = "loom-hooks"
-version = "0.7.0"
-dependencies = [
- "command-group",
- "loom-config",
- "loom-platform",
- "loom-protocol",
- "loom-sandbox",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-installer"
-version = "0.7.0"
-dependencies = [
- "flate2",
- "loom-marketplace",
- "loom-platform",
- "loom-plugin",
- "loom-protocol",
- "loom-skills",
- "serde",
- "serde_json",
- "tar",
- "tempfile",
- "toml",
- "url",
-]
-
-[[package]]
-name = "loom-logging"
-version = "0.7.0"
-dependencies = [
- "loom-protocol",
- "loom-security",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "loom-lsp"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "command-group",
- "loom-permission",
- "loom-protocol",
- "loom-sandbox",
- "loom-tools",
- "loom-workspace",
- "serde",
- "serde_json",
- "tokio",
- "url",
- "which",
-]
-
-[[package]]
-name = "loom-marketplace"
-version = "0.7.0"
-dependencies = [
- "loom-protocol",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "loom-mcp"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "command-group",
- "fs4",
- "http",
- "loom-auth",
- "loom-config",
- "loom-permission",
- "loom-platform",
- "loom-protocol",
- "loom-sandbox",
- "loom-security",
- "loom-tools",
- "oauth2",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-util",
- "url",
- "webbrowser",
-]
-
-[[package]]
-name = "loom-memory"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "loom-permission",
- "loom-protocol",
- "loom-security",
- "loom-tools",
- "rusqlite",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-models"
-version = "0.7.0"
-dependencies = [
- "loom-config",
- "loom-protocol",
-]
-
-[[package]]
-name = "loom-permission"
-version = "0.7.0"
-dependencies = [
- "loom-config",
- "loom-platform",
- "loom-protocol",
- "loom-sandbox",
- "sha2 0.11.3",
-]
-
-[[package]]
-name = "loom-platform"
-version = "0.7.0"
-
-[[package]]
-name = "loom-plugin"
-version = "0.7.0"
-dependencies = [
- "loom-commands",
- "loom-config",
- "loom-hooks",
- "loom-mcp",
- "loom-protocol",
- "loom-skills",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "loom-prompt"
-version = "0.7.0"
-dependencies = [
- "loom-models",
- "loom-protocol",
- "loom-skills",
- "loom-workspace",
- "serde_json",
-]
-
-[[package]]
-name = "loom-protocol"
-version = "0.7.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "loom-provider"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "futures-util",
- "loom-auth",
- "loom-config",
- "loom-models",
- "loom-protocol",
- "reqwest",
- "serde_json",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-runtime"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "loom-protocol",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-sandbox"
-version = "0.7.0"
-dependencies = [
- "landlock",
- "loom-config",
- "loom-platform",
- "loom-protocol",
- "sandboxrs-windows",
- "sha2 0.11.3",
- "tempfile",
-]
-
-[[package]]
-name = "loom-security"
-version = "0.7.0"
-dependencies = [
- "fs4",
- "loom-config",
- "loom-protocol",
- "regex",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "loom-server"
-version = "0.7.0"
-dependencies = [
- "axum",
- "futures-util",
- "loom-config",
- "loom-core",
- "loom-protocol",
- "loom-provider",
- "loom-runtime",
- "loom-session",
- "serde",
- "serde_json",
- "subtle",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
-]
-
-[[package]]
-name = "loom-session"
-version = "0.7.0"
-dependencies = [
- "loom-models",
- "loom-protocol",
- "loom-security",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "loom-skills"
-version = "0.7.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "loom-tools"
-version = "0.7.0"
-dependencies = [
- "async-trait",
- "cap-std",
- "command-group",
- "csv",
- "glob",
- "html2text",
- "loom-attachments",
- "loom-permission",
- "loom-platform",
- "loom-protocol",
- "loom-sandbox",
- "loom-security",
- "loom-skills",
- "loom-workspace",
- "pulldown-cmark",
- "regex",
- "reqwest",
- "serde",
- "serde-yaml-rust2",
- "serde_json",
- "tokio",
- "tokio-util",
- "toml",
- "url",
- "walkdir",
- "which",
-]
-
-[[package]]
-name = "loom-tui"
-version = "0.7.0"
-dependencies = [
- "crossterm",
- "futures-util",
- "loom-core",
- "loom-protocol",
- "loom-runtime",
- "ratatui",
- "serde_json",
- "tokio",
- "unicode-width",
-]
-
-[[package]]
-name = "loom-workspace"
-version = "0.7.0"
-dependencies = [
- "ignore",
- "loom-platform",
- "loom-protocol",
- "notify",
-]
-
-[[package]]
 name = "lopdf"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3249,6 +2690,565 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "nonius-acp"
+version = "0.7.0"
+dependencies = [
+ "agent-client-protocol",
+ "async-trait",
+ "nonius-protocol",
+ "nonius-runtime",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-agent"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "image",
+ "nonius-attachments",
+ "nonius-mcp",
+ "nonius-memory",
+ "nonius-models",
+ "nonius-permission",
+ "nonius-prompt",
+ "nonius-protocol",
+ "nonius-provider",
+ "nonius-runtime",
+ "nonius-sandbox",
+ "nonius-security",
+ "nonius-session",
+ "nonius-skills",
+ "nonius-tools",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "which",
+]
+
+[[package]]
+name = "nonius-attachments"
+version = "0.7.0"
+dependencies = [
+ "calamine",
+ "csv",
+ "image",
+ "nonius-platform",
+ "nonius-protocol",
+ "nonius-security",
+ "nonius-workspace",
+ "pdf-extract",
+ "quick-xml 0.42.0",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "nonius-auth"
+version = "0.7.0"
+dependencies = [
+ "keyring",
+ "nonius-config",
+ "nonius-protocol",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-checkpoint"
+version = "0.7.0"
+dependencies = [
+ "fs4",
+ "ignore",
+ "nonius-protocol",
+]
+
+[[package]]
+name = "nonius-cli"
+version = "0.7.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "nonius-core",
+ "nonius-exec",
+ "nonius-installer",
+ "nonius-marketplace",
+ "nonius-mcp",
+ "nonius-protocol",
+ "nonius-runtime",
+ "nonius-tui",
+ "reqwest",
+ "rpassword",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "zip",
+]
+
+[[package]]
+name = "nonius-clipboard"
+version = "0.7.0"
+dependencies = [
+ "arboard",
+ "base64 0.23.1",
+ "crossterm",
+ "image",
+ "nonius-platform",
+ "nonius-protocol",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
+name = "nonius-commands"
+version = "0.7.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nonius-config"
+version = "0.7.0"
+dependencies = [
+ "dotenvy",
+ "http",
+ "nonius-platform",
+ "nonius-protocol",
+ "serde",
+ "serde_json",
+ "toml",
+ "toml_edit",
+ "url",
+]
+
+[[package]]
+name = "nonius-core"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "crossterm",
+ "nonius-acp",
+ "nonius-agent",
+ "nonius-attachments",
+ "nonius-auth",
+ "nonius-checkpoint",
+ "nonius-clipboard",
+ "nonius-commands",
+ "nonius-config",
+ "nonius-custom_tools",
+ "nonius-git",
+ "nonius-hooks",
+ "nonius-installer",
+ "nonius-logging",
+ "nonius-lsp",
+ "nonius-marketplace",
+ "nonius-mcp",
+ "nonius-memory",
+ "nonius-models",
+ "nonius-permission",
+ "nonius-platform",
+ "nonius-plugin",
+ "nonius-prompt",
+ "nonius-protocol",
+ "nonius-provider",
+ "nonius-runtime",
+ "nonius-sandbox",
+ "nonius-security",
+ "nonius-session",
+ "nonius-skills",
+ "nonius-tools",
+ "nonius-workspace",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "nonius-custom_tools"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "nonius-permission",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "nonius-tools",
+ "regex",
+ "serde_json",
+ "shlex",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-exec"
+version = "0.7.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "futures-util",
+ "nonius-core",
+ "nonius-protocol",
+ "nonius-runtime",
+ "nonius-sandbox",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-gateway"
+version = "0.7.0"
+dependencies = [
+ "nonius-core",
+ "nonius-protocol",
+ "nonius-runtime",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-git"
+version = "0.7.0"
+dependencies = [
+ "nonius-protocol",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-hooks"
+version = "0.7.0"
+dependencies = [
+ "command-group",
+ "nonius-config",
+ "nonius-platform",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-installer"
+version = "0.7.0"
+dependencies = [
+ "flate2",
+ "nonius-marketplace",
+ "nonius-platform",
+ "nonius-plugin",
+ "nonius-protocol",
+ "nonius-skills",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "toml",
+ "url",
+]
+
+[[package]]
+name = "nonius-logging"
+version = "0.7.0"
+dependencies = [
+ "nonius-protocol",
+ "nonius-security",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "nonius-lsp"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "command-group",
+ "nonius-permission",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "nonius-tools",
+ "nonius-workspace",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "which",
+]
+
+[[package]]
+name = "nonius-marketplace"
+version = "0.7.0"
+dependencies = [
+ "nonius-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nonius-mcp"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "command-group",
+ "fs4",
+ "http",
+ "nonius-auth",
+ "nonius-config",
+ "nonius-permission",
+ "nonius-platform",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "nonius-security",
+ "nonius-tools",
+ "oauth2",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-util",
+ "url",
+ "webbrowser",
+]
+
+[[package]]
+name = "nonius-memory"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "nonius-permission",
+ "nonius-protocol",
+ "nonius-security",
+ "nonius-tools",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-models"
+version = "0.7.0"
+dependencies = [
+ "nonius-config",
+ "nonius-protocol",
+]
+
+[[package]]
+name = "nonius-permission"
+version = "0.7.0"
+dependencies = [
+ "nonius-config",
+ "nonius-platform",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "nonius-platform"
+version = "0.7.0"
+
+[[package]]
+name = "nonius-plugin"
+version = "0.7.0"
+dependencies = [
+ "nonius-commands",
+ "nonius-config",
+ "nonius-hooks",
+ "nonius-mcp",
+ "nonius-protocol",
+ "nonius-skills",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nonius-prompt"
+version = "0.7.0"
+dependencies = [
+ "nonius-models",
+ "nonius-protocol",
+ "nonius-skills",
+ "nonius-workspace",
+ "serde_json",
+]
+
+[[package]]
+name = "nonius-protocol"
+version = "0.7.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nonius-provider"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "futures-util",
+ "nonius-auth",
+ "nonius-config",
+ "nonius-models",
+ "nonius-protocol",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-runtime"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "nonius-protocol",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-sandbox"
+version = "0.7.0"
+dependencies = [
+ "landlock",
+ "nonius-config",
+ "nonius-platform",
+ "nonius-protocol",
+ "sandboxrs-windows",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
+name = "nonius-security"
+version = "0.7.0"
+dependencies = [
+ "fs4",
+ "nonius-config",
+ "nonius-protocol",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "nonius-server"
+version = "0.7.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "nonius-config",
+ "nonius-core",
+ "nonius-protocol",
+ "nonius-provider",
+ "nonius-runtime",
+ "nonius-session",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+]
+
+[[package]]
+name = "nonius-session"
+version = "0.7.0"
+dependencies = [
+ "nonius-models",
+ "nonius-protocol",
+ "nonius-security",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nonius-skills"
+version = "0.7.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nonius-tools"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "cap-std",
+ "command-group",
+ "csv",
+ "glob",
+ "html2text",
+ "nonius-attachments",
+ "nonius-permission",
+ "nonius-platform",
+ "nonius-protocol",
+ "nonius-sandbox",
+ "nonius-security",
+ "nonius-skills",
+ "nonius-workspace",
+ "pulldown-cmark",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde-yaml-rust2",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "url",
+ "walkdir",
+ "which",
+]
+
+[[package]]
+name = "nonius-tui"
+version = "0.7.0"
+dependencies = [
+ "crossterm",
+ "futures-util",
+ "nonius-core",
+ "nonius-protocol",
+ "nonius-runtime",
+ "ratatui",
+ "serde_json",
+ "tokio",
+ "unicode-width",
+]
+
+[[package]]
+name = "nonius-workspace"
+version = "0.7.0"
+dependencies = [
+ "ignore",
+ "nonius-platform",
+ "nonius-protocol",
+ "notify",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
-//! Integration tests for the `loom-skills` crate.
+//! Integration tests for the `nonius-skills` crate.
 
-use loom_skills::loader::{parse_skill_file, SkillError};
-use loom_skills::{SkillIndex, SkillRoot};
+use nonius_skills::loader::{parse_skill_file, SkillError};
+use nonius_skills::{SkillIndex, SkillRoot};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ impl TempDir {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
-            "loom-skills-{}-{}-{}",
+            "nonius-skills-{}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed),
             "test"
@@ -75,20 +75,20 @@ fn bundled_skills_are_available_and_user_skills_can_override_them() {
     assert_eq!(
         index
             .entries()
-            .filter(|entry| entry.source == loom_skills::SkillSource::Builtin)
+            .filter(|entry| entry.source == nonius_skills::SkillSource::Builtin)
             .count(),
         89,
         "built-in entries: {:?}; warnings: {:#?}",
         index
             .entries()
-            .filter(|entry| entry.source == loom_skills::SkillSource::Builtin)
+            .filter(|entry| entry.source == nonius_skills::SkillSource::Builtin)
             .map(|entry| entry.name.as_str())
             .collect::<Vec<_>>(),
         index.warnings()
     );
     assert_eq!(
         index.get("ab-testing").unwrap().source,
-        loom_skills::SkillSource::Builtin
+        nonius_skills::SkillSource::Builtin
     );
     assert!(index
         .load_content("frontend-design")
@@ -97,7 +97,7 @@ fn bundled_skills_are_available_and_user_skills_can_override_them() {
     assert_eq!(index.load_content("caveman").unwrap(), "User version.");
     assert_eq!(
         index.get("caveman").unwrap().source,
-        loom_skills::SkillSource::Global
+        nonius_skills::SkillSource::Global
     );
     assert!(temp
         .path()
@@ -137,7 +137,7 @@ fn project_skill_overrides_global_with_the_same_name() {
     assert_eq!(index.load_content("dup").unwrap(), "Project body.");
     let entry = index.get("dup").unwrap();
     assert_eq!(entry.path, project_path);
-    assert_eq!(entry.source, loom_skills::SkillSource::Project);
+    assert_eq!(entry.source, nonius_skills::SkillSource::Project);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Build a simple unified diff to display before approval.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{ops::Range, path::Path};
 
 const MAX_DIFF_BYTES: usize = 1_000_000;
@@ -144,8 +144,8 @@ fn display_path(path: &Path) -> String {
         .replace('\r', "\\r")
 }
 
-fn diff_error(message: &str) -> LoomError {
-    LoomError::Tool {
+fn diff_error(message: &str) -> NoniusError {
+    NoniusError::Tool {
         name: "permission_diff".into(),
         message: message.into(),
     }

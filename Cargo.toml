@@ -7,10 +7,10 @@ version = "0.7.0"
 edition = "2021"
 rust-version = "1.90"
 license = "Apache-2.0"
-repository = "https://github.com/always-loom/loom"
+repository = "https://github.com/koff1ee/nonius"
 
 [workspace.metadata.release]
-website = "https://useloom.my.id"
+website = "https://usenonius.my.id"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -84,35 +84,35 @@ tempfile = "3"
 webbrowser = "1.2"
 
 # --- internal ---
-loom-acp = { path = "crates/acp" }
-loom-agent = { path = "crates/agent" }
-loom-attachments = { path = "crates/attachments" }
-loom-auth = { path = "crates/auth" }
-loom-checkpoint = { path = "crates/checkpoint" }
-loom-clipboard = { path = "crates/clipboard" }
-loom-commands = { path = "crates/commands" }
-loom-config = { path = "crates/config" }
-loom-core = { path = "crates/core" }
-loom-custom_tools = { path = "crates/custom_tools" }
-loom-git = { path = "crates/git" }
-loom-hooks = { path = "crates/hooks" }
-loom-installer = { path = "crates/installer" }
-loom-logging = { path = "crates/logging" }
-loom-lsp = { path = "crates/lsp" }
-loom-marketplace = { path = "crates/marketplace" }
-loom-mcp = { path = "crates/mcp" }
-loom-memory = { path = "crates/memory" }
-loom-platform = { path = "crates/platform" }
-loom-permission = { path = "crates/permission" }
-loom-plugin = { path = "crates/plugin" }
-loom-prompt = { path = "crates/prompt" }
-loom-protocol = { path = "crates/protocol" }
-loom-runtime = { path = "crates/runtime" }
-loom-models = { path = "crates/models" }
-loom-provider = { path = "crates/provider" }
-loom-sandbox = { path = "crates/sandbox" }
-loom-security = { path = "crates/security" }
-loom-session = { path = "crates/session" }
-loom-skills = { path = "crates/skills" }
-loom-tools = { path = "crates/tools" }
-loom-workspace = { path = "crates/workspace" }
+nonius-acp = { path = "crates/acp" }
+nonius-agent = { path = "crates/agent" }
+nonius-attachments = { path = "crates/attachments" }
+nonius-auth = { path = "crates/auth" }
+nonius-checkpoint = { path = "crates/checkpoint" }
+nonius-clipboard = { path = "crates/clipboard" }
+nonius-commands = { path = "crates/commands" }
+nonius-config = { path = "crates/config" }
+nonius-core = { path = "crates/core" }
+nonius-custom_tools = { path = "crates/custom_tools" }
+nonius-git = { path = "crates/git" }
+nonius-hooks = { path = "crates/hooks" }
+nonius-installer = { path = "crates/installer" }
+nonius-logging = { path = "crates/logging" }
+nonius-lsp = { path = "crates/lsp" }
+nonius-marketplace = { path = "crates/marketplace" }
+nonius-mcp = { path = "crates/mcp" }
+nonius-memory = { path = "crates/memory" }
+nonius-platform = { path = "crates/platform" }
+nonius-permission = { path = "crates/permission" }
+nonius-plugin = { path = "crates/plugin" }
+nonius-prompt = { path = "crates/prompt" }
+nonius-protocol = { path = "crates/protocol" }
+nonius-runtime = { path = "crates/runtime" }
+nonius-models = { path = "crates/models" }
+nonius-provider = { path = "crates/provider" }
+nonius-sandbox = { path = "crates/sandbox" }
+nonius-security = { path = "crates/security" }
+nonius-session = { path = "crates/session" }
+nonius-skills = { path = "crates/skills" }
+nonius-tools = { path = "crates/tools" }
+nonius-workspace = { path = "crates/workspace" }

@@ -1,7 +1,7 @@
-use loom_config::{Config, ModelConfig};
-use loom_core::CoreBuilder;
-use loom_provider::mock::MockProvider;
-use loom_session::SessionStore;
+use nonius_config::{Config, ModelConfig};
+use nonius_core::CoreBuilder;
+use nonius_provider::mock::MockProvider;
+use nonius_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,7 +19,7 @@ impl TempDir {
     fn new() -> Self {
         let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("loom-core-test-{}-{sequence}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-core-test-{}-{sequence}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -51,9 +51,9 @@ fn config() -> Config {
     }
 }
 
-fn core_with_skill(skill: &str, description: &str, body: &str) -> (loom_core::Core, TempDir) {
+fn core_with_skill(skill: &str, description: &str, body: &str) -> (nonius_core::Core, TempDir) {
     let root = TempDir::new();
-    let directory = root.path().join(".loom/skills").join(skill);
+    let directory = root.path().join(".nonius/skills").join(skill);
     fs::create_dir_all(&directory).unwrap();
     fs::write(
         directory.join("SKILL.md"),
@@ -68,7 +68,7 @@ fn core_with_skill(skill: &str, description: &str, body: &str) -> (loom_core::Co
     (core, root)
 }
 
-fn core() -> (loom_core::Core, TempDir) {
+fn core() -> (nonius_core::Core, TempDir) {
     core_with_skill("placeholder", "Placeholder skill", "Placeholder body.")
 }
 
@@ -78,7 +78,7 @@ fn resolves_tool_from_one_required_string() {
     let command = core.resolve_input("/read Cargo.toml").unwrap();
     assert_eq!(
         command,
-        loom_core::InputCommand::Tool {
+        nonius_core::InputCommand::Tool {
             name: "read".into(),
             arguments: r#"{"path":"Cargo.toml"}"#.into(),
         }
@@ -93,7 +93,7 @@ fn resolves_tool_from_json_object() {
         .unwrap();
     assert_eq!(
         command,
-        loom_core::InputCommand::Tool {
+        nonius_core::InputCommand::Tool {
             name: "grep".into(),
             arguments: r#"{"pattern":"TODO","path":"src"}"#.into(),
         }
@@ -113,7 +113,7 @@ fn unknown_mcp_tool_is_accepted_before_server_starts() {
     let command = core
         .resolve_input(r#"/mcp__github__create_issue {"title":"x"}"#)
         .unwrap();
-    assert!(matches!(command, loom_core::InputCommand::Tool { .. }));
+    assert!(matches!(command, nonius_core::InputCommand::Tool { .. }));
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn resolves_skill_and_expands_mentions() {
     let (core, _root) = core_with_skill("pdf", "Read PDF files", "Use the PDF workflow.");
     assert!(matches!(
         core.resolve_input("/pdf show page 2").unwrap(),
-        loom_core::InputCommand::Skill { .. }
+        nonius_core::InputCommand::Skill { .. }
     ));
     let expanded = core
         .expand_skill_mentions("read @skill:pdf then summarize")

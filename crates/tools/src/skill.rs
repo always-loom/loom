@@ -5,8 +5,8 @@ use crate::{
     ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
-use loom_skills::SkillIndex;
+use nonius_protocol::{NoniusError, Result};
+use nonius_skills::SkillIndex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -57,8 +57,8 @@ impl Tool for SkillTool {
         match loaded {
             Ok(Ok(body)) => Ok(ToolOutput::new(body)),
             Ok(Err(error)) => Err(tool_error(NAME, error.to_string())),
-            Err(join_error) if join_error.is_cancelled() => Err(LoomError::Cancelled),
-            Err(_) => Err(LoomError::Internal("skill task failed".to_string())),
+            Err(join_error) if join_error.is_cancelled() => Err(NoniusError::Cancelled),
+            Err(_) => Err(NoniusError::Internal("skill task failed".to_string())),
         }
     }
 }
@@ -68,7 +68,7 @@ mod tests {
     use super::*;
     use crate::registry::ToolRegistry;
     use crate::test_support::{context, TempDir};
-    use loom_skills::{SkillIndex, SkillRoot};
+    use nonius_skills::{SkillIndex, SkillRoot};
     use std::{
         fs,
         path::{Path, PathBuf},

@@ -1,5 +1,5 @@
 [package]
-name = "loom-commands"
+name = "nonius-commands"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

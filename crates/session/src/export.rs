@@ -4,8 +4,8 @@ use crate::{
     resume::ResumedSession,
     store::{Result, SessionError, SessionStore},
 };
-use loom_protocol::ContentBlock;
-use loom_security::secrets::SecretScanner;
+use nonius_protocol::ContentBlock;
+use nonius_security::secrets::SecretScanner;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,7 +27,7 @@ impl From<ResumedSession> for SessionExport {
 }
 
 impl SessionExport {
-    /// Read a Loom export. Security and cost metadata remain inactive.
+    /// Read a Nonius export. Security and cost metadata remain inactive.
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
         let mut exported: Self = serde_json::from_slice(bytes)?;
         if exported.session.id.trim().is_empty()
@@ -49,8 +49,8 @@ impl SessionExport {
             ));
         }
         for stored in &mut exported.messages {
-            if stored.message.role == loom_protocol::Role::System {
-                stored.message.role = loom_protocol::Role::User;
+            if stored.message.role == nonius_protocol::Role::System {
+                stored.message.role = nonius_protocol::Role::User;
             }
         }
         Ok(exported)
@@ -140,7 +140,7 @@ fn redact_value(value: &mut Value, scanner: &SecretScanner) {
 mod tests {
     use super::*;
     use crate::store::{NewSession, SessionStore};
-    use loom_protocol::{Message, Role};
+    use nonius_protocol::{Message, Role};
 
     #[test]
     fn export_json_round_trips_session_messages_and_usage() {

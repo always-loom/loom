@@ -1,4 +1,4 @@
-//! CLI for agent sessions and Loom installation diagnostics.
+//! CLI for agent sessions and Nonius installation diagnostics.
 
 mod auth_cmd;
 mod commands_cmd;
@@ -18,12 +18,12 @@ mod trust_cmd;
 mod update_cmd;
 
 use clap::{Parser, Subcommand};
-use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
-use loom_exec::{
+use nonius_core::{BuiltinCommand, CoreBuilder, InputCommand};
+use nonius_exec::{
     output::{self, OutputFormat},
     ExecArgs,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     io::{self, Write},
     process::ExitCode,
@@ -31,13 +31,13 @@ use std::{
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "loom",
+    name = "nonius",
     version,
     long_version = concat!(
-        env!("CARGO_PKG_VERSION"), " (", env!("LOOM_COMMIT"), " ", env!("LOOM_TARGET"), ")"
+        env!("CARGO_PKG_VERSION"), " (", env!("NONIUS_COMMIT"), " ", env!("NONIUS_TARGET"), ")"
     ),
     about = "AI agent for local workspaces",
-    after_help = "Run loom without a command to open the interactive TUI."
+    after_help = "Run nonius without a command to open the interactive TUI."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -50,7 +50,7 @@ enum Command {
     Exec(ExecArgs),
     /// Choose a provider, model, and credentials interactively.
     Setup {
-        /// Create a project loom.toml for this Ollama model without prompting.
+        /// Create a project nonius.toml for this Ollama model without prompting.
         #[arg(long)]
         model: Option<String>,
     },
@@ -111,7 +111,7 @@ enum Command {
     },
     /// Show the effective configuration and its file locations.
     Config {
-        /// Print the JSON Schema for config.toml / loom.toml and exit.
+        /// Print the JSON Schema for config.toml / nonius.toml and exit.
         #[arg(long)]
         schema: bool,
     },
@@ -193,20 +193,26 @@ enum MemoryCommand {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    if let Some(code) = loom_core::run_sandbox_worker() {
+    if let Some(code) = nonius_core::run_sandbox_worker() {
         std::process::exit(code);
     }
     match run().await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("loom: {error}");
+            eprintln!("nonius: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
 async fn run() -> Result<ExitCode> {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    if !matches!(command, None | Some(Command::Config { schema: true })) {
+        if let Some(notice) = nonius_core::ensure_default_global_config_with_notice() {
+            eprintln!("{notice}");
+        }
+    }
+    match command {
         Some(Command::Exec(args)) => args.execute().await,
         Some(Command::Setup { model }) => {
             let project_root = current_dir()?;
@@ -237,9 +243,9 @@ async fn run() -> Result<ExitCode> {
             }
         }
         Some(Command::Diff) => {
-            let root = loom_core::workspace_root_for(&current_dir()?)?;
-            let status = loom_core::git::status(&root).await?;
-            let diff = loom_core::git::diff(&root).await?;
+            let root = nonius_core::workspace_root_for(&current_dir()?)?;
+            let status = nonius_core::git::status(&root).await?;
+            let diff = nonius_core::git::diff(&root).await?;
             if diff.trim().is_empty() {
                 print!("{status}");
             } else {
@@ -259,7 +265,7 @@ async fn run() -> Result<ExitCode> {
             match output {
                 Some(path) => {
                     std::fs::write(&path, &json).map_err(|error| {
-                        LoomError::Config(format!("failed to write {}: {error}", path.display()))
+                        NoniusError::Config(format!("failed to write {}: {error}", path.display()))
                     })?;
                     println!("Exported session to {}.", path.display());
                 }
@@ -276,11 +282,11 @@ async fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Acp) => {
-            loom_core::serve_acp(CoreBuilder::discover()?.build()?).await?;
+            nonius_core::serve_acp(CoreBuilder::discover()?.build()?).await?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Git { command }) => {
-            use loom_core::git;
+            use nonius_core::git;
             let root = current_dir()?;
             let result = match command {
                 GitCommand::Status => git::status(&root).await?,
@@ -303,10 +309,10 @@ async fn run() -> Result<ExitCode> {
             language,
             server_args,
         }) => {
-            use loom_core::lsp::{client, servers};
+            use nonius_core::lsp::{client, servers};
             let workdir = current_dir()?;
             let path = workdir.join(path);
-            let root = loom_core::workspace_root_for(&workdir)?;
+            let root = nonius_core::workspace_root_for(&workdir)?;
             let detected = servers::for_file(&path);
             let server = match server {
                 Some(program) => servers::Server {
@@ -315,11 +321,11 @@ async fn run() -> Result<ExitCode> {
                     language: language
                         .or_else(|| detected.map(|server| server.language))
                         .ok_or_else(|| {
-                            LoomError::Config("specify --language for this extension".into())
+                            NoniusError::Config("specify --language for this extension".into())
                         })?,
                 },
                 None => detected.ok_or_else(|| {
-                    LoomError::Config("specify --server and --language for this extension".into())
+                    NoniusError::Config("specify --server and --language for this extension".into())
                 })?,
             };
             let query = match query {
@@ -328,19 +334,19 @@ async fn run() -> Result<ExitCode> {
             };
             let result = tokio::select! {
                 result = client::query(&root, &path, &server, query) => result?,
-                _ = tokio::signal::ctrl_c() => return Err(LoomError::Cancelled),
+                _ = tokio::signal::ctrl_c() => return Err(NoniusError::Cancelled),
             };
             println!(
                 "{}",
                 serde_json::to_string_pretty(&result)
-                    .map_err(|_| LoomError::Internal("failed to encode the LSP results".into()))?
+                    .map_err(|_| NoniusError::Internal("failed to encode the LSP results".into()))?
             );
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Config { schema }) => {
             if schema {
-                let text = serde_json::to_string_pretty(&loom_core::config_json_schema())
-                    .map_err(|error| LoomError::Internal(format!("schema error: {error}")))?;
+                let text = serde_json::to_string_pretty(&nonius_core::config_json_schema())
+                    .map_err(|error| NoniusError::Internal(format!("schema error: {error}")))?;
                 println!("{text}");
             } else {
                 let builder = CoreBuilder::discover()?;
@@ -385,7 +391,7 @@ async fn run() -> Result<ExitCode> {
                 }
                 MemoryCommand::Forget { id } => {
                     if !builder.forget_memory(id)? {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "memory note #{id} was not found in this workspace"
                         )));
                     }
@@ -413,7 +419,7 @@ async fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         None => {
-            loom_tui::run().await?;
+            nonius_tui::run().await?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -421,25 +427,25 @@ async fn run() -> Result<ExitCode> {
 
 fn current_dir() -> Result<std::path::PathBuf> {
     std::env::current_dir()
-        .map_err(|error| LoomError::Config(format!("working directory is unavailable: {error}")))
+        .map_err(|error| NoniusError::Config(format!("working directory is unavailable: {error}")))
 }
 
 async fn run_session(
-    core: &loom_core::Core,
-    mut session: loom_core::CoreSession,
+    core: &nonius_core::Core,
+    mut session: nonius_core::CoreSession,
 ) -> Result<ExitCode> {
     let mut events = session.handle().subscribe();
 
-    println!("Loom — enter a task; use /exit to quit.");
+    println!("Nonius — enter a task; use /exit to quit.");
     loop {
-        print!("loom> ");
+        print!("nonius> ");
         io::stdout()
             .flush()
-            .map_err(|error| LoomError::Internal(format!("failed to write prompt: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("failed to write prompt: {error}")))?;
         let mut line = String::new();
         if io::stdin()
             .read_line(&mut line)
-            .map_err(|error| LoomError::Internal(format!("failed to read input: {error}")))?
+            .map_err(|error| NoniusError::Internal(format!("failed to read input: {error}")))?
             == 0
         {
             break;
@@ -500,7 +506,7 @@ async fn run_session(
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Help)) => {
-                println!("Commands: /help, /clear, /undo, /rewind, /exit, /quit. Custom commands: /name args from ~/.loom/commands or .loom/commands. Tools and skills can be invoked by name, for example /read Cargo.toml or /<skill> args.");
+                println!("Commands: /help, /clear, /undo, /rewind, /exit, /quit. Custom commands: /name args from ~/.nonius/commands or .nonius/commands. Tools and skills can be invoked by name, for example /read Cargo.toml or /<skill> args.");
                 continue;
             }
             Ok(InputCommand::Builtin(BuiltinCommand::Clear)) => {
@@ -598,7 +604,7 @@ async fn run_session(
         if outcome.requires_new_session() {
             session
                 .handle()
-                .submit(loom_protocol::op::Op::Shutdown)
+                .submit(nonius_protocol::op::Op::Shutdown)
                 .await?;
             session = core.new_session(None).await?;
             events = session.handle().subscribe();
@@ -608,7 +614,7 @@ async fn run_session(
 
     session
         .handle()
-        .submit(loom_protocol::op::Op::Shutdown)
+        .submit(nonius_protocol::op::Op::Shutdown)
         .await?;
     Ok(ExitCode::SUCCESS)
 }
@@ -650,29 +656,29 @@ mod tests {
     #[test]
     fn cli_accepts_exec_json_formats_and_diagnostic_commands() {
         assert!(
-            Cli::try_parse_from(["loom", "exec", "edit file", "--output-format", "json"]).is_ok()
+            Cli::try_parse_from(["nonius", "exec", "edit file", "--output-format", "json"]).is_ok()
         );
         assert!(Cli::try_parse_from([
-            "loom",
+            "nonius",
             "exec",
             "edit file",
             "--output-format",
             "stream-json"
         ])
         .is_ok());
-        assert!(Cli::try_parse_from(["loom", "exec", "--stdin"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "exec", "task", "--stdin"]).is_err());
-        assert!(Cli::try_parse_from(["loom", "auth"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "config"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "doctor"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "tools", "list"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "commands", "list"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "commands", "load", "review"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "exec", "--stdin"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "exec", "task", "--stdin"]).is_err());
+        assert!(Cli::try_parse_from(["nonius", "auth"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "config"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "doctor"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "tools", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "commands", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "commands", "load", "review"]).is_ok());
     }
 
     #[test]
     fn cli_accepts_named_mcp_connection_test() {
-        let cli = Cli::try_parse_from(["loom", "mcp", "test", "example", "--yes"]).unwrap();
+        let cli = Cli::try_parse_from(["nonius", "mcp", "test", "example", "--yes"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Mcp {
             command: mcp_cmd::McpCommand::Test { server, yes: true },
         }) if server == "example"));
@@ -680,18 +686,18 @@ mod tests {
 
     #[test]
     fn cli_accepts_mcp_login_and_logout() {
-        assert!(Cli::try_parse_from(["loom", "mcp", "login", "github"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "mcp", "logout", "github"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "mcp", "import", ".mcp.json"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "mcp", "preset", "browser"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "mcp", "preset", "browser"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "mcp", "login"]).is_err());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "login", "github"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "logout", "github"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "import", ".mcp.json"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "preset", "browser"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "preset", "browser"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "mcp", "login"]).is_err());
     }
 
     #[test]
     fn parses_provider_add_flags() {
         let cli = Cli::try_parse_from([
-            "loom",
+            "nonius",
             "provider",
             "add",
             "--provider",
@@ -722,17 +728,17 @@ mod tests {
 
     #[test]
     fn parses_provider_model_and_config_schema_subcommands() {
-        assert!(Cli::try_parse_from(["loom", "provider", "list"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "provider", "remove", "openai"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "provider", "test", "openai"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "model", "list"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "model", "default", "gpt-4o"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "model", "remove", "gpt-4o"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "config", "--schema"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "export", "sess-1"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "export", "sess-1", "--output", "out.json"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "resume", "--search", "login"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "diff"]).is_ok());
-        assert!(Cli::try_parse_from(["loom", "usage"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "provider", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "provider", "remove", "openai"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "provider", "test", "openai"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "model", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "model", "default", "gpt-4o"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "model", "remove", "gpt-4o"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "config", "--schema"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "export", "sess-1"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "export", "sess-1", "--output", "out.json"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "resume", "--search", "login"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "diff"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "usage"]).is_ok());
     }
 }

@@ -5,13 +5,13 @@ use crate::{
     ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_permission::PermissionRequest;
-use loom_platform::{
+use nonius_permission::PermissionRequest;
+use nonius_platform::{
     os::Os,
     shell::{select_shell, ShellSelection},
 };
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxLaunch;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxLaunch;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -43,7 +43,7 @@ pub struct ShellTool {
 impl ShellTool {
     pub fn detect() -> Result<Self> {
         let os = Os::current()
-            .ok_or_else(|| LoomError::Internal("this operating system is not supported".into()))?;
+            .ok_or_else(|| NoniusError::Internal("this operating system is not supported".into()))?;
         let selection = match os {
             Os::Linux | Os::Macos => {
                 let env_shell = std::env::var("SHELL").ok();
@@ -176,9 +176,9 @@ mod tests {
         test_support::{context, TempDir},
         Tool,
     };
-    use loom_permission::PermissionRequest;
-    use loom_platform::os::ShellKind;
-    use loom_protocol::op::Approval;
+    use nonius_permission::PermissionRequest;
+    use nonius_platform::os::ShellKind;
+    use nonius_protocol::op::Approval;
     use serde_json::json;
     use std::time::Duration;
     use tokio_util::sync::CancellationToken;
@@ -232,7 +232,7 @@ mod tests {
     async fn execpolicy_denial_cannot_be_overridden_by_approval() {
         let temp = TempDir::new();
         let shell = ShellTool::detect().unwrap();
-        let context = context(temp.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+        let context = context(temp.path()).with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full);
         let error = shell
             .execute(json!({"command": "echo safe; rm -rf /"}), &context)
             .await
@@ -246,7 +246,7 @@ mod tests {
         let probe = TempDir::new();
         let probe_path = probe.path().to_path_buf();
         let supported = std::thread::spawn(move || {
-            loom_sandbox::linux::apply(loom_sandbox::SandboxPolicy::WorkspaceWrite, &probe_path)
+            nonius_sandbox::linux::apply(nonius_sandbox::SandboxPolicy::WorkspaceWrite, &probe_path)
         })
         .join()
         .expect("Landlock probe thread must exit");
@@ -279,7 +279,7 @@ mod tests {
         let token = CancellationToken::new();
         let context = crate::ToolContext::new(temp.path(), token.clone())
             .unwrap()
-            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full)
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
             .with_limits(1024, Duration::from_secs(10));
         let command = match shell.selection.kind {
             ShellKind::Sh => "sleep 10 & wait",
@@ -297,7 +297,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 
     #[tokio::test]
@@ -329,7 +329,7 @@ mod tests {
             .resolve(&PermissionRequest::command(NAME, command), Approval::Allow);
         assert!(matches!(
             outcome,
-            loom_permission::PermissionOutcome::Allowed
+            nonius_permission::PermissionOutcome::Allowed
         ));
     }
 

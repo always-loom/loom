@@ -1,8 +1,8 @@
 //! Estimate draft context without opening attachment contents.
 
 use super::{session_error, Core, CoreSession};
-use loom_models::{estimate_prompt_tokens, estimate_tokens};
-use loom_protocol::{LoomError, Result};
+use nonius_models::{estimate_prompt_tokens, estimate_tokens};
+use nonius_protocol::{NoniusError, Result};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContextMeter {
@@ -49,7 +49,7 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let stored = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?
                 .messages(&id)
                 .map_err(session_error)?;
             let messages = stored
@@ -59,7 +59,7 @@ impl Core {
             Ok(estimate_prompt_tokens("", &[], &messages))
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("context estimate failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("context estimate failed: {error}")))?
     }
 
     pub fn context_meter(
@@ -87,7 +87,7 @@ impl Core {
             if !path.starts_with(&self.workspace_root) {
                 meter.external_files += 1;
             } else if let Ok(metadata) = path.metadata() {
-                use loom_attachments::detect::{detect, AttachmentKind};
+                use nonius_attachments::detect::{detect, AttachmentKind};
                 let kind = detect(&path);
                 let estimate = match kind {
                     AttachmentKind::Image { .. } => {

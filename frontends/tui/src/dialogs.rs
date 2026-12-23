@@ -183,7 +183,7 @@ pub fn render_approval(
 
     let path_approval = matches!(
         tool,
-        loom_protocol::op::EXTERNAL_FILE_APPROVAL | crate::app::WORKSPACE_APPROVAL
+        nonius_protocol::op::EXTERNAL_FILE_APPROVAL | crate::app::WORKSPACE_APPROVAL
     );
     let one_call_only = summary.contains("one-call approval");
     let active_review = hunks.filter(|review| review.active);

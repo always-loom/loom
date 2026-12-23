@@ -1,6 +1,6 @@
 //! List workspace sessions or resume one in the REPL.
-use loom_core::{Core, CoreSession};
-use loom_protocol::Result;
+use nonius_core::{Core, CoreSession};
+use nonius_protocol::Result;
 
 pub async fn select(
     core: &Core,

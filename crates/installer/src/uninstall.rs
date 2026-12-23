@@ -1,10 +1,10 @@
 //! Uninstall a plugin and remove its lockfile entry.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 
 use crate::lockfile::Lockfile;
 
-/// Remove `~/.loom/plugins/<name>` and its lock entry.
+/// Remove `~/.nonius/plugins/<name>` and its lock entry.
 ///
 /// Returns `true` when something was removed. A missing plugin is not an error;
 /// callers can use the result to print a not-found message.
@@ -17,13 +17,13 @@ pub fn uninstall(home: &std::path::Path, name: &str) -> Result<bool> {
     match std::fs::symlink_metadata(&plugin_dir) {
         Ok(metadata) => {
             let canon_plugins_dir = std::fs::canonicalize(&plugins_dir).map_err(|source| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "could not resolve {}: {source}",
                     plugins_dir.display()
                 ))
             })?;
             let canon_plugin_dir = std::fs::canonicalize(&plugin_dir).map_err(|source| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "could not resolve {}: {source}",
                     plugin_dir.display()
                 ))
@@ -32,14 +32,14 @@ pub fn uninstall(home: &std::path::Path, name: &str) -> Result<bool> {
                 || canon_plugin_dir == canon_plugins_dir
                 || metadata.file_type().is_symlink()
             {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "refusing to remove plugin path outside {}: {}",
                     canon_plugins_dir.display(),
                     plugin_dir.display()
                 )));
             }
             std::fs::remove_dir_all(&canon_plugin_dir).map_err(|source| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "could not remove {}: {source}",
                     plugin_dir.display()
                 ))
@@ -48,7 +48,7 @@ pub fn uninstall(home: &std::path::Path, name: &str) -> Result<bool> {
         }
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
         Err(source) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "could not inspect {}: {source}",
                 plugin_dir.display()
             )));
@@ -69,7 +69,7 @@ fn validate_plugin_name(name: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err(LoomError::Config(format!("invalid plugin name: {name:?}")));
+        return Err(NoniusError::Config(format!("invalid plugin name: {name:?}")));
     }
     Ok(())
 }
@@ -85,7 +85,7 @@ mod tests {
             .expect("system time")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "loom-uninstall-{label}-{}-{nanos}",
+            "nonius-uninstall-{label}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(dir.join("plugins")).expect("create temp plugins dir");
@@ -97,7 +97,7 @@ mod tests {
         let home = temp_home("invalid");
         for name in ["", ".", "..", "../foo", "a/b", "a\\b", "foo.bar", "foo bar"] {
             assert!(
-                matches!(uninstall(&home, name), Err(LoomError::Config(_))),
+                matches!(uninstall(&home, name), Err(NoniusError::Config(_))),
                 "expected Err for {name:?}"
             );
         }
@@ -114,7 +114,7 @@ mod tests {
 
         assert!(matches!(
             uninstall(&home, "escape-link"),
-            Err(LoomError::Config(_))
+            Err(NoniusError::Config(_))
         ));
         assert!(outside.exists(), "outside directory must not be removed");
 

@@ -1,10 +1,10 @@
 //! Run a single prompt from the command line.
 use clap::Parser;
-use loom_exec::ExecArgs;
+use nonius_exec::ExecArgs;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(version, about = "Run a single Loom turn")]
+#[command(version, about = "Run a single Nonius turn")]
 struct Cli {
     #[command(flatten)]
     args: ExecArgs,
@@ -12,13 +12,13 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    if let Some(code) = loom_core::run_sandbox_worker() {
+    if let Some(code) = nonius_core::run_sandbox_worker() {
         std::process::exit(code);
     }
     match Cli::parse().args.execute().await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("loom-exec: {error}");
+            eprintln!("nonius-exec: {error}");
             ExitCode::FAILURE
         }
     }

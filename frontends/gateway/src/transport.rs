@@ -106,18 +106,18 @@ impl Transport {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(35))
             .user_agent(concat!(
-                "Loom (https://github.com/always-loom/loom, ",
+                "Nonius (https://github.com/koff1ee/nonius, ",
                 env!("CARGO_PKG_VERSION"),
                 ")"
             ))
             .build()?;
-        let channel: i64 = std::env::var("LOOM_GATEWAY_CHANNEL")?.parse()?;
-        let sender: i64 = std::env::var("LOOM_GATEWAY_USER")?.parse()?;
+        let channel: i64 = std::env::var("NONIUS_GATEWAY_CHANNEL")?.parse()?;
+        let sender: i64 = std::env::var("NONIUS_GATEWAY_USER")?.parse()?;
         let bot = match mode {
             "telegram" if sender > 0 && channel != 0 => {
-                let token = std::env::var("LOOM_TELEGRAM_BOT_TOKEN")?;
+                let token = std::env::var("NONIUS_TELEGRAM_BOT_TOKEN")?;
                 if !valid_telegram_token(&token) {
-                    return Err("invalid LOOM_TELEGRAM_BOT_TOKEN format".into());
+                    return Err("invalid NONIUS_TELEGRAM_BOT_TOKEN format".into());
                 }
                 let offset_path = telegram_offset_path();
                 let last_update_id = offset_path.as_deref().and_then(load_update_offset);
@@ -128,13 +128,13 @@ impl Transport {
                 }
             }
             "discord" if sender > 0 && channel > 0 => {
-                let token = std::env::var("LOOM_DISCORD_BOT_TOKEN")?;
+                let token = std::env::var("NONIUS_DISCORD_BOT_TOKEN")?;
                 if token.is_empty()
                     || !token
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
                 {
-                    return Err("invalid LOOM_DISCORD_BOT_TOKEN format".into());
+                    return Err("invalid NONIUS_DISCORD_BOT_TOKEN format".into());
                 }
                 Bot::Discord {
                     endpoint: format!("https://discord.com/api/v10/channels/{channel}/messages"),
@@ -327,7 +327,7 @@ fn prompt(value: String) -> Option<String> {
     if value.split_whitespace().next() == Some("/answer") {
         return Some(value);
     }
-    let task = value.strip_prefix("!loom ")?.trim();
+    let task = value.strip_prefix("!nonius ")?.trim();
     (!task.is_empty() && task.len() <= 8192).then(|| task.to_owned())
 }
 
@@ -399,14 +399,14 @@ struct TelegramUser {
 }
 
 fn telegram_offset_path() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("LOOM_HOME").filter(|v| !v.is_empty()) {
+    if let Some(home) = std::env::var_os("NONIUS_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(home).join("gateway").join("telegram.offset"));
     }
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(|home| {
             PathBuf::from(home)
-                .join(".loom")
+                .join(".nonius")
                 .join("gateway")
                 .join("telegram.offset")
         })
@@ -481,13 +481,13 @@ mod tests {
 
     #[test]
     fn validates_commands_and_token_url_components() {
-        assert_eq!(prompt("!loom hello".into()).as_deref(), Some("hello"));
-        assert!(prompt("!loomish hello".into()).is_none());
+        assert_eq!(prompt("!nonius hello".into()).as_deref(), Some("hello"));
+        assert!(prompt("!noniusish hello".into()).is_none());
         assert_eq!(
             prompt("/answer question 1".into()).as_deref(),
             Some("/answer question 1")
         );
-        assert!(prompt("!loom    ".into()).is_none());
+        assert!(prompt("!nonius    ".into()).is_none());
         assert!(valid_telegram_token("12:example-1"));
         assert!(!valid_telegram_token("12:example/other"));
     }
@@ -497,7 +497,7 @@ mod tests {
         let message = |chat: i64, author: i64, date: u64, bot: bool| {
             serde_json::from_value::<TelegramMessage>(json!({
                 "chat":{"id":chat},"from":{"id":author,"is_bot":bot},
-                "date":date,"text":"!loom hello"
+                "date":date,"text":"!nonius hello"
             }))
             .unwrap()
         };
@@ -525,7 +525,7 @@ mod tests {
     fn filters_discord_bot_and_unlisted_authors() {
         let message = |channel: &str, author: &str, bot: bool| {
             serde_json::from_value::<DiscordMessage>(json!({
-                "id":"1","channel_id":channel,"author":{"id":author,"bot":bot},"content":"!loom hello"
+                "id":"1","channel_id":channel,"author":{"id":author,"bot":bot},"content":"!nonius hello"
             }))
             .unwrap()
         };
@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn telegram_offset_persists_and_filters_replays() {
         let dir = std::env::temp_dir().join(format!(
-            "loom-gw-offset-{}-{}",
+            "nonius-gw-offset-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

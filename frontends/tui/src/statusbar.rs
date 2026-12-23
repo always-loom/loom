@@ -1,8 +1,8 @@
 //! Activity, usage, context bar, and keyboard hints displayed at the bottom of the TUI.
 
 use crate::{spinner::Spinner, theme::Theme};
-use loom_core::ContextMeter;
-use loom_protocol::event::TokenUsage;
+use nonius_core::ContextMeter;
+use nonius_protocol::event::TokenUsage;
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},

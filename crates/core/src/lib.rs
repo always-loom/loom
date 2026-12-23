@@ -1,48 +1,48 @@
 //! Facade for assembling configuration, providers, tools, security, and agent sessions.
 
 use async_trait::async_trait;
-use loom_agent::{
+use nonius_agent::{
     AgentConfig, AgentRunner, HookObserver, HookOutcome, HookRequest,
     OutboundRequestGuard, SessionBudget, SharedSessionStore,
 };
-use loom_attachments::{
+use nonius_attachments::{
     detect::{detect, AttachmentKind},
     limits::AttachmentLimits,
     path_resolver::resolve_mentions,
 };
-use loom_checkpoint::{workspace_id, CheckpointStore};
-use loom_clipboard::{
+use nonius_checkpoint::{workspace_id, CheckpointStore};
+use nonius_clipboard::{
     backend::{
         copy_with_fallback, paste_with_fallback, ClipboardContent, CopyOutcome, NativeClipboard,
     },
     image::encode_resized_png,
     osc52,
 };
-use loom_commands::{expand_arguments, parse_invocation, CommandIndex, CommandRoot};
-use loom_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting};
-use loom_hooks::HookRunner;
-use loom_mcp::{McpManager, McpProvider};
-use loom_memory::{store::MemoryStore, writer::MemoryTool};
-use loom_platform::{
-    dirs::{home_dir, loom_home},
+use nonius_commands::{expand_arguments, parse_invocation, CommandIndex, CommandRoot};
+use nonius_config::{env::Environment, paths::ConfigPaths, Config, ConfigLoader, SandboxSetting};
+use nonius_hooks::HookRunner;
+use nonius_mcp::{McpManager, McpProvider};
+use nonius_memory::{store::MemoryStore, writer::MemoryTool};
+use nonius_platform::{
+    dirs::{home_dir, nonius_home},
     os::Os,
 };
-use loom_protocol::{attachment::Attachment, ChatRequest, LoomError, Result};
-use loom_provider::{
+use nonius_protocol::{attachment::Attachment, ChatRequest, NoniusError, Result};
+use nonius_provider::{
     router::{ModelRoute, ModelRouter},
     LlmProvider,
 };
-use loom_runtime::{spawn_session, CancellationToken, SessionHandle};
-pub use loom_sandbox::windows::run_worker as run_sandbox_worker;
-use loom_sandbox::SandboxPolicy;
-use loom_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
-use loom_session::{NewSession, SessionError, SessionStore};
-use loom_skills::{SkillIndex, SkillRoot};
-use loom_tools::{
+use nonius_runtime::{spawn_session, CancellationToken, SessionHandle};
+pub use nonius_sandbox::windows::run_worker as run_sandbox_worker;
+use nonius_sandbox::SandboxPolicy;
+use nonius_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
+use nonius_session::{NewSession, SessionError, SessionStore};
+use nonius_skills::{SkillIndex, SkillRoot};
+use nonius_tools::{
     checkpoint_tool::{CheckpointApi, CheckpointInfo, CheckpointTool},
     registry::ToolRegistry,
 };
-use loom_workspace::file_index::FileIndex;
+use nonius_workspace::file_index::FileIndex;
 
 mod context_meter;
 pub use context_meter::ContextMeter;
@@ -70,19 +70,40 @@ use std::{
 };
 
 pub use invocables::{Invocable, InvocableKind};
-pub use loom_agent::{AgentMode, DecisionMode};
-pub use loom_auth::{keyring as credentials, oauth as device_oauth};
-pub use loom_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
-pub use loom_clipboard::paste::PasteBuffer;
-pub use loom_clipboard::selection::{ScreenMap, Selection, TextPosition};
-pub use loom_commands::builtin::{BuiltinCommand, InputCommand};
-pub use loom_config::schema::json_schema as config_json_schema;
-pub use loom_config::{keybinds::SubmitKey, TuiConfig};
-pub use loom_git as git;
-pub use loom_lsp as lsp;
-pub use loom_memory::store::MemoryNote;
-pub use loom_session::SessionCost;
-pub use loom_workspace::root::nearest_project as workspace_root_for;
+pub use nonius_agent::{AgentMode, DecisionMode};
+pub use nonius_auth::{keyring as credentials, oauth as device_oauth};
+pub use nonius_clipboard::input::{sanitize_paste, InputAction, InputNormalizer};
+pub use nonius_clipboard::paste::PasteBuffer;
+pub use nonius_clipboard::selection::{ScreenMap, Selection, TextPosition};
+pub use nonius_commands::builtin::{BuiltinCommand, InputCommand};
+pub use nonius_config::schema::json_schema as config_json_schema;
+pub use nonius_config::{keybinds::SubmitKey, TuiConfig};
+
+/// Ensure the global `~/.nonius/config.toml` (respecting `NONIUS_HOME`) exists.
+///
+/// Returns an optional single-line status notice when the file was created or
+/// when creation failed (never panics or fails startup).
+pub fn ensure_default_global_config_with_notice() -> Option<String> {
+    let environment: Environment = std::env::vars().collect();
+    let paths = ConfigPaths::discover(&environment, None).ok()?;
+    let path = paths.global_config?;
+    match nonius_config::ensure_default_global_config(&path) {
+        Ok(true) => Some(format!(
+            "Created default config at {} — run /init or edit it to add a provider.",
+            path.display()
+        )),
+        Ok(false) => None,
+        Err(error) => Some(format!(
+            "warning: could not create default config at {}: {error}",
+            path.display()
+        )),
+    }
+}
+pub use nonius_git as git;
+pub use nonius_lsp as lsp;
+pub use nonius_memory::store::MemoryNote;
+pub use nonius_session::SessionCost;
+pub use nonius_workspace::root::nearest_project as workspace_root_for;
 pub use provider_setup::{
     AddProviderOutcome, AddProviderRequest, Credential, DiscoveredModel, DiscoveryTarget,
     KeySource, ModelMetadata, Preset, ProviderChoice, PRESETS,
@@ -107,8 +128,8 @@ pub struct Core {
     plugin_prompt_catalog: Vec<String>,
     commands: Arc<CommandIndex>,
     hooks: Option<Arc<dyn HookObserver>>,
-    plugin_hooks: Vec<loom_config::HookConfig>,
-    plugin_mcp_servers: Vec<(String, loom_config::McpServerConfig)>,
+    plugin_hooks: Vec<nonius_config::HookConfig>,
+    plugin_mcp_servers: Vec<(String, nonius_config::McpServerConfig)>,
     store: SharedSessionStore,
     memory: Option<MemoryStore>,
     guard: Arc<dyn OutboundRequestGuard>,
@@ -174,7 +195,7 @@ pub struct SessionSummary {
 pub struct ResumedCoreSession {
     pub session: CoreSession,
     pub model: String,
-    pub messages: Vec<loom_protocol::Message>,
+    pub messages: Vec<nonius_protocol::Message>,
 }
 
 /// Runtime session used by the REPL and one-shot execution.
@@ -274,18 +295,18 @@ impl Core {
         routing_stats::FallbackRouter::new(models)
     }
 
-    pub fn installed_plugins(&self) -> Result<Vec<loom_installer::InstalledPlugin>> {
+    pub fn installed_plugins(&self) -> Result<Vec<nonius_installer::InstalledPlugin>> {
         let home = self
             .data_home
             .as_deref()
-            .ok_or_else(|| LoomError::Config("plugin data directory is unavailable".into()))?;
-        loom_installer::installed(home)
+            .ok_or_else(|| NoniusError::Config("plugin data directory is unavailable".into()))?;
+        nonius_installer::installed(home)
     }
 
     pub fn memory_notes(&self) -> Result<Vec<MemoryNote>> {
         self.memory
             .as_ref()
-            .ok_or_else(|| LoomError::Config("memory is not configured".into()))?
+            .ok_or_else(|| NoniusError::Config("memory is not configured".into()))?
             .list()
     }
 
@@ -299,16 +320,16 @@ impl Core {
 
     pub fn browse_directories(&self, path: &Path, workspace: bool) -> Result<DirectoryListing> {
         let directory = path.canonicalize().map_err(|error| {
-            LoomError::Config(format!("Cannot open directory {}: {error}", path.display()))
+            NoniusError::Config(format!("Cannot open directory {}: {error}", path.display()))
         })?;
         let allowed = |path: &Path| workspace || path.starts_with(&self.workspace_root);
         if !allowed(&directory) {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "Directory is outside the current workspace.".into(),
             ));
         }
         let entries = fs::read_dir(&directory).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "Cannot list directory {}: {error}",
                 directory.display()
             ))
@@ -334,9 +355,9 @@ impl Core {
 
     pub fn directory_argument(&self, argument: &str) -> Result<PathBuf> {
         if argument.starts_with(['"', '\'']) {
-            let (path, _) = loom_platform::paths::parse_quoted_path(argument)
+            let (path, _) = nonius_platform::paths::parse_quoted_path(argument)
                 .filter(|(_, rest)| rest.trim().is_empty())
-                .ok_or_else(|| LoomError::Config("Invalid quoted directory path.".into()))?;
+                .ok_or_else(|| NoniusError::Config("Invalid quoted directory path.".into()))?;
             return Ok(path.into());
         }
         Ok(argument.into())
@@ -346,9 +367,9 @@ impl Core {
         self.local_path_trust = true;
     }
 
-    pub fn workspace_trust(&self) -> Option<loom_permission::path_trust::PathTrust> {
+    pub fn workspace_trust(&self) -> Option<nonius_permission::path_trust::PathTrust> {
         self.data_home.as_ref().map(|home| {
-            loom_permission::path_trust::PathTrust::new(home.join("trusted-workspaces"))
+            nonius_permission::path_trust::PathTrust::new(home.join("trusted-workspaces"))
         })
     }
 
@@ -366,14 +387,14 @@ impl Core {
 
     pub fn resolve_pasted_paths(&self, text: &str) -> Option<String> {
         let style = Os::current()?.path_style();
-        loom_clipboard::paste::resolve_pasted_files(text, &self.workspace_root, style)
+        nonius_clipboard::paste::resolve_pasted_files(text, &self.workspace_root, style)
             .and_then(|paths| self.format_path_mentions(&paths))
             .or_else(|| self.normalize_leading_file(text))
     }
 
     fn normalize_leading_file(&self, text: &str) -> Option<String> {
         let (path, rest) =
-            loom_clipboard::paste::resolve_leading_file(text, Os::current()?.path_style())?;
+            nonius_clipboard::paste::resolve_leading_file(text, Os::current()?.path_style())?;
         let mention = self.format_file_mention(path.to_str()?);
         Some(format!("{mention}{rest}"))
     }
@@ -390,7 +411,7 @@ impl Core {
     }
 
     pub fn remove_draft_file(&self, text: &str, path: &Path) -> String {
-        loom_attachments::path_resolver::remove_file_mentions(text, &self.workspace_root, path)
+        nonius_attachments::path_resolver::remove_file_mentions(text, &self.workspace_root, path)
     }
 
     pub fn tui_config(&self) -> &TuiConfig {
@@ -441,7 +462,7 @@ impl Core {
             if !should_prepare_attachment(&path) && !explicit_files.contains(&path) {
                 continue;
             }
-            match loom_attachments::prepare_verified_file(path.clone(), &limits) {
+            match nonius_attachments::prepare_verified_file(path.clone(), &limits) {
                 Ok(prepared) => {
                     let attachment = prepared.into_attachment(capabilities.pdf);
                     if matches!(attachment, Attachment::Image { .. }) && !capabilities.images {
@@ -476,7 +497,7 @@ impl Core {
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let terminal = loom_platform::terminal::detect_terminal(&terminal_environment);
+        let terminal = nonius_platform::terminal::detect_terminal(&terminal_environment);
         checks.push(DoctorCheck {
             name: "terminal".into(),
             status: CheckStatus::Pass,
@@ -572,30 +593,30 @@ impl Core {
         let mut clipboard = self
             .clipboard
             .lock()
-            .map_err(|_| LoomError::Internal("clipboard lock is poisoned".into()))?;
-        match paste_with_fallback(&mut *clipboard).map_err(LoomError::Internal)? {
+            .map_err(|_| NoniusError::Internal("clipboard lock is poisoned".into()))?;
+        match paste_with_fallback(&mut *clipboard).map_err(NoniusError::Internal)? {
             ClipboardContent::Files(paths) => {
                 let paths =
-                    loom_clipboard::paste::resolve_explicit_file_paths(paths, &self.workspace_root)
+                    nonius_clipboard::paste::resolve_explicit_file_paths(paths, &self.workspace_root)
                         .ok_or_else(|| {
-                            LoomError::Internal(
+                            NoniusError::Internal(
                                 "clipboard file paths must refer to existing files".into(),
                             )
                         })?;
                 let text = self.format_path_mentions(&paths).ok_or_else(|| {
-                    LoomError::Config("clipboard file paths must be valid UTF-8".into())
+                    NoniusError::Config("clipboard file paths must be valid UTF-8".into())
                 })?;
                 Ok(ClipboardPaste::Files { text, paths })
             }
             ClipboardContent::Image(image) => encode_resized_png(image, 2048)
                 .map(ClipboardPaste::Image)
-                .map_err(LoomError::Internal),
+                .map_err(NoniusError::Internal),
             ClipboardContent::Text(text) => Ok(ClipboardPaste::Text(text)),
         }
     }
 
     pub fn parse_user_input(&self, input: &str) -> InputCommand {
-        loom_commands::builtin::parse_input(input)
+        nonius_commands::builtin::parse_input(input)
     }
 
     /// Resolve input, expanding a custom slash command into its prompt.
@@ -616,7 +637,7 @@ impl Core {
                 });
             }
         }
-        for (name, description) in loom_commands::builtin::BUILTIN_COMMANDS {
+        for (name, description) in nonius_commands::builtin::BUILTIN_COMMANDS {
             items.push(Invocable {
                 name: (*name).to_owned(),
                 description: (*description).to_owned(),
@@ -633,7 +654,7 @@ impl Core {
             });
         }
         if !items.iter().any(|item| item.name == "task") {
-            let tool = loom_tools::task::TaskTool::tool_definition();
+            let tool = nonius_tools::task::TaskTool::tool_definition();
             items.push(Invocable {
                 name: tool.name,
                 description: tool.description,
@@ -644,7 +665,7 @@ impl Core {
         if !items.iter().any(|item| item.name == "delegate_task") {
             items.push(Invocable {
                 name: "delegate_task".into(),
-                description: "Delegate tasks to Loom subagents using the `task` schema.".into(),
+                description: "Delegate tasks to Nonius subagents using the `task` schema.".into(),
                 argument_hint: Some("{tasks: [...] }".into()),
                 kind: Tool,
             });
@@ -697,8 +718,8 @@ impl Core {
                 let prompt = expand_arguments(&command.body, &invocation.args);
                 let prompt = prompt.trim();
                 if prompt.is_empty() {
-                    return Err(LoomError::Config(format!(
-                        "command '/{}' needs arguments; see `loom commands load {}`",
+                    return Err(NoniusError::Config(format!(
+                        "command '/{}' needs arguments; see `nonius commands load {}`",
                         invocation.name, invocation.name
                     )));
                 }
@@ -709,7 +730,7 @@ impl Core {
                 });
             }
             // Built-ins take precedence over tools with the same name, matching slash-command behavior.
-            if loom_commands::builtin::BUILTIN_COMMAND_NAMES.contains(&invocation.name.as_str()) {
+            if nonius_commands::builtin::BUILTIN_COMMAND_NAMES.contains(&invocation.name.as_str()) {
                 return Ok(self.parse_user_input(input));
             }
             if let Some(tool) = self.tools.get(&invocation.name) {
@@ -725,7 +746,7 @@ impl Core {
             }
             // MCP tools are not registered until servers start; their prefix
             // is enough to accept an invocation and validate its JSON.
-            if invocation.name.starts_with(loom_mcp::TOOL_PREFIX) {
+            if invocation.name.starts_with(nonius_mcp::TOOL_PREFIX) {
                 let arguments = input::tool_arguments(&invocation.name, None, &invocation.args)?;
                 return Ok(InputCommand::Tool {
                     name: invocation.name,
@@ -739,7 +760,7 @@ impl Core {
                 .map(|skill| skill.name.clone());
             if let Some(name) = skill {
                 let body = self.skills.load_content(&name).map_err(|error| {
-                    LoomError::Config(format!("could not load skill '{name}': {error}"))
+                    NoniusError::Config(format!("could not load skill '{name}': {error}"))
                 })?;
                 let prompt = if invocation.args.is_empty() {
                     body
@@ -763,7 +784,7 @@ impl Core {
     pub fn expand_skill_mentions(&self, text: &str) -> Result<String> {
         input::expand_skill_mentions(text, |name| {
             self.skills.load_content(name).map_err(|error| {
-                LoomError::Config(format!("could not load skill '{name}': {error}"))
+                NoniusError::Config(format!("could not load skill '{name}': {error}"))
             })
         })
     }
@@ -775,7 +796,7 @@ impl Core {
 
     /// All slash command names: builtins first, then custom, deduped and sorted.
     pub fn all_command_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = loom_commands::builtin::BUILTIN_COMMAND_NAMES
+        let mut names: Vec<String> = nonius_commands::builtin::BUILTIN_COMMAND_NAMES
             .iter()
             .map(|name| (*name).to_owned())
             .collect();
@@ -794,8 +815,8 @@ impl Core {
             .as_ref()
             .map(|store| store.as_ref())
             .ok_or_else(|| {
-                LoomError::Internal(self.checkpoint_error.clone().unwrap_or_else(|| {
-                    "checkpoint is not available; set LOOM_HOME or HOME and install git".into()
+                NoniusError::Internal(self.checkpoint_error.clone().unwrap_or_else(|| {
+                    "checkpoint is not available; set NONIUS_HOME or HOME and install git".into()
                 }))
             })
     }
@@ -836,16 +857,16 @@ impl Core {
     }
 
     pub fn should_open_file_picker(&self, previous: Option<char>) -> bool {
-        loom_workspace::mentions::should_open_file_picker(previous)
+        nonius_workspace::mentions::should_open_file_picker(previous)
     }
 
     /// Whether to open command autocomplete for slash commands.
     pub fn should_open_command_picker(&self, previous: Option<char>) -> bool {
-        loom_workspace::mentions::should_open_command_picker(previous)
+        nonius_workspace::mentions::should_open_command_picker(previous)
     }
 
     pub fn format_file_mention(&self, path: &str) -> String {
-        loom_workspace::mentions::format_file_mention(path)
+        nonius_workspace::mentions::format_file_mention(path)
     }
 
     pub fn file_index(&self) -> Arc<FileIndex> {
@@ -858,7 +879,7 @@ impl Core {
         tokio::task::spawn_blocking(move || file_index.search(&query, limit))
             .await
             .map_err(|error| {
-                LoomError::Internal(format!("workspace file search thread failed: {error}"))
+                NoniusError::Internal(format!("workspace file search thread failed: {error}"))
             })?
     }
 
@@ -906,7 +927,7 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store
                 .create_session_in_mode(
                     NewSession {
@@ -920,7 +941,7 @@ impl Core {
                 .map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
 
         tracing::debug!(session_id = %session_id, "New runtime session");
         Ok(CoreSession {
@@ -946,28 +967,28 @@ impl Core {
         let mut remaining = locations.trim();
         while !remaining.is_empty() {
             let (location, rest) = if remaining.starts_with(['"', '\'']) {
-                loom_platform::paths::parse_quoted_path(remaining)
-                    .ok_or_else(|| LoomError::Config("Invalid quoted repository path.".into()))?
+                nonius_platform::paths::parse_quoted_path(remaining)
+                    .ok_or_else(|| NoniusError::Config("Invalid quoted repository path.".into()))?
             } else {
-                loom_platform::paths::parse_unquoted_path(remaining, char::is_whitespace)
+                nonius_platform::paths::parse_unquoted_path(remaining, char::is_whitespace)
             };
             if location.is_empty() || (!rest.is_empty() && !rest.starts_with(char::is_whitespace)) {
-                return Err(LoomError::Config("Invalid repository path.".into()));
+                return Err(NoniusError::Config("Invalid repository path.".into()));
             }
             let root = self
                 .workspace_root
                 .join(location)
                 .canonicalize()
-                .map_err(|error| LoomError::Config(format!("Cannot open repository: {error}")))?;
+                .map_err(|error| NoniusError::Config(format!("Cannot open repository: {error}")))?;
             if !root.is_dir() || !root.join(".git").exists() {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "{} is not a Git repository root.",
                     root.display()
                 )));
             }
             if !roots.contains(&root) {
                 if roots.len() == 8 {
-                    return Err(LoomError::Config(
+                    return Err(NoniusError::Config(
                         "Symbol search supports up to eight repositories.".into(),
                     ));
                 }
@@ -977,7 +998,7 @@ impl Core {
         }
         let name = name.to_owned();
         Ok(tokio::task::spawn_blocking(move || {
-            Ok(loom_workspace::symbol_search::search(&roots, &name)?
+            Ok(nonius_workspace::symbol_search::search(&roots, &name)?
                 .into_iter()
                 .map(|hit| {
                     let kind = if hit.declaration {
@@ -1066,7 +1087,7 @@ impl Core {
                     .filter(|value| !value.trim().is_empty())
                     .cloned()
                     .ok_or_else(|| {
-                        LoomError::Config(format!(
+                        NoniusError::Config(format!(
                             "environment variable '{variable}' is not set or empty"
                         ))
                     })?,
@@ -1077,7 +1098,7 @@ impl Core {
                     .preset
                     .fixed_id()
                     .or(request.id.as_deref())
-                    .ok_or_else(|| LoomError::Config("provider has no ID".into()))?;
+                    .ok_or_else(|| NoniusError::Config("provider has no ID".into()))?;
                 let configured = self
                     .config
                     .providers
@@ -1091,7 +1112,7 @@ impl Core {
             }
         };
         if key.is_none() && request.preset != Preset::Ollama {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "no API key is available for provider discovery".into(),
             ));
         }
@@ -1157,14 +1178,14 @@ impl Core {
     ) -> Result<()> {
         if self.provider_override.is_none()
             && provider_setup::flavor_for_config(&self.config, provider_id)
-                != loom_provider::discovery::Flavor::Ollama
+                != nonius_provider::discovery::Flavor::Ollama
         {
             if let Some(provider) = self.config.providers.get(provider_id) {
                 let available = provider.api_key().is_some()
                     || (provider.api_key_keyring && self.key_store.load(provider_id)?.is_some());
                 if !available {
-                    return Err(LoomError::Config(format!(
-                        "No API key available for provider '{provider_id}'; run `loom auth store {provider_id}` or set api_key_env"
+                    return Err(NoniusError::Config(format!(
+                        "No API key available for provider '{provider_id}'; run `nonius auth store {provider_id}` or set api_key_env"
                     )));
                 }
             }
@@ -1187,14 +1208,14 @@ impl Core {
     ) -> Result<()> {
         if self.provider_override.is_none()
             && provider_setup::flavor_for_config(&self.config, provider_id)
-                != loom_provider::discovery::Flavor::Ollama
+                != nonius_provider::discovery::Flavor::Ollama
         {
             if let Some(provider) = self.config.providers.get(provider_id) {
                 let available = provider.api_key().is_some()
                     || (provider.api_key_keyring && self.key_store.load(provider_id)?.is_some());
                 if !available {
-                    return Err(LoomError::Config(format!(
-                        "No API key available for provider '{provider_id}'; run `loom auth store {provider_id}` or set api_key_env"
+                    return Err(NoniusError::Config(format!(
+                        "No API key available for provider '{provider_id}'; run `nonius auth store {provider_id}` or set api_key_env"
                     )));
                 }
             }
@@ -1227,11 +1248,11 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store.session_cost(&id, &catalog).map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
     /// Token-usage summary and estimated cost across sessions in this workspace.
@@ -1242,11 +1263,11 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store.workspace_cost(&cwd, &catalog).map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
     /// Export one workspace session as portable JSON.
@@ -1257,13 +1278,13 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             let stored = store
                 .get_session(&id)
                 .map_err(session_error)?
-                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))?;
+                .ok_or_else(|| NoniusError::Config(format!("session '{id}' was not found")))?;
             if Path::new(&stored.cwd) != workspace {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "session '{}' belongs to a different workspace",
                     stored.id
                 )));
@@ -1271,7 +1292,7 @@ impl Core {
             store.export_json(&id).map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
     /// Persist workspace trust and reload configuration, hooks, tools, and MCP servers lazily.
@@ -1279,7 +1300,7 @@ impl Core {
         let home = self
             .data_home
             .as_deref()
-            .ok_or_else(|| LoomError::Config("data directory is unavailable".into()))?;
+            .ok_or_else(|| NoniusError::Config("data directory is unavailable".into()))?;
         trust_workspace(home, workspace)?;
         self.reload_config()
     }
@@ -1294,7 +1315,7 @@ impl Core {
         )?;
         if self.provider_override.is_none() {
             let key_store = Arc::clone(&self.key_store);
-            loom_auth::api_keys::resolve_with(&mut config, |id| key_store.load(id))?;
+            nonius_auth::api_keys::resolve_with(&mut config, |id| key_store.load(id))?;
         }
         let router = ModelRouter::from_config(&config, self.provider_override.clone())?;
         let trusted = workspace_config_trusted(
@@ -1342,11 +1363,11 @@ impl Core {
         let sessions = tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store.list_workspace_sessions(&cwd).map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
         Ok(sessions
             .into_iter()
             .map(|session| SessionSummary {
@@ -1366,7 +1387,7 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             let hits = store.search_messages(&query, 50).map_err(session_error)?;
             let mut seen = std::collections::BTreeSet::new();
             let mut matched = Vec::new();
@@ -1388,7 +1409,7 @@ impl Core {
             Ok(matched)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
     /// Resume a stored session with its recorded model and repaintable history.
@@ -1398,13 +1419,13 @@ impl Core {
         let resumed = tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store.resume(&requested).map_err(session_error)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
         let resumed = resumed
-            .ok_or_else(|| LoomError::Config(format!("session '{session_id}' was not found")))?;
+            .ok_or_else(|| NoniusError::Config(format!("session '{session_id}' was not found")))?;
         self.require_workspace(&resumed.session)?;
         let model_id = resumed
             .session
@@ -1435,14 +1456,14 @@ impl Core {
         let stored = tokio::task::spawn_blocking(move || {
             let store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             store
                 .get_session(&id)
                 .map_err(session_error)?
-                .ok_or_else(|| LoomError::Config(format!("session '{id}' was not found")))
+                .ok_or_else(|| NoniusError::Config(format!("session '{id}' was not found")))
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
         self.require_workspace(&stored)?;
         let session = self.open_session(&stored, model_id)?;
         self.record_session_model(stored, session.model_id())
@@ -1450,9 +1471,9 @@ impl Core {
         Ok(session)
     }
 
-    fn require_workspace(&self, session: &loom_session::Session) -> Result<()> {
+    fn require_workspace(&self, session: &nonius_session::Session) -> Result<()> {
         if Path::new(&session.cwd) != self.workspace_root {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "session '{}' belongs to a different workspace",
                 session.id
             )));
@@ -1462,7 +1483,7 @@ impl Core {
 
     async fn record_session_model(
         &self,
-        session: loom_session::Session,
+        session: nonius_session::Session,
         model_id: &str,
     ) -> Result<()> {
         let store = Arc::clone(&self.store);
@@ -1470,12 +1491,12 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             if !store
                 .set_session_model(&session.id, &session.cwd, &model_id)
                 .map_err(session_error)?
             {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "session '{}' was not found",
                     session.id
                 )));
@@ -1483,10 +1504,10 @@ impl Core {
             Ok(())
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    fn open_session(&self, session: &loom_session::Session, model_id: &str) -> Result<CoreSession> {
+    fn open_session(&self, session: &nonius_session::Session, model_id: &str) -> Result<CoreSession> {
         let route = self.router.route(model_id)?;
         let runner = self.session_runner(&session.id, &route, session.mode.into())?;
         Ok(CoreSession {
@@ -1512,7 +1533,7 @@ impl Core {
         agent_config.sandbox_policy = self.sandbox_policy;
         if self.local_path_trust {
             agent_config.external_file_trust = self.data_home.as_ref().map(|home| {
-                loom_permission::path_trust::PathTrust::new(
+                nonius_permission::path_trust::PathTrust::new(
                     home.join("trusted-files")
                         .join(workspace_id(&self.workspace_root)),
                 )
@@ -1540,7 +1561,7 @@ struct AcpCore {
 }
 
 #[async_trait]
-impl loom_acp::server::SessionFactory for AcpCore {
+impl nonius_acp::server::SessionFactory for AcpCore {
     fn workspace(&self) -> &Path {
         &self.workspace
     }
@@ -1608,9 +1629,9 @@ pub async fn serve_acp(core: Core) -> Result<()> {
         workspace: core.workspace_root().to_path_buf(),
         core: tokio::sync::RwLock::new(core),
     });
-    loom_acp::server::serve(factory)
+    nonius_acp::server::serve(factory)
         .await
-        .map_err(|error| LoomError::Internal(format!("ACP connection failed: {error}")))
+        .map_err(|error| NoniusError::Internal(format!("ACP connection failed: {error}")))
 }
 
 fn sandbox_policy(setting: SandboxSetting) -> SandboxPolicy {
@@ -1637,7 +1658,7 @@ fn mcp_doctor_checks(config: &Config, workspace: &Path) -> Vec<DoctorCheck> {
         if !server.enabled {
             continue;
         }
-        let check = match loom_mcp::describe_server(server, workspace, os) {
+        let check = match nonius_mcp::describe_server(server, workspace, os) {
             Ok(summary) if server.sends_secrets_over_plain_http() => DoctorCheck {
                 name: format!("mcp {name}"),
                 status: CheckStatus::Warning,
@@ -1675,7 +1696,7 @@ pub struct CoreBuilder {
     provider_override: Option<Arc<dyn LlmProvider>>,
     store_override: Option<SessionStore>,
     sandbox_policy: SandboxPolicy,
-    plugins: Vec<loom_plugin::Plugin>,
+    plugins: Vec<nonius_plugin::Plugin>,
     environment: Environment,
     key_store: Arc<dyn KeyStore>,
 }
@@ -1686,23 +1707,23 @@ impl CoreBuilder {
         let environment: Environment = std::env::vars().collect();
         ConfigPaths::discover(&environment, None)?
             .global_config
-            .ok_or_else(|| LoomError::Config("cannot find Loom home; set LOOM_HOME".into()))
+            .ok_or_else(|| NoniusError::Config("cannot find Nonius home; set NONIUS_HOME".into()))
     }
 
     /// Import servers from an external MCP JSON file into the project config.
     pub fn import_mcp_json(&self, source: &str) -> Result<usize> {
-        let servers = loom_config::external_mcp::parse(source)?;
+        let servers = nonius_config::external_mcp::parse(source)?;
         let path = self
             .config_paths
             .project_config
             .as_deref()
-            .ok_or_else(|| LoomError::Config("project config path is unavailable".into()))?;
+            .ok_or_else(|| NoniusError::Config("project config path is unavailable".into()))?;
         let read = |path: Option<&std::path::Path>| -> Result<Option<String>> {
             match path {
                 Some(path) => match std::fs::read_to_string(path) {
                     Ok(source) => Ok(Some(source)),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                    Err(error) => Err(LoomError::Config(format!(
+                    Err(error) => Err(NoniusError::Config(format!(
                         "could not read config '{}': {error}",
                         path.display()
                     ))),
@@ -1711,15 +1732,15 @@ impl CoreBuilder {
             }
         };
         let current = read(Some(path))?;
-        let updated = loom_config::update::apply_mcp_servers(current.as_deref(), &servers)?;
+        let updated = nonius_config::update::apply_mcp_servers(current.as_deref(), &servers)?;
         let global = read(self.config_paths.global_config.as_deref())?;
         ConfigLoader::new(self.config_paths.clone()).load_with_overrides(
             global.as_deref(),
             Some(&updated),
             &self.environment,
         )?;
-        loom_config::update::write_atomic(path, &updated).map_err(|error| {
-            LoomError::Config(format!(
+        nonius_config::update::write_atomic(path, &updated).map_err(|error| {
+            NoniusError::Config(format!(
                 "could not write config '{}': {error}",
                 path.display()
             ))
@@ -1731,7 +1752,7 @@ impl CoreBuilder {
     pub fn discover() -> Result<Self> {
         let environment: Environment = std::env::vars().collect();
         let workspace_root = std::env::current_dir().map_err(|error| {
-            LoomError::Config(format!("working directory is unavailable: {error}"))
+            NoniusError::Config(format!("working directory is unavailable: {error}"))
         })?;
         Self::discover_at_with_environment(workspace_root, environment)
     }
@@ -1747,18 +1768,18 @@ impl CoreBuilder {
     ) -> Result<Self> {
         let workspace_root = workspace_root.into();
         let workspace_root = fs::canonicalize(&workspace_root).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "workspace {} could not be opened: {error}",
                 workspace_root.display()
             ))
         })?;
         if !workspace_root.is_dir() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "workspace path is not a directory".into(),
             ));
         }
         let config_paths = ConfigPaths::discover(&environment, Some(&workspace_root))?;
-        let data_home = Os::current().and_then(|os| loom_home(os, &environment));
+        let data_home = Os::current().and_then(|os| nonius_home(os, &environment));
         let config = load_config_with_trust(
             &config_paths,
             &environment,
@@ -1767,7 +1788,7 @@ impl CoreBuilder {
         )?;
         let plugins = data_home
             .as_ref()
-            .map(|home| loom_plugin::Plugin::load_all(home.join("plugins")).unwrap_or_default())
+            .map(|home| nonius_plugin::Plugin::load_all(home.join("plugins")).unwrap_or_default())
             .unwrap_or_default();
         let sandbox_policy = sandbox_policy(config.sandbox.policy);
         Ok(Self {
@@ -1822,7 +1843,7 @@ impl CoreBuilder {
     }
 
     /// Add plugins to load into skills, commands, hooks, and MCP.
-    pub fn with_plugins(mut self, plugins: Vec<loom_plugin::Plugin>) -> Self {
+    pub fn with_plugins(mut self, plugins: Vec<nonius_plugin::Plugin>) -> Self {
         self.plugins.extend(plugins);
         self
     }
@@ -1855,15 +1876,15 @@ impl CoreBuilder {
         let builtin_home = self
             .data_home
             .clone()
-            .or_else(|| user_home.as_ref().map(|home| home.join(".loom")));
+            .or_else(|| user_home.as_ref().map(|home| home.join(".nonius")));
         if let Some(home) = user_home.as_deref() {
             roots.push(SkillRoot::global(home.join(".agents").join("skills")));
-            roots.push(SkillRoot::global(home.join(".loom").join("skills")));
+            roots.push(SkillRoot::global(home.join(".nonius").join("skills")));
         }
         if let Some(home) = self.data_home.as_deref() {
             let standard_home = user_home
                 .as_deref()
-                .map(|user_home| user_home.join(".loom"));
+                .map(|user_home| user_home.join(".nonius"));
             if standard_home.as_deref() != Some(home) {
                 roots.push(SkillRoot::global(home.join("skills")));
             }
@@ -1877,13 +1898,13 @@ impl CoreBuilder {
             self.workspace_root.join(".agents").join("skills"),
         ));
         roots.push(SkillRoot::project(
-            self.workspace_root.join(".loom").join("skills"),
+            self.workspace_root.join(".nonius").join("skills"),
         ));
         let index = match builtin_home {
             Some(home) => SkillIndex::load_with_builtins(&roots, home.join("builtin-skills")),
             None => SkillIndex::load(&roots),
         }
-        .map_err(|error| LoomError::Config(format!("could not load skills: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("could not load skills: {error}")))?;
         Ok(Arc::new(index))
     }
 
@@ -1899,26 +1920,26 @@ impl CoreBuilder {
             }
         }
         roots.push(CommandRoot::project(
-            self.workspace_root.join(".loom").join("commands"),
+            self.workspace_root.join(".nonius").join("commands"),
         ));
         let index = CommandIndex::load(&roots).map_err(|error| {
-            LoomError::Config(format!("could not load slash commands: {error}"))
+            NoniusError::Config(format!("could not load slash commands: {error}"))
         })?;
         Ok(Arc::new(index))
     }
 
-    /// User data directory (`LOOM_HOME`), when available.
+    /// User data directory (`NONIUS_HOME`), when available.
     pub fn data_home(&self) -> Option<&Path> {
         self.data_home.as_deref()
     }
 
     /// Installed plugin metadata for frontend inventory commands.
-    pub fn installed_plugins(&self) -> Result<Vec<loom_installer::InstalledPlugin>> {
+    pub fn installed_plugins(&self) -> Result<Vec<nonius_installer::InstalledPlugin>> {
         let home = self
             .data_home
             .as_deref()
-            .ok_or_else(|| LoomError::Config("plugin data directory is unavailable".into()))?;
-        loom_installer::installed(home)
+            .ok_or_else(|| NoniusError::Config("plugin data directory is unavailable".into()))?;
+        nonius_installer::installed(home)
     }
 
     /// Look up an MCP server configuration by name for commands such as login.
@@ -1927,9 +1948,9 @@ impl CoreBuilder {
             .mcp_server(server)
             .filter(|config| config.enabled)
             .ok_or_else(|| {
-                LoomError::Config(format!("MCP server '{server}' is missing or disabled"))
+                NoniusError::Config(format!("MCP server '{server}' is missing or disabled"))
             })?;
-        loom_mcp::describe_server(config, &self.workspace_root, Os::current())
+        nonius_mcp::describe_server(config, &self.workspace_root, Os::current())
     }
 
     pub async fn test_mcp_connection(
@@ -1937,22 +1958,22 @@ impl CoreBuilder {
         server: &str,
         cancel: &CancellationToken,
     ) -> Result<(&'static str, Vec<String>)> {
-        use loom_mcp::McpConnector;
+        use nonius_mcp::McpConnector;
         let config = self
             .mcp_server(server)
             .filter(|config| config.enabled)
             .ok_or_else(|| {
-                LoomError::Config(format!("MCP server '{server}' is missing or disabled"))
+                NoniusError::Config(format!("MCP server '{server}' is missing or disabled"))
             })?;
-        let connector = loom_mcp::DefaultConnector::new(
+        let connector = nonius_mcp::DefaultConnector::new(
             Os::current(),
             self.data_home.as_ref().map(|home| home.join("mcp-oauth")),
         );
         let client = tokio::select! {
-            _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
             result = tokio::time::timeout(std::time::Duration::from_secs(30), connector.connect(
                 server, config, &self.workspace_root, self.sandbox_policy, cancel,
-            )) => result.map_err(|_| LoomError::Network("MCP handshake timed out".into()))??,
+            )) => result.map_err(|_| NoniusError::Network("MCP handshake timed out".into()))??,
         };
         let tools = client
             .definitions()
@@ -1962,7 +1983,7 @@ impl CoreBuilder {
         Ok((client.authentication(), tools))
     }
 
-    pub fn mcp_server(&self, name: &str) -> Option<&loom_config::McpServerConfig> {
+    pub fn mcp_server(&self, name: &str) -> Option<&nonius_config::McpServerConfig> {
         self.config.mcp.servers.get(name)
     }
 
@@ -2014,28 +2035,28 @@ impl CoreBuilder {
 
     fn memory_store(&self) -> Result<MemoryStore> {
         self.configured_memory()?.ok_or_else(|| {
-            LoomError::Config("memory requires a data directory; set LOOM_HOME".into())
+            NoniusError::Config("memory requires a data directory; set NONIUS_HOME".into())
         })
     }
 
     /// Add custom tools to the existing registry. Tool names must be unique.
     pub fn register_custom_tools(
         registry: ToolRegistry,
-        tools: &[loom_config::CustomToolConfig],
+        tools: &[nonius_config::CustomToolConfig],
     ) -> Result<ToolRegistry> {
         let mut registry = registry;
         for config in tools {
-            let tool = loom_custom_tools::CustomTool::new(
+            let tool = nonius_custom_tools::CustomTool::new(
                 &config.name,
                 &config.description,
                 &config.command,
                 &config.input_schema,
             )
             .map_err(|error| {
-                LoomError::Config(format!("custom tool '{}': {error}", config.name))
+                NoniusError::Config(format!("custom tool '{}': {error}", config.name))
             })?;
             registry.register(tool).map_err(|error| {
-                LoomError::Config(format!("custom tool '{}': {error}", config.name))
+                NoniusError::Config(format!("custom tool '{}': {error}", config.name))
             })?;
         }
         Ok(registry)
@@ -2089,7 +2110,7 @@ impl CoreBuilder {
                 keyring: provider.api_key_keyring,
                 configured: provider.api_key().is_some()
                     || (provider.api_key_keyring
-                        && loom_auth::keyring::load(id).ok().flatten().is_some()),
+                        && nonius_auth::keyring::load(id).ok().flatten().is_some()),
                 optional: id == "ollama",
             })
             .collect::<Vec<_>>();
@@ -2131,7 +2152,7 @@ impl CoreBuilder {
             name: "model".into(),
             status: model_status,
             detail: model_value
-                .unwrap_or_else(|| "not selected; set default_model or LOOM_MODEL".into()),
+                .unwrap_or_else(|| "not selected; set default_model or NONIUS_MODEL".into()),
         });
         let provider_value = summary.active_provider.clone();
         let provider_status = match provider_value.as_deref() {
@@ -2143,7 +2164,7 @@ impl CoreBuilder {
             name: "provider".into(),
             status: provider_status,
             detail: provider_value
-                .unwrap_or_else(|| "not selected; set the model provider or LOOM_PROVIDER".into()),
+                .unwrap_or_else(|| "not selected; set the model provider or NONIUS_PROVIDER".into()),
         });
         checks.push(DoctorCheck {
             name: "secret scanner".into(),
@@ -2163,7 +2184,7 @@ impl CoreBuilder {
                 detail: "Seatbelt uses deprecated sandbox-exec; the launcher is checked when the shell runs".into(),
             }),
             Some(Os::Windows) => {
-                let (usable, detail) = loom_sandbox::windows::app_container_status();
+                let (usable, detail) = nonius_sandbox::windows::app_container_status();
                 checks.push(DoctorCheck {
                     name: "sandbox".into(),
                     status: if usable { CheckStatus::Pass } else { CheckStatus::Fail },
@@ -2191,7 +2212,7 @@ impl CoreBuilder {
             ),
             Some(auth) if auth.keyring => (
                 CheckStatus::Warning,
-                "provider credentials are unavailable. Check the keyring with loom auth".into(),
+                "provider credentials are unavailable. Check the keyring with nonius auth".into(),
             ),
             Some(auth) => (
                 CheckStatus::Warning,
@@ -2217,7 +2238,7 @@ impl CoreBuilder {
             ),
             Some(path) if !path.exists() => (
                 CheckStatus::Warning,
-                format!("{} will be created when Loom starts", path.display()),
+                format!("{} will be created when Nonius starts", path.display()),
             ),
             Some(path) => (
                 CheckStatus::Fail,
@@ -2225,7 +2246,7 @@ impl CoreBuilder {
             ),
             None => (
                 CheckStatus::Fail,
-                "home directory not found; set LOOM_HOME".into(),
+                "home directory not found; set NONIUS_HOME".into(),
             ),
         };
         checks.push(DoctorCheck {
@@ -2241,7 +2262,7 @@ impl CoreBuilder {
             return DoctorCheck {
                 name: "checkpoint".into(),
                 status: CheckStatus::Warning,
-                detail: "checkpoints are disabled; set LOOM_HOME or HOME".into(),
+                detail: "checkpoints are disabled; set NONIUS_HOME or HOME".into(),
             };
         };
         if !git_available() {
@@ -2277,18 +2298,18 @@ impl CoreBuilder {
     pub fn build(mut self) -> Result<Core> {
         if self.provider_override.is_none() {
             let key_store = Arc::clone(&self.key_store);
-            loom_auth::api_keys::resolve_with(&mut self.config, |id| key_store.load(id))?;
+            nonius_auth::api_keys::resolve_with(&mut self.config, |id| key_store.load(id))?;
         }
         self.config.security.validate()?;
         let doctor_report = self.doctor_report();
         let workspace_root = fs::canonicalize(&self.workspace_root).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "workspace {} could not be opened: {error}",
                 self.workspace_root.display()
             ))
         })?;
         if !workspace_root.is_dir() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "workspace path is not a directory".into(),
             ));
         }
@@ -2314,12 +2335,12 @@ impl CoreBuilder {
             });
         let skills = self.skills_index()?;
         let commands = self.command_index()?;
-        let plugin_hooks: Vec<loom_config::HookConfig> = self
+        let plugin_hooks: Vec<nonius_config::HookConfig> = self
             .plugins
             .iter()
-            .flat_map(loom_plugin::hook_bridge::bridge)
+            .flat_map(nonius_plugin::hook_bridge::bridge)
             .collect();
-        let plugin_mcp_servers: Vec<(String, loom_config::McpServerConfig)> = self
+        let plugin_mcp_servers: Vec<(String, nonius_config::McpServerConfig)> = self
             .plugins
             .iter()
             .flat_map(|plugin| {
@@ -2350,11 +2371,11 @@ impl CoreBuilder {
             memory.as_ref(),
             checkpoint.as_ref(),
         )?;
-        loom_tools::cron::CronJobTool::start_existing(&workspace_root, self.sandbox_policy)?;
+        nonius_tools::cron::CronJobTool::start_existing(&workspace_root, self.sandbox_policy)?;
         let tools = Arc::new(registry);
         let scanner = self.secret_scanner()?;
-        loom_logging::setup::init(Arc::clone(&scanner));
-        tracing::debug!("Loom Core is ready to initialize workspace services");
+        nonius_logging::setup::init(Arc::clone(&scanner));
+        tracing::debug!("Nonius Core is ready to initialize workspace services");
         let audit_log = data_home
             .as_deref()
             .filter(|_| self.config.security.audit_log)
@@ -2364,10 +2385,10 @@ impl CoreBuilder {
             Some(store) => store,
             None => {
                 let home = self.data_home.as_ref().ok_or_else(|| {
-                    LoomError::Config("data directory not found; set LOOM_HOME or HOME".into())
+                    NoniusError::Config("data directory not found; set NONIUS_HOME or HOME".into())
                 })?;
                 fs::create_dir_all(home).map_err(|error| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "data directory {} could not be created: {error}",
                         home.display()
                     ))
@@ -2377,7 +2398,7 @@ impl CoreBuilder {
                     use std::os::unix::fs::PermissionsExt;
                     fs::set_permissions(home, fs::Permissions::from_mode(0o700)).map_err(
                         |error| {
-                            LoomError::Config(format!(
+                            NoniusError::Config(format!(
                                 "data directory {} permissions could not be set: {error}",
                                 home.display()
                             ))
@@ -2498,14 +2519,14 @@ struct SecretRequestGuard {
 impl OutboundRequestGuard for SecretRequestGuard {
     async fn sanitize(&self, request: ChatRequest) -> Result<ChatRequest> {
         let is_user_input =
-            request.messages.len() == 1 && request.messages[0].role == loom_protocol::Role::User;
+            request.messages.len() == 1 && request.messages[0].role == nonius_protocol::Role::User;
         if self.scanner.request_contains_secret(&request) {
             let message = if is_user_input {
                 "input was blocked because a credential pattern was detected and was not stored"
             } else {
                 "request was blocked because a credential pattern was detected; remove the secret from the prompt or file"
             };
-            return Err(LoomError::Provider(message.into()));
+            return Err(NoniusError::Provider(message.into()));
         }
         Ok(request)
     }
@@ -2528,7 +2549,7 @@ pub fn is_workspace_trusted(data_home: &Path, workspace: &Path) -> bool {
 /// Add canonicalized `workspace` to `<data_home>/trusted_workspaces.json`.
 pub fn trust_workspace(data_home: &Path, workspace: &Path) -> Result<()> {
     let canonical = fs::canonicalize(workspace).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "workspace {} could not be canonicalized: {error}",
             workspace.display()
         ))
@@ -2594,7 +2615,7 @@ fn load_trusted_workspaces(path: &Path) -> Vec<String> {
 
 fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
     fs::create_dir_all(data_home).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "data directory {} could not be created: {error}",
             data_home.display()
         ))
@@ -2603,14 +2624,14 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(data_home, fs::Permissions::from_mode(0o700)).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "data directory {} permissions could not be set: {error}",
                 data_home.display()
             ))
         })?;
     }
     let payload = serde_json::to_vec_pretty(entries).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "trusted workspaces store could not be serialized: {error}"
         ))
     })?;
@@ -2628,7 +2649,7 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&temp).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "trusted workspaces temp file {} could not be created: {error}",
             temp.display()
         ))
@@ -2639,7 +2660,7 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
         if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
             drop(file);
             let _ = fs::remove_file(&temp);
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "trusted workspaces temp file {} permissions could not be set: {error}",
                 temp.display()
             )));
@@ -2648,7 +2669,7 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
     if let Err(error) = file.write_all(&payload).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(&temp);
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "trusted workspaces temp file {} could not be written: {error}",
             temp.display()
         )));
@@ -2656,7 +2677,7 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
     drop(file);
     if let Err(error) = fs::rename(&temp, &target) {
         let _ = fs::remove_file(&temp);
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "trusted workspaces store {} could not be updated: {error}",
             target.display()
         )));
@@ -2667,7 +2688,7 @@ fn save_trusted_workspaces(data_home: &Path, entries: &[String]) -> Result<()> {
 fn trust_project_config(environment: &Environment) -> bool {
     matches!(
         environment
-            .get("LOOM_TRUST_PROJECT_CONFIG")
+            .get("NONIUS_TRUST_PROJECT_CONFIG")
             .map(String::as_str),
         Some("1") | Some("true")
     )
@@ -2688,11 +2709,11 @@ fn workspace_config_trusted(
 
 fn build_secret_scanner(config: &Config) -> Result<Arc<SecretScanner>> {
     let integration_secrets: Vec<String> = [
-        "LOOM_SERVER_TOKEN",
-        "LOOM_TELEGRAM_BOT_TOKEN",
-        "LOOM_DISCORD_BOT_TOKEN",
-        loom_tools::web_search::BRAVE_API_KEY_ENV,
-        loom_tools::web_search::FIRECRAWL_API_KEY_ENV,
+        "NONIUS_SERVER_TOKEN",
+        "NONIUS_TELEGRAM_BOT_TOKEN",
+        "NONIUS_DISCORD_BOT_TOKEN",
+        nonius_tools::web_search::BRAVE_API_KEY_ENV,
+        nonius_tools::web_search::FIRECRAWL_API_KEY_ENV,
     ]
     .into_iter()
     .filter_map(|name| std::env::var(name).ok())
@@ -2726,21 +2747,21 @@ fn build_tool_registry(
     checkpoint: Option<&Arc<CheckpointStore>>,
 ) -> Result<ToolRegistry> {
     let mut registry = ToolRegistry::with_skills(skills)?;
-    registry.register(loom_tools::todo::TodoTool)?;
-    registry.register(loom_tools::read_media::ReadMediaTool)?;
+    registry.register(nonius_tools::todo::TodoTool)?;
+    registry.register(nonius_tools::read_media::ReadMediaTool)?;
     let scanner = build_secret_scanner(config)?;
-    registry.register(loom_tools::web_fetch::WebFetchTool(Arc::clone(&scanner)))?;
-    if let Some(search) = loom_tools::web_search::WebSearchTool::from_env(scanner)? {
+    registry.register(nonius_tools::web_fetch::WebFetchTool(Arc::clone(&scanner)))?;
+    if let Some(search) = nonius_tools::web_search::WebSearchTool::from_env(scanner)? {
         registry.register(search)?;
     }
-    if std::env::var("LOOM_LSP_TOOLS").as_deref() == Ok("1") {
-        registry.register(loom_lsp::diagnostics::LspDiagnosticsTool)?;
+    if std::env::var("NONIUS_LSP_TOOLS").as_deref() == Ok("1") {
+        registry.register(nonius_lsp::diagnostics::LspDiagnosticsTool)?;
     }
     if let Some(memory) = memory {
         registry.register(MemoryTool::new(memory.clone())?)?;
     }
     let mut registry = CoreBuilder::register_custom_tools(registry, &config.custom_tools.tools)?;
-    loom_tools::hermes_compat::register_available(&mut registry)?;
+    nonius_tools::hermes_compat::register_available(&mut registry)?;
     if let Some(checkpoint) = checkpoint {
         registry.register(CheckpointTool::new(StoreCheckpointApi(Arc::clone(
             checkpoint,
@@ -2751,7 +2772,7 @@ fn build_tool_registry(
 
 fn build_hooks(
     config: &Config,
-    plugin_hooks: &[loom_config::HookConfig],
+    plugin_hooks: &[nonius_config::HookConfig],
     workspace_root: &Path,
     sandbox_policy: SandboxPolicy,
     checkpoint: Option<&Arc<CheckpointStore>>,
@@ -2778,7 +2799,7 @@ fn build_hooks(
 
 fn build_mcp_provider(
     config: &Config,
-    plugin_mcp_servers: &[(String, loom_config::McpServerConfig)],
+    plugin_mcp_servers: &[(String, nonius_config::McpServerConfig)],
     workspace_root: &Path,
     sandbox_policy: SandboxPolicy,
     data_home: Option<&Path>,
@@ -2831,7 +2852,7 @@ fn load_config_with_trust(
                 hooks = stripped_hooks,
                 tools = stripped_tools,
                 mcp_servers = stripped_mcp,
-                "skipping untrusted project config entries; add workspace to trusted_workspaces.json or set LOOM_TRUST_PROJECT_CONFIG=1 to enable"
+                "skipping untrusted project config entries; add workspace to trusted_workspaces.json or set NONIUS_TRUST_PROJECT_CONFIG=1 to enable"
             );
         }
         config.hooks = global_config.hooks;
@@ -2848,7 +2869,7 @@ fn display_path(path: Option<&Path>) -> Option<String> {
 fn save_copy_to_directory(directory: &Path, text: &str) -> Result<PathBuf> {
     for _ in 0..100 {
         let sequence = NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed);
-        let path = directory.join(format!("loom-copy-{sequence}.txt"));
+        let path = directory.join(format!("nonius-copy-{sequence}.txt"));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -2858,7 +2879,7 @@ fn save_copy_to_directory(directory: &Path, text: &str) -> Result<PathBuf> {
                 if let Err(error) = file.write_all(text.as_bytes()) {
                     drop(file);
                     let _ = fs::remove_file(&path);
-                    return Err(LoomError::Internal(format!(
+                    return Err(NoniusError::Internal(format!(
                         "could not save response to {}: {error}",
                         path.display()
                     )));
@@ -2867,13 +2888,13 @@ fn save_copy_to_directory(directory: &Path, text: &str) -> Result<PathBuf> {
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "could not save response in the workspace: {error}"
                 )));
             }
         }
     }
-    Err(LoomError::Internal(
+    Err(NoniusError::Internal(
         "could not allocate a unique response filename".into(),
     ))
 }
@@ -2885,14 +2906,14 @@ fn should_prepare_attachment(path: &Path) -> bool {
     )
 }
 
-fn session_error(error: SessionError) -> LoomError {
-    LoomError::Internal(format!("session store: {error}"))
+fn session_error(error: SessionError) -> NoniusError {
+    NoniusError::Internal(format!("session store: {error}"))
 }
 
 fn next_session_id() -> Result<String> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|error| LoomError::Internal(format!("system clock is invalid: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("system clock is invalid: {error}")))?
         .as_nanos();
     let sequence = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     Ok(format!("{}-{timestamp}-{sequence}", std::process::id()))
@@ -2915,11 +2936,11 @@ impl HookObserver for CoreHookObserver {
         request: &HookRequest<'_>,
         cancel: &CancellationToken,
     ) -> Result<HookOutcome> {
-        let event = loom_config::HookEvent::parse(request.event).ok_or_else(|| {
-            LoomError::Internal(format!("unknown hook event '{}'", request.event))
+        let event = nonius_config::HookEvent::parse(request.event).ok_or_else(|| {
+            NoniusError::Internal(format!("unknown hook event '{}'", request.event))
         })?;
         let mut input =
-            loom_hooks::HookInput::new(event, request.session_id).with_turn_id(request.turn_id);
+            nonius_hooks::HookInput::new(event, request.session_id).with_turn_id(request.turn_id);
         if let Some(tool) = request.tool {
             input = input.with_tool(tool);
         }
@@ -2963,7 +2984,7 @@ impl HookObserver for CheckpointObserver {
             let token = cancel.clone();
             let snapshot = tokio::task::spawn_blocking(move || {
                 if token.is_cancelled() {
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 checkpoint.snapshot(&format!("before {tool}"))
             })
@@ -2972,7 +2993,7 @@ impl HookObserver for CheckpointObserver {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => return Err(error),
                 Err(error) => {
-                    return Err(LoomError::Internal(format!(
+                    return Err(NoniusError::Internal(format!(
                         "checkpoint: snapshot task failed: {error}"
                     )))
                 }
@@ -3026,7 +3047,7 @@ impl CheckpointApi for StoreCheckpointApi {
     }
 }
 
-fn checkpoint_info(checkpoint: loom_checkpoint::Checkpoint) -> CheckpointInfo {
+fn checkpoint_info(checkpoint: nonius_checkpoint::Checkpoint) -> CheckpointInfo {
     CheckpointInfo {
         id: checkpoint.id,
         short_id: checkpoint.short_id,
@@ -3054,7 +3075,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-core-test-{}-{}",
+                "nonius-core-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -3108,7 +3129,7 @@ mod tests {
         config
             .custom_tools
             .tools
-            .push(loom_config::CustomToolConfig {
+            .push(nonius_config::CustomToolConfig {
                 name: "deploy".into(),
                 description: "Deploy an environment".into(),
                 command: "./deploy.sh {env}".into(),
@@ -3138,12 +3159,12 @@ mod tests {
     fn config_provider_factory_uses_local_ollama_without_api_key() {
         static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
         let directory = std::env::temp_dir().join(format!(
-            "loom-core-provider-test-{}-{}",
+            "nonius-core-provider-test-{}-{}",
             std::process::id(),
             NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&directory).unwrap();
-        let config_path = directory.join("loom.toml");
+        let config_path = directory.join("nonius.toml");
         fs::write(
             &config_path,
             r#"
@@ -3179,7 +3200,7 @@ provider = "ollama"
             .unwrap();
         let environment = Environment::from([("GEMINI_API_KEY".into(), "test-secret".into())]);
         let core = CoreBuilder::from_config(config, workspace.path())
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_session_store(SessionStore::in_memory().unwrap())
             .with_environment(environment)
             .build()
@@ -3195,7 +3216,7 @@ provider = "ollama"
             .provider_discovery_target_for_request(&request)
             .unwrap();
         assert_eq!(target.key.as_deref(), Some("test-secret"));
-        assert_eq!(target.flavor, loom_provider::discovery::Flavor::Gemini);
+        assert_eq!(target.flavor, nonius_provider::discovery::Flavor::Gemini);
     }
 
     #[test]
@@ -3212,7 +3233,7 @@ provider = "ollama"
             )
             .unwrap();
         let core = CoreBuilder::from_config(config, workspace.path())
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_session_store(SessionStore::in_memory().unwrap())
             .build()
             .unwrap();
@@ -3256,7 +3277,7 @@ provider = "ollama"
 
     #[test]
     fn maps_prepared_pdf_to_document_or_extracted_text() {
-        let pdf = || loom_attachments::PreparedAttachment::Pdf {
+        let pdf = || nonius_attachments::PreparedAttachment::Pdf {
             mime: "application/pdf".into(),
             filename: "report.pdf".into(),
             data: vec![1, 2],
@@ -3278,7 +3299,7 @@ provider = "ollama"
             }
         );
         assert_eq!(
-            loom_attachments::PreparedAttachment::Reference {
+            nonius_attachments::PreparedAttachment::Reference {
                 path: PathBuf::from("archive.bin"),
             }
             .into_attachment(true),
@@ -3291,7 +3312,7 @@ provider = "ollama"
     #[test]
     fn saves_copied_text_inside_workspace_without_overwriting() {
         let directory =
-            std::env::temp_dir().join(format!("loom-core-copy-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-core-copy-test-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let first = save_copy_to_directory(&directory, "response").unwrap();
         let second = save_copy_to_directory(&directory, "another response").unwrap();
@@ -3303,7 +3324,7 @@ provider = "ollama"
 
     #[test]
     fn config_summary_lists_sandbox_policy_and_mcp_servers() {
-        use loom_config::McpServerConfig;
+        use nonius_config::McpServerConfig;
 
         let mut config = Config::default();
         config.sandbox.policy = SandboxSetting::ReadOnly;
@@ -3335,7 +3356,7 @@ provider = "ollama"
     fn builder_exposes_mcp_login_inputs() {
         let mut config = Config::default();
         config.mcp.servers.insert("remote".into(), {
-            let mut server = loom_config::McpServerConfig::default();
+            let mut server = nonius_config::McpServerConfig::default();
             server.url = Some("https://mcp.example.com/mcp".into());
             server
         });
@@ -3349,7 +3370,7 @@ provider = "ollama"
     fn skills_index_combines_global_and_project_roots_with_project_precedence() {
         let temp = TestDir::new();
         let global = temp.path().join("home/skills");
-        let project = temp.path().join("project/.loom/skills");
+        let project = temp.path().join("project/.nonius/skills");
         fs::create_dir_all(&global).unwrap();
         fs::create_dir_all(&project).unwrap();
         write_skill(&global, "dup", "Global description.");
@@ -3387,22 +3408,22 @@ provider = "ollama"
     }
 
     #[test]
-    fn skills_index_loads_shared_agents_loom_and_custom_loom_home_roots() {
+    fn skills_index_loads_shared_agents_nonius_and_custom_nonius_home_roots() {
         let temp = TestDir::new();
         let home = temp.path().join("user");
         let workspace = temp.path().join("project");
-        let custom_home = temp.path().join("custom-loom-home");
+        let custom_home = temp.path().join("custom-nonius-home");
         write_skill(
             &home.join(".agents/skills"),
             "shared",
             "Shared agent skill.",
         );
-        write_skill(&home.join(".loom/skills"), "shared", "Loom override.");
-        write_skill(&home.join(".loom/skills"), "loom-only", "User Loom skill.");
+        write_skill(&home.join(".nonius/skills"), "shared", "Nonius override.");
+        write_skill(&home.join(".nonius/skills"), "nonius-only", "User Nonius skill.");
         write_skill(
             &custom_home.join("skills"),
             "custom",
-            "Custom Loom home skill.",
+            "Custom Nonius home skill.",
         );
         write_skill(
             &workspace.join(".agents/skills"),
@@ -3424,30 +3445,30 @@ provider = "ollama"
         assert_eq!(index.available_count(), 93);
         assert_eq!(
             index.get("shared").unwrap().path,
-            home.join(".loom/skills/shared/SKILL.md")
+            home.join(".nonius/skills/shared/SKILL.md")
         );
-        assert!(index.get("loom-only").is_some());
+        assert!(index.get("nonius-only").is_some());
         assert!(index.get("custom").is_some());
         assert!(index.get("project-agent").is_some());
     }
 
     #[test]
     fn doctor_reports_an_unresolvable_mcp_command_and_full_policy_warning() {
-        use loom_config::McpServerConfig;
+        use nonius_config::McpServerConfig;
 
         let temp = std::env::temp_dir();
         let mut config = Config::default();
         config.sandbox.policy = SandboxSetting::Full;
         config.mcp.servers.insert("bad".into(), {
             let mut server = McpServerConfig::default();
-            server.command = Some("loom-no-such-binary".into());
+            server.command = Some("nonius-no-such-binary".into());
             server
         });
         let checks = mcp_doctor_checks(&config, &temp);
         assert!(checks.iter().any(|check| {
             check.name.contains("bad")
                 && check.status == CheckStatus::Warning
-                && check.detail.contains("loom-no-such-binary")
+                && check.detail.contains("nonius-no-such-binary")
         }));
         assert!(checks.iter().any(|check| {
             check.name.contains("sandbox")
@@ -3458,7 +3479,7 @@ provider = "ollama"
 
     #[test]
     fn doctor_reports_http_transport_and_missing_tokens() {
-        use loom_config::McpServerConfig;
+        use nonius_config::McpServerConfig;
 
         let temp = std::env::temp_dir();
         let mut config = Config::default();
@@ -3469,7 +3490,7 @@ provider = "ollama"
 
         let mut locked = McpServerConfig::default();
         locked.url = Some("https://mcp.example.com/mcp".into());
-        locked.bearer_token_env = Some("LOOM_TEST_MCP_TOKEN".into());
+        locked.bearer_token_env = Some("NONIUS_TEST_MCP_TOKEN".into());
         config.mcp.servers.insert("locked".into(), locked);
 
         let mut plain = McpServerConfig::default();
@@ -3484,7 +3505,7 @@ provider = "ollama"
         assert!(checks.iter().any(|check| {
             check.name == "mcp locked"
                 && check.status == CheckStatus::Warning
-                && check.detail.contains("LOOM_TEST_MCP_TOKEN")
+                && check.detail.contains("NONIUS_TEST_MCP_TOKEN")
         }));
         assert!(checks.iter().any(|check| {
             check.name == "mcp plain"
@@ -3495,7 +3516,7 @@ provider = "ollama"
 
     #[tokio::test]
     async fn forks_saved_history_and_imports_it_as_a_new_local_session() {
-        use loom_protocol::{ContentBlock, Message, Role};
+        use nonius_protocol::{ContentBlock, Message, Role};
         let dir = TestDir::new();
         let mut store = SessionStore::in_memory().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -3507,7 +3528,7 @@ provider = "ollama"
                     model: None,
                     title: Some("Example".into()),
                 },
-                loom_session::SessionMode::Plan,
+                nonius_session::SessionMode::Plan,
             )
             .unwrap();
         let messages = store
@@ -3541,7 +3562,7 @@ provider = "ollama"
             .record_usage(
                 "original",
                 None,
-                loom_protocol::TokenUsage {
+                nonius_protocol::TokenUsage {
                     input_tokens: 12,
                     ..Default::default()
                 },
@@ -3552,7 +3573,7 @@ provider = "ollama"
             None, &Environment::new(),
         ).unwrap();
         let core = CoreBuilder::from_config(config, &root)
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_session_store(store)
             .build()
             .unwrap();
@@ -3577,11 +3598,11 @@ provider = "ollama"
             .export_session(fork.session.session_id())
             .await
             .unwrap();
-        let fork_data: loom_session::SessionExport = serde_json::from_str(&fork_json).unwrap();
-        assert_eq!(fork_data.session.mode, loom_session::SessionMode::Plan);
+        let fork_data: nonius_session::SessionExport = serde_json::from_str(&fork_json).unwrap();
+        assert_eq!(fork_data.session.mode, nonius_session::SessionMode::Plan);
         assert!(fork_data.usage.is_empty());
 
-        let mut original: loom_session::SessionExport =
+        let mut original: nonius_session::SessionExport =
             serde_json::from_str(&core.export_session("original").await.unwrap()).unwrap();
         assert_eq!(original.messages.len(), 6);
         assert_eq!(original.usage.len(), 1);
@@ -3608,10 +3629,10 @@ provider = "ollama"
             .export_session(imported.session.session_id())
             .await
             .unwrap();
-        let local: loom_session::SessionExport = serde_json::from_str(&imported_json).unwrap();
+        let local: nonius_session::SessionExport = serde_json::from_str(&imported_json).unwrap();
         assert_eq!(Path::new(&local.session.cwd), root);
         assert!(local.usage.is_empty());
-        assert_eq!(local.session.mode, loom_session::SessionMode::Plan);
+        assert_eq!(local.session.mode, nonius_session::SessionMode::Plan);
 
         original.messages[0].session_id = "another-session".into();
         fs::write(
@@ -3639,7 +3660,7 @@ provider = "ollama"
             )
             .unwrap();
         let core = CoreBuilder::from_config(config, dir.path())
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_session_store(SessionStore::in_memory().unwrap())
             .build()
             .unwrap();
@@ -3675,7 +3696,7 @@ provider = "ollama"
             .load_with_env(&Environment::new())
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_config_paths(paths.clone())
             .with_environment(Environment::new())
             .with_session_store(SessionStore::in_memory().unwrap())
@@ -3708,7 +3729,7 @@ provider = "ollama"
             .load_with_env(&Environment::new())
             .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_config_paths(paths.clone())
             .with_environment(Environment::new())
             .with_session_store(SessionStore::in_memory().unwrap())
@@ -3770,7 +3791,7 @@ args = ["project"]
         assert!(untrusted.mcp.servers.contains_key("global_fs"));
         assert!(!untrusted.mcp.servers.contains_key("proj_fs"));
 
-        let trusted_env = Environment::from([("LOOM_TRUST_PROJECT_CONFIG".into(), "1".into())]);
+        let trusted_env = Environment::from([("NONIUS_TRUST_PROJECT_CONFIG".into(), "1".into())]);
         let trusted = load_config_with_trust(&paths, &trusted_env, None, None).unwrap();
         assert!(trusted.hooks.iter().any(|h| h.command == "echo project"));
         assert_eq!(trusted.custom_tools.tools.len(), 1);
@@ -3781,7 +3802,7 @@ args = ["project"]
     #[test]
     fn trusted_workspaces_store_persists_and_loads_config() {
         let dir = TestDir::new();
-        let data_home = dir.path().join("loom-home");
+        let data_home = dir.path().join("nonius-home");
         let home = dir.path().join("home");
         let workspace = dir.path().join("workspace");
         fs::create_dir_all(&home).unwrap();
@@ -3848,7 +3869,7 @@ args = ["project"]
     #[test]
     fn untrusted_workspace_still_strips_hooks_tools_and_mcp() {
         let dir = TestDir::new();
-        let data_home = dir.path().join("loom-home");
+        let data_home = dir.path().join("nonius-home");
         let home = dir.path().join("home");
         let trusted_ws = dir.path().join("trusted-workspace");
         let untrusted_ws = dir.path().join("untrusted-workspace");
@@ -3957,7 +3978,7 @@ args = ["project"]
         )
         .unwrap();
         let mut core = CoreBuilder::from_config(config, &workspace)
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_config_paths(paths)
             .with_environment(Environment::new())
             .with_data_home(Some(data_home.clone()))
@@ -3998,7 +4019,7 @@ args = ["project"]
             )
             .unwrap();
         let core = CoreBuilder::from_config(config, &workspace)
-            .with_provider(Arc::new(loom_provider::mock::MockProvider::new()))
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
             .with_environment(Environment::new())
             .with_data_home(Some(data_home))
             .with_session_store(SessionStore::in_memory().unwrap())

@@ -5,7 +5,7 @@ use crate::{
     ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -81,7 +81,7 @@ impl Tool for GrepTool {
             )
         });
         tokio::select! {
-            _ = context.cancellation().cancelled() => Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => Err(NoniusError::Cancelled),
             result = result => result.map_err(|error| tool_error(NAME, format!("search failed: {error}")))?,
         }
     }
@@ -94,7 +94,7 @@ fn search_files(
     regex: Arc<Regex>,
     max_bytes: usize,
     cancellation: tokio_util::sync::CancellationToken,
-    os: loom_platform::os::Os,
+    os: nonius_platform::os::Os,
 ) -> Result<ToolOutput> {
     let mut output = String::new();
     let mut truncated = false;
@@ -118,7 +118,7 @@ fn search_files(
 
     for path in entries {
         if cancellation.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         let path = path?;
         if path.is_dir() {
@@ -164,7 +164,7 @@ fn search_files(
         let mut line_number = 0;
         loop {
             if cancellation.is_cancelled() {
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
             let mut line = Vec::new();
             let read = read_line_limited(&mut reader, &mut line, MAX_LINE_BYTES)
@@ -296,7 +296,7 @@ mod tests {
         let outside = TempDir::new();
         let file = outside.path().join("notes.customext");
         fs::write(&file, "needle here\nother line\n").unwrap();
-        let trust = loom_permission::path_trust::PathTrust::new(workspace.path().join("trust"));
+        let trust = nonius_permission::path_trust::PathTrust::new(workspace.path().join("trust"));
         trust.grant(&file.canonicalize().unwrap()).unwrap();
         let context = context(workspace.path()).with_external_file_trust(Some(trust));
 

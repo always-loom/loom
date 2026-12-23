@@ -1,12 +1,12 @@
-use loom_config::{Config, ModelConfig};
-use loom_core::CoreBuilder;
-use loom_protocol::{
+use nonius_config::{Config, ModelConfig};
+use nonius_core::CoreBuilder;
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
     StreamEvent,
 };
-use loom_provider::mock::MockProvider;
-use loom_session::SessionStore;
+use nonius_provider::mock::MockProvider;
+use nonius_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -26,7 +26,7 @@ impl TempDir {
     fn new() -> Self {
         let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "loom-core-checkpoint-test-{}-{sequence}",
+            "nonius-core-checkpoint-test-{}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();

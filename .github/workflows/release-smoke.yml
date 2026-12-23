@@ -28,11 +28,11 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
     env:
-      LOOM_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      NONIUS_TAG: ${{ inputs.tag || github.event.release.tag_name }}
       TEST_DRAFT: ${{ inputs.draft || false }}
-      LOOM_SKIP_SETUP: '1'
-      LOOM_NO_MODIFY_PATH: '1'
-      LOOM_NONINTERACTIVE: '1'
+      NONIUS_SKIP_SETUP: '1'
+      NONIUS_NO_MODIFY_PATH: '1'
+      NONIUS_NONINTERACTIVE: '1'
     steps:
       - name: Download assets fetched from the draft
         if: inputs.draft
@@ -45,19 +45,19 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "$LOOM_TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern install.sh --pattern install.ps1
+        run: gh release download "$NONIUS_TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern install.sh --pattern install.ps1
       - name: POSIX shell installer
         shell: bash
         run: |
-          if [[ "$TEST_DRAFT" == true ]]; then export LOOM_RELEASE_DIR="$PWD/assets"; fi
-          export LOOM_INSTALL_DIR="$PWD/loom-smoke/bin"
-          sh assets/install.sh --version "$LOOM_TAG" --plain --yes
+          if [[ "$TEST_DRAFT" == true ]]; then export NONIUS_RELEASE_DIR="$PWD/assets"; fi
+          export NONIUS_INSTALL_DIR="$PWD/nonius-smoke/bin"
+          sh assets/install.sh --version "$NONIUS_TAG" --plain --yes
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) binary="$LOOM_INSTALL_DIR/loom.exe" ;;
-            *) binary="$LOOM_INSTALL_DIR/loom" ;;
+            MINGW*|MSYS*|CYGWIN*) binary="$NONIUS_INSTALL_DIR/nonius.exe" ;;
+            *) binary="$NONIUS_INSTALL_DIR/nonius" ;;
           esac
           version=$("$binary" --version)
-          [[ "$version" == "loom ${LOOM_TAG#v}" || "$version" == "loom ${LOOM_TAG#v} "* ]]
+          [[ "$version" == "nonius ${NONIUS_TAG#v}" || "$version" == "nonius ${NONIUS_TAG#v} "* ]]
           sh assets/install.sh --uninstall --no-modify-path
           test ! -e "$binary"
       - name: Windows PowerShell and Invoke-Expression
@@ -65,16 +65,16 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:TEST_DRAFT -eq 'true') { $env:LOOM_RELEASE_DIR = Join-Path $PWD assets }
-          $env:LOOM_INSTALL_DIR = Join-Path $PWD 'loom-powershell-smoke/bin'
-          $env:LOOM_VERSION = $env:LOOM_TAG
+          if ($env:TEST_DRAFT -eq 'true') { $env:NONIUS_RELEASE_DIR = Join-Path $PWD assets }
+          $env:NONIUS_INSTALL_DIR = Join-Path $PWD 'nonius-powershell-smoke/bin'
+          $env:NONIUS_VERSION = $env:NONIUS_TAG
           Get-Content -Raw assets/install.ps1 | Invoke-Expression
-          $binary = Join-Path $env:LOOM_INSTALL_DIR loom.exe
+          $binary = Join-Path $env:NONIUS_INSTALL_DIR nonius.exe
           $version = & $binary --version
-          if ($LASTEXITCODE -ne 0 -or $version -notmatch ('^loom ' + [regex]::Escape($env:LOOM_TAG.TrimStart('v')) + '(?: |$)')) {
-            throw "Unexpected Loom version $version"
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch ('^nonius ' + [regex]::Escape($env:NONIUS_TAG.TrimStart('v')) + '(?: |$)')) {
+            throw "Unexpected Nonius version $version"
           }
           & $binary config
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & assets/install.ps1 -Uninstall
-          if (Test-Path -LiteralPath $binary) { throw 'Uninstall left loom.exe installed' }
+          if (Test-Path -LiteralPath $binary) { throw 'Uninstall left nonius.exe installed' }

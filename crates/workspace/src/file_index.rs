@@ -4,7 +4,7 @@ use crate::{
     ignore::{is_broad_root, user_home, walk, MAX_WALK_ENTRIES},
     watcher::Invalidation,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     path::{PathBuf, MAIN_SEPARATOR},
     sync::{Arc, Mutex},
@@ -70,7 +70,7 @@ impl FileIndex {
         let mut cached = self
             .paths
             .lock()
-            .map_err(|_| LoomError::Internal("workspace file index lock is poisoned".into()))?;
+            .map_err(|_| NoniusError::Internal("workspace file index lock is poisoned".into()))?;
         let dirty = self
             .watcher
             .lock()
@@ -95,11 +95,11 @@ impl FileIndex {
                 break;
             }
             let entry = result.map_err(|error| {
-                LoomError::Config(format!("could not index workspace files: {error}"))
+                NoniusError::Config(format!("could not index workspace files: {error}"))
             })?;
             if entry.file_type().is_some_and(|kind| kind.is_file()) {
                 let relative = entry.path().strip_prefix(&self.root).map_err(|_| {
-                    LoomError::Internal("workspace index returned a path outside its root".into())
+                    NoniusError::Internal("workspace index returned a path outside its root".into())
                 })?;
                 paths.push(relative.to_string_lossy().into_owned());
             }
@@ -169,7 +169,7 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "loom-file-index-{}-{}",
+                "nonius-file-index-{}-{}",
                 std::process::id(),
                 NEXT_ID.fetch_add(1, Ordering::Relaxed)
             ));
@@ -234,9 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn watcher_refreshes_a_cached_query_and_respects_loomignore() {
+    fn watcher_refreshes_a_cached_query_and_respects_noniusignore() {
         let root = TempDir::new();
-        fs::write(root.path().join(".loomignore"), "private.txt\n").unwrap();
+        fs::write(root.path().join(".noniusignore"), "private.txt\n").unwrap();
         let index = FileIndex::new(root.path());
         assert!(index.search("visible", 10).unwrap().is_empty());
         fs::write(root.path().join("private.txt"), "").unwrap();

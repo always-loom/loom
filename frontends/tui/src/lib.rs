@@ -1,4 +1,4 @@
-//! Interactive terminal frontend for Loom.
+//! Interactive terminal frontend for Nonius.
 
 mod app;
 mod clipboard_bridge;
@@ -37,11 +37,11 @@ use crossterm::{
     },
 };
 use futures_util::StreamExt;
-use loom_core::{CoreBuilder, DiscoveredModel, InputAction};
-use loom_protocol::{
+use nonius_core::{CoreBuilder, DiscoveredModel, InputAction};
+use nonius_protocol::{
     event::Event,
     op::{Approval, Op, UserInput},
-    LoomError, Result,
+    NoniusError, Result,
 };
 use provider_dialog::ProviderDialogAction;
 use ratatui::{backend::CrosstermBackend, Terminal};
@@ -74,6 +74,7 @@ enum FileSearchTaskResult {
 
 /// Run the interactive terminal interface on the active runtime.
 pub async fn run() -> Result<()> {
+    let config_init_notice = nonius_core::ensure_default_global_config_with_notice();
     let mut core = CoreBuilder::discover()?.build()?;
     core.enable_local_path_trust();
     let mut session = core.new_session(None).await?;
@@ -81,8 +82,21 @@ pub async fn run() -> Result<()> {
     let bracketed_paste = core.bracketed_paste_supported();
     let mut terminal = TerminalGuard::enter(bracketed_paste)?;
     let mut app = App::with_config(core.tui_config());
+    if let Some(notice) = config_init_notice {
+        app.push_notice(notice);
+    }
     if let Some(data_home) = core.data_home() {
-        let keybindings_path = data_home.join("keybindings.toml");
+        let mut keybindings_path = data_home.join("keybindings.toml");
+        if !data_home.exists() && std::env::var_os("NONIUS_HOME").filter(|v| !v.is_empty()).is_none()
+        {
+            if let Some(legacy) = data_home
+                .parent()
+                .map(|home| home.join(".nonius").join("keybindings.toml"))
+                .filter(|path| path.is_file())
+            {
+                keybindings_path = legacy;
+            }
+        }
         let (_keybindings, keybinding_warnings) =
             ui::keybindings::load_keybindings_with_override(&keybindings_path);
         for warning in keybinding_warnings {
@@ -125,8 +139,8 @@ pub async fn run() -> Result<()> {
 async fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     bracketed_paste: bool,
 ) -> Result<()> {
@@ -164,7 +178,7 @@ async fn run_loop(
         }
         terminal
             .draw(|frame| app.render(frame))
-            .map_err(|error| LoomError::Internal(format!("failed to draw TUI: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("failed to draw TUI: {error}")))?;
 
         tokio::select! {
             result = provider_rx.recv() => {
@@ -211,12 +225,12 @@ async fn run_loop(
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(count)) => {
-                    return Err(LoomError::Internal(format!(
+                    return Err(NoniusError::Internal(format!(
                         "TUI missed {count} session events; output is incomplete"
                     )));
                 }
                 Err(broadcast::error::RecvError::Closed) => {
-                    return Err(LoomError::Internal(
+                    return Err(NoniusError::Internal(
                         "session event channel closed unexpectedly".into()
                     ));
                 }
@@ -228,12 +242,12 @@ async fn run_loop(
                     dispatch_input_actions(actions, app, core, session, events, &provider_tx, &file_tx).await?;
                 }
                 Some(Err(error)) => {
-                    return Err(LoomError::Internal(format!(
+                    return Err(NoniusError::Internal(format!(
                         "failed to read terminal input: {error}"
                     )));
                 }
                 None => {
-                    return Err(LoomError::Internal(
+                    return Err(NoniusError::Internal(
                         "terminal input stream closed unexpectedly".into()
                     ));
                 }
@@ -252,8 +266,8 @@ async fn run_loop(
 async fn dispatch_input_actions(
     actions: Vec<InputAction>,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
     file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
@@ -342,8 +356,8 @@ async fn dispatch_input_actions(
 async fn dispatch_action(
     action: AppAction,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     provider_results: &mpsc::UnboundedSender<ProviderTaskResult>,
     file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
@@ -365,7 +379,7 @@ async fn dispatch_action(
                 }
             };
             match command {
-                loom_core::InputCommand::Task(task) => {
+                nonius_core::InputCommand::Task(task) => {
                     let display = task.clone();
                     let task = match core.expand_skill_mentions(&task) {
                         Ok(task) => task,
@@ -383,8 +397,8 @@ async fn dispatch_action(
                     }
                     submit_task(task, display, attachments, app, session).await?;
                 }
-                loom_core::InputCommand::Custom { name, args, prompt }
-                | loom_core::InputCommand::Skill { name, args, prompt } => {
+                nonius_core::InputCommand::Custom { name, args, prompt }
+                | nonius_core::InputCommand::Skill { name, args, prompt } => {
                     let display = if args.is_empty() {
                         format!("/{name}")
                     } else {
@@ -406,7 +420,7 @@ async fn dispatch_action(
                     }
                     submit_task(prompt, display, attachments, app, session).await?;
                 }
-                loom_core::InputCommand::Tool { name, arguments } => {
+                nonius_core::InputCommand::Tool { name, arguments } => {
                     let display = if arguments == "{}" {
                         format!("/{name}")
                     } else {
@@ -422,7 +436,7 @@ async fn dispatch_action(
                         return Err(error);
                     }
                 }
-                loom_core::InputCommand::ShellCommand(command) => {
+                nonius_core::InputCommand::ShellCommand(command) => {
                     let display = format!("!{command}");
                     app.begin_turn(display);
                     let arguments = serde_json::json!({ "command": command }).to_string();
@@ -438,10 +452,10 @@ async fn dispatch_action(
                         return Err(error);
                     }
                 }
-                loom_core::InputCommand::EmptyShellCommand => {
+                nonius_core::InputCommand::EmptyShellCommand => {
                     app.input_error("Usage: !<shell command>".into());
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Undo) => {
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Undo) => {
                     match core.checkpoints(1) {
                         Ok(items) if items.is_empty() => app.input_error("No checkpoints yet.".into()),
                         Ok(items) => app.push_notice(format!(
@@ -451,7 +465,7 @@ async fn dispatch_action(
                         Err(error) => app.input_error(error.to_string()),
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::UndoConfirm) => {
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::UndoConfirm) => {
                     match core.checkpoint_undo() {
                         Ok(info) => app.push_notice(format!(
                             "Undo complete: restored to {} ({}).",
@@ -460,7 +474,7 @@ async fn dispatch_action(
                         Err(error) => app.input_error(error.to_string()),
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Rewind(target)) => {
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Rewind(target)) => {
                     match target {
                         Some(target) => app.push_notice(format!(
                             "Rewind preview: restore checkpoint '{target}'. This can discard newer changes. Confirm with /rewind {target} --confirm."
@@ -491,7 +505,7 @@ async fn dispatch_action(
                         },
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::RewindConfirm(target)) => {
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::RewindConfirm(target)) => {
                     match core.checkpoint_rewind(&target) {
                         Ok(info) => app.push_notice(format!(
                             "Rewind complete: restored to {} ({}).",
@@ -500,7 +514,7 @@ async fn dispatch_action(
                         Err(error) => app.input_error(error.to_string()),
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Unknown(command)) => {
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Unknown(command)) => {
                     let name = command.trim_start_matches('/');
                     if let Some(tui) =
                         app::tui_command_name(&format!("/{name}"), &core.command_names())
@@ -518,7 +532,7 @@ async fn dispatch_action(
                     }
                     let custom = core.command_names();
                     if custom.is_empty() {
-                        if app.apply_builtin_command(loom_core::BuiltinCommand::Unknown(command))
+                        if app.apply_builtin_command(nonius_core::BuiltinCommand::Unknown(command))
                             == AppAction::Quit
                         {
                             app.set_should_quit();
@@ -530,17 +544,17 @@ async fn dispatch_action(
                         ));
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Help) => {
-                    if app.apply_builtin_command(loom_core::BuiltinCommand::Help) == AppAction::Quit
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Help) => {
+                    if app.apply_builtin_command(nonius_core::BuiltinCommand::Help) == AppAction::Quit
                     {
                         app.set_should_quit();
                     }
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Clear) => {
-                    app.apply_builtin_command(loom_core::BuiltinCommand::Clear);
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Clear) => {
+                    app.apply_builtin_command(nonius_core::BuiltinCommand::Clear);
                 }
-                loom_core::InputCommand::Builtin(loom_core::BuiltinCommand::Exit) => {
-                    if app.apply_builtin_command(loom_core::BuiltinCommand::Exit) == AppAction::Quit
+                nonius_core::InputCommand::Builtin(nonius_core::BuiltinCommand::Exit) => {
+                    if app.apply_builtin_command(nonius_core::BuiltinCommand::Exit) == AppAction::Quit
                     {
                         app.set_should_quit();
                     }
@@ -641,7 +655,7 @@ async fn dispatch_action(
                     Ok(target) => {
                         let sender = provider_results.clone();
                         tokio::spawn(async move {
-                            let result = loom_core::provider_setup::discover_target_details(target)
+                            let result = nonius_core::provider_setup::discover_target_details(target)
                                 .await
                                 .map_err(|error| error.to_string());
                             let _ = sender.send(ProviderTaskResult { request_id, result });
@@ -658,7 +672,7 @@ async fn dispatch_action(
                         let request_id = app.provider_detection_started();
                         let sender = provider_results.clone();
                         tokio::spawn(async move {
-                            let result = loom_core::provider_setup::discover_target_details(target)
+                            let result = nonius_core::provider_setup::discover_target_details(target)
                                 .await
                                 .map_err(|error| error.to_string());
                             let _ = sender.send(ProviderTaskResult { request_id, result });
@@ -754,9 +768,9 @@ async fn dispatch_action(
 }
 
 async fn activate_session(
-    resumed: loom_core::ResumedCoreSession,
+    resumed: nonius_core::ResumedCoreSession,
     app: &mut App,
-    session: &mut loom_core::CoreSession,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
 ) {
     let _ = session.handle().submit(Op::Shutdown).await;
@@ -771,8 +785,8 @@ async fn run_tui_command(
     command: &str,
     input: &str,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
 ) -> Result<()> {
@@ -866,9 +880,9 @@ async fn run_tui_command(
         }
         "skills" | "tools" | "mcp" => {
             let kind = match command {
-                "skills" => loom_core::InvocableKind::Skill,
-                "tools" => loom_core::InvocableKind::Tool,
-                _ => loom_core::InvocableKind::Mcp,
+                "skills" => nonius_core::InvocableKind::Skill,
+                "tools" => nonius_core::InvocableKind::Tool,
+                _ => nonius_core::InvocableKind::Mcp,
             };
             let mut items: Vec<_> = core
                 .invocables()
@@ -1035,12 +1049,12 @@ async fn run_tui_command(
             };
             let raw_path = custom_path
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("loom-export-{short}.{ext}"));
+                .unwrap_or_else(|| format!("nonius-export-{short}.{ext}"));
             match ui::export::write_export(
                 Path::new(&raw_path),
                 core.workspace_root(),
                 format,
-                &format!("Loom Session {short}"),
+                &format!("Nonius Session {short}"),
                 &[],
                 &[],
             ) {
@@ -1065,9 +1079,9 @@ async fn run_tui_command(
 }
 
 async fn switch_model(
-    core: &mut loom_core::Core,
+    core: &mut nonius_core::Core,
     app: &mut App,
-    session: &mut loom_core::CoreSession,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
     model: &str,
 ) -> Result<()> {
@@ -1090,8 +1104,8 @@ async fn request_directory_change(
     path: &Path,
     workspace: bool,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
 ) {
     let candidate = core.workspace_root().join(path);
@@ -1130,8 +1144,8 @@ async fn finish_directory_change(
     target: PathBuf,
     remember: bool,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
 ) {
     if std::fs::canonicalize(&target).ok().as_deref() != Some(target.as_path()) || !target.is_dir()
@@ -1161,8 +1175,8 @@ async fn finish_directory_change(
 async fn switch_workspace(
     target: &Path,
     app: &mut App,
-    core: &mut loom_core::Core,
-    session: &mut loom_core::CoreSession,
+    core: &mut nonius_core::Core,
+    session: &mut nonius_core::CoreSession,
     events: &mut broadcast::Receiver<Event>,
 ) -> Result<()> {
     let model = session.model_id().to_owned();
@@ -1189,9 +1203,9 @@ async fn switch_workspace(
 async fn submit_task(
     task: String,
     display: String,
-    attachments: Vec<loom_protocol::attachment::Attachment>,
+    attachments: Vec<nonius_protocol::attachment::Attachment>,
     app: &mut App,
-    session: &loom_core::CoreSession,
+    session: &nonius_core::CoreSession,
 ) -> Result<()> {
     app.begin_turn(display);
     if let Err(error) = session
@@ -1218,18 +1232,18 @@ struct TerminalGuard {
 impl TerminalGuard {
     fn enter(bracketed_paste: bool) -> Result<Self> {
         enable_raw_mode()
-            .map_err(|error| LoomError::Internal(format!("failed to enable raw mode: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("failed to enable raw mode: {error}")))?;
         let mut stdout = io::stdout();
         if let Err(error) = execute!(stdout, EnterAlternateScreen) {
             let _ = disable_raw_mode();
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "failed to enter alternate screen: {error}"
             )));
         }
         if let Err(error) = execute!(stdout, EnableMouseCapture) {
             let _ = execute!(stdout, LeaveAlternateScreen);
             let _ = disable_raw_mode();
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "failed to enable mouse capture: {error}"
             )));
         }
@@ -1238,7 +1252,7 @@ impl TerminalGuard {
                 let _ = execute!(stdout, DisableMouseCapture);
                 let _ = execute!(stdout, LeaveAlternateScreen);
                 let _ = disable_raw_mode();
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "failed to enable bracketed paste: {error}"
                 )));
             }
@@ -1269,7 +1283,7 @@ impl TerminalGuard {
                 let _ = execute!(io::stdout(), DisableMouseCapture);
                 let _ = execute!(io::stdout(), LeaveAlternateScreen);
                 let _ = disable_raw_mode();
-                Err(LoomError::Internal(format!(
+                Err(NoniusError::Internal(format!(
                     "failed to initialize terminal: {error}"
                 )))
             }
@@ -1306,7 +1320,7 @@ impl TerminalGuard {
             .and(keyboard)
             .and(screen)
             .and(raw_mode)
-            .map_err(|error| LoomError::Internal(format!("failed to restore terminal: {error}")));
+            .map_err(|error| NoniusError::Internal(format!("failed to restore terminal: {error}")));
         if result.is_ok() {
             self.active = false;
         }

@@ -1,6 +1,6 @@
 //! Cost limit validation and decisions based on estimates.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CostLimit(f64);
@@ -8,7 +8,7 @@ pub struct CostLimit(f64);
 impl CostLimit {
     pub fn new(usd: f64) -> Result<Self> {
         if !usd.is_finite() || usd <= 0.0 {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "security.max_session_cost_usd must be finite and greater than zero".into(),
             ));
         }

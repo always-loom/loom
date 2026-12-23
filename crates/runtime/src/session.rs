@@ -5,8 +5,8 @@ use crate::{
     sink::EventSink,
 };
 use async_trait::async_trait;
-use loom_protocol::{
-    error::{LoomError, Result},
+use nonius_protocol::{
+    error::{NoniusError, Result},
     event::{Event, FinishReason},
     op::{Op, UserInput},
 };
@@ -26,7 +26,7 @@ pub trait TurnRunner: Send + Sync + 'static {
     /// direct invocations return an error.
     async fn run_tool(&self, ctx: TurnContext, name: String, arguments: String) -> Result<()> {
         let _ = (ctx, name, arguments);
-        Err(LoomError::Internal(
+        Err(NoniusError::Internal(
             "direct tool invocation is not supported".into(),
         ))
     }
@@ -66,7 +66,7 @@ impl SessionHandle {
         self.ops
             .send(op)
             .await
-            .map_err(|_| LoomError::Internal("session has stopped".into()))
+            .map_err(|_| NoniusError::Internal("session has stopped".into()))
     }
 
     /// Subscribe to events. Call before `submit` to avoid missing any events.
@@ -279,7 +279,7 @@ fn start_mcp<R: TurnRunner>(
     let task = tokio::spawn(async move {
         let ok = match runner.start_mcp(ctx).await {
             Ok(ok) => ok && !token.is_cancelled(),
-            Err(LoomError::Cancelled) => false,
+            Err(NoniusError::Cancelled) => false,
             Err(error) => {
                 events.emit(Event::Error {
                     message: error.to_string(),
@@ -316,7 +316,7 @@ fn start_compact<R: TurnRunner>(
     let task = tokio::spawn(async move {
         match runner.compact(ctx).await {
             Ok((before, after)) => events.emit(Event::Compacted { before, after }),
-            Err(LoomError::Cancelled) => {}
+            Err(NoniusError::Cancelled) => {}
             Err(error) => events.emit(Event::Error {
                 message: error.to_string(),
             }),
@@ -333,7 +333,7 @@ fn finish_reason(events: &EventSink, result: Result<()>, cancelled: bool) -> Fin
     }
     match result {
         Ok(()) => FinishReason::Completed,
-        Err(LoomError::Cancelled) => FinishReason::Interrupted,
+        Err(NoniusError::Cancelled) => FinishReason::Interrupted,
         Err(error) => {
             events.emit(Event::Error {
                 message: error.to_string(),
@@ -346,7 +346,7 @@ fn finish_reason(events: &EventSink, result: Result<()>, cancelled: bool) -> Fin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_protocol::op::Approval;
+    use nonius_protocol::op::Approval;
     use std::time::Duration;
 
     enum Mode {
@@ -373,7 +373,7 @@ mod tests {
                 }
                 Mode::WaitForCancel => {
                     ctx.cancel.cancelled().await;
-                    Err(LoomError::Cancelled)
+                    Err(NoniusError::Cancelled)
                 }
                 Mode::AskApproval => {
                     let d = ctx
@@ -398,7 +398,7 @@ mod tests {
                     });
                     Ok(())
                 }
-                Mode::Fail => Err(LoomError::Provider("broken".into())),
+                Mode::Fail => Err(NoniusError::Provider("broken".into())),
                 Mode::RunTool | Mode::StartMcp => Ok(()),
             }
         }

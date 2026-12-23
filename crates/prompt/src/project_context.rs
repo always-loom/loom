@@ -1,6 +1,6 @@
 //! Load project instructions from `AGENTS.md` at the workspace root.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs::{self, File},
     io::{ErrorKind, Read},
@@ -18,13 +18,13 @@ pub struct ProjectContext {
 impl ProjectContext {
     pub fn load(root: impl AsRef<Path>) -> Result<Self> {
         let root = fs::canonicalize(root.as_ref()).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not access project root {}: {error}",
                 root.as_ref().display()
             ))
         })?;
         if !root.is_dir() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "project root is not a directory: {}",
                 root.display()
             )));
@@ -40,19 +40,19 @@ impl ProjectContext {
                 });
             }
             Err(error) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "could not access {}: {error}",
                     agents_file.display()
                 )));
             }
         };
         if !canonical_agents_file.starts_with(&root) {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "the project AGENTS.md resolves outside the project root".into(),
             ));
         }
         if !canonical_agents_file.is_file() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "project AGENTS.md must be a regular file".into(),
             ));
         }
@@ -64,17 +64,17 @@ impl ProjectContext {
                     .read_to_end(&mut bytes)
             })
             .map_err(|error| {
-                LoomError::Config(format!("could not read {}: {error}", agents_file.display()))
+                NoniusError::Config(format!("could not read {}: {error}", agents_file.display()))
             })?;
         if bytes.len() as u64 > MAX_INSTRUCTIONS_BYTES {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "{} exceeds the {}-byte limit",
                 agents_file.display(),
                 MAX_INSTRUCTIONS_BYTES
             )));
         }
         let instructions = String::from_utf8(bytes).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "{} is not valid UTF-8 text: {error}",
                 agents_file.display()
             ))
@@ -108,7 +108,7 @@ mod tests {
     impl TestDir {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "loom-project-context-{}-{}",
+                "nonius-project-context-{}-{}",
                 std::process::id(),
                 NEXT_ID.fetch_add(1, Ordering::Relaxed)
             ));

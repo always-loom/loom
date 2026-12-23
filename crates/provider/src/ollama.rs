@@ -1,7 +1,7 @@
 //! Local and remote Ollama adapter using Chat Completions.
 use crate::openai::OpenAiProvider;
-use loom_config::ProviderConfig;
-use loom_protocol::Result;
+use nonius_config::ProviderConfig;
+use nonius_protocol::Result;
 
 const BASE_URL: &str = "http://localhost:11434/v1";
 

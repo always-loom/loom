@@ -10,7 +10,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use loom_protocol::{ChatRequest, ContentBlock, LoomError, Result, Role, StreamEvent, TokenUsage};
+use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Result, Role, StreamEvent, TokenUsage};
 use reqwest::Client;
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -171,7 +171,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
 
         if message.role == Role::Tool {
             if message.content.is_empty() {
-                return Err(LoomError::Provider(
+                return Err(NoniusError::Provider(
                     "OpenAI tool message must not be empty".into(),
                 ));
             }
@@ -187,7 +187,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                         "content": content,
                     })),
                     _ => {
-                        return Err(LoomError::Provider(
+                        return Err(NoniusError::Provider(
                             "OpenAI tool messages must contain a tool result".into(),
                         ));
                     }
@@ -212,13 +212,13 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                     }
                 })),
                 ContentBlock::Document { .. } => {
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "OpenAI-compatible providers do not accept inline documents; send extracted text instead".into(),
                     ));
                 }
                 ContentBlock::ToolUse { id, name, input } => {
                     if message.role != Role::Assistant {
-                        return Err(LoomError::Provider(
+                        return Err(NoniusError::Provider(
                             "OpenAI tool calls are only valid in assistant messages".into(),
                         ));
                     }
@@ -232,7 +232,7 @@ fn openai_messages(request: &ChatRequest) -> Result<Vec<Value>> {
                     }));
                 }
                 ContentBlock::ToolResult { .. } => {
-                    return Err(LoomError::Provider(
+                    return Err(NoniusError::Provider(
                         "OpenAI tool results must use the tool role".into(),
                     ));
                 }
@@ -300,14 +300,14 @@ pub(super) fn parse_event(event: SseEvent) -> Result<Vec<StreamEvent>> {
     }
 
     let payload: Value = serde_json::from_str(&event.data)
-        .map_err(|error| LoomError::Provider(format!("invalid OpenAI event: {error}")))?;
+        .map_err(|error| NoniusError::Provider(format!("invalid OpenAI event: {error}")))?;
     if let Some(error) = payload.get("error") {
         let message = error
             .get("message")
             .and_then(Value::as_str)
             .or_else(|| error.as_str())
             .unwrap_or("provider returned an error");
-        return Err(LoomError::Provider(message.to_owned()));
+        return Err(NoniusError::Provider(message.to_owned()));
     }
 
     let mut events = Vec::new();
@@ -380,7 +380,7 @@ fn content_text(content: &Value) -> Result<Option<String>> {
                 .collect::<String>();
             Ok((!text.is_empty()).then_some(text))
         }
-        _ => Err(LoomError::Provider(
+        _ => Err(NoniusError::Provider(
             "OpenAI content delta must be text or text parts".into(),
         )),
     }
@@ -398,16 +398,16 @@ fn read_required_u32(value: &Value, key: &str) -> Result<u32> {
     let number = value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or_else(|| LoomError::Provider(format!("invalid OpenAI event field '{key}'")))?;
+        .ok_or_else(|| NoniusError::Provider(format!("invalid OpenAI event field '{key}'")))?;
     u32::try_from(number)
-        .map_err(|_| LoomError::Provider(format!("OpenAI event field '{key}' is too large")))
+        .map_err(|_| NoniusError::Provider(format!("OpenAI event field '{key}' is too large")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sse::SseEvent;
-    use loom_protocol::{Message, ToolDefinition};
+    use nonius_protocol::{Message, ToolDefinition};
 
     fn event(data: &str) -> SseEvent {
         SseEvent {
@@ -544,7 +544,7 @@ mod tests {
         );
         assert!(matches!(
             parse_event(event(r#"{"error":{"message":"bad request"}}"#)),
-            Err(LoomError::Provider(message)) if message == "bad request"
+            Err(NoniusError::Provider(message)) if message == "bad request"
         ));
     }
 
@@ -615,7 +615,7 @@ mod tests {
         };
         assert!(matches!(
             request_body(&request, false),
-            Err(LoomError::Provider(_))
+            Err(NoniusError::Provider(_))
         ));
     }
 }

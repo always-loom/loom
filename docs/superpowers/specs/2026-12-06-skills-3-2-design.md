@@ -3,7 +3,7 @@
 Tanggal: 6 Desember 2026
 Status: selesai (6 Des 2026); hasil dan batasan ada di `docs/STATUS.md`.
 Roadmap: Fase 3 (sub-iterasi 3.2)
-Prasyarat: 3.1a–3.1c selesai; crate `loom-skills` diimplementasikan.
+Prasyarat: 3.1a–3.1c selesai; crate `nonius-skills` diimplementasikan.
 
 ## Tujuan
 
@@ -12,8 +12,8 @@ Memungkinkan pengguna dan pemilik proyek memberi instruksi tambahan kepada agent
 
 - Indeks skill dimuat saat sesi dibuat: hanya `name` dan `description` masuk prompt awal.
 - Isi skill dimuat hanya saat relevan, lewat tool `skill` yang dipanggil model atau lewat
-  `loom skills load <name>` untuk pemeriksaan manual.
-- Dua lokasi: global `~/.loom/skills/<nama>/SKILL.md` dan proyek `<workspace>/.loom/skills/<nama>/SKILL.md`.
+  `nonius skills load <name>` untuk pemeriksaan manual.
+- Dua lokasi: global `~/.nonius/skills/<nama>/SKILL.md` dan proyek `<workspace>/.nonius/skills/<nama>/SKILL.md`.
   Skill proyek menimpa skill global dengan nama sama.
 
 ## Format
@@ -44,8 +44,8 @@ Instruksi lengkap skill...
   dianggap kosong; root yang ada tapi bukan direktori atau tidak bisa dibaca adalah error.
 - Nama skill unik; jika duplikat, root yang lebih akhir menang (proyek setelah global).
 - Skill invalid: diabaikan untuk pemakaian, ditambahkan sebagai warning; satu skill rusak tidak
-  menggagalkan sesi. Warning ditampilkan oleh `loom skills list`.
-- Skill dengan `disable-model-invocation: true` tetap terlihat di `loom skills list` tapi tidak
+  menggagalkan sesi. Warning ditampilkan oleh `nonius skills list`.
+- Skill dengan `disable-model-invocation: true` tetap terlihat di `nonius skills list` tapi tidak
   masuk indeks model/prompt dan tidak bisa dimuat lewat tool `skill`.
 - `SkillIndex::load_content(name)` membaca ulang file, memvalidasi frontmatter, dan menolak bila
   nama file sudah tidak sama dengan entri (skill diedit nama-nya). Isi dikembalikan apa adanya
@@ -69,11 +69,11 @@ Instruksi lengkap skill...
 - `crates/core`: `CoreBuilder::skills_index()` memuat global + proyek; `Core` menyimpan indeks dan
   mendaftarkan `SkillTool`; `AgentRunner` menerima indeks untuk prompt. Mode Plan tidak punya tool,
   jadi skill tidak dimuat otomatis di mode itu.
-- `frontends/cli`: `loom skills list` dan `loom skills load <name>` untuk inspeksi tanpa agent.
+- `frontends/cli`: `nonius skills list` dan `nonius skills load <name>` untuk inspeksi tanpa agent.
 
 ## Keamanan dan batasan
 
-- Skill adalah instruksi dari filesystem, bukan kode yang dieksekusi oleh Loom. Skill proyek bisa
+- Skill adalah instruksi dari filesystem, bukan kode yang dieksekusi oleh Nonius. Skill proyek bisa
   berasal dari repo pihak ketiga; pengguna tetap perlu meninjau isinya. Tidak ada install jarak jauh
   di 3.2 (itu 3.5).
 - Isi skill tidak disisipi ke tool call lain secara otomatis; hanya dikembalikan saat model meminta
@@ -92,7 +92,7 @@ Instruksi lengkap skill...
 4. Tool `skill`: definisi, memuat skill valid, argumen salah, nama unknown, skill nonaktif.
 5. Prompt: bagian Skills muncul bila ada skill aktif, tidak muncul bila kosong/only disabled.
 6. Core: `CoreBuilder::skills_index()` menggabungkan global dan proyek.
-7. CLI: parsing `loom skills list|load` dan render daftar/muat.
+7. CLI: parsing `nonius skills list|load` dan render daftar/muat.
 
 ## Batasan 3.2
 

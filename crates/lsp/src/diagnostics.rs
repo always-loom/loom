@@ -13,10 +13,10 @@ use crate::{
     servers::for_file,
 };
 use async_trait::async_trait;
-use loom_permission::PermissionRequest;
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxLaunch;
-use loom_tools::{resolve_workspace_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput};
+use nonius_permission::PermissionRequest;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxLaunch;
+use nonius_tools::{resolve_workspace_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -69,7 +69,7 @@ impl Tool for LspDiagnosticsTool {
             &args,
         )?;
         let result = tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = query_sandboxed(context.workspace_root(), &path, &server, Query::Diagnostics, launch) => result?,
         };
         let mut text =
@@ -87,8 +87,8 @@ impl Tool for LspDiagnosticsTool {
     }
 }
 
-fn tool_error(message: &str) -> LoomError {
-    LoomError::Tool {
+fn tool_error(message: &str) -> NoniusError {
+    NoniusError::Tool {
         name: NAME.into(),
         message: message.into(),
     }

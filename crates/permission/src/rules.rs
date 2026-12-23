@@ -1,8 +1,8 @@
 //! Policy evaluation, one-time approval, and session-wide approval.
 
-use loom_platform::os::Os;
-use loom_protocol::{op::Approval, LoomError, Result};
-use loom_sandbox::{CommandDecision, ExecPolicy, SandboxPolicy};
+use nonius_platform::os::Os;
+use nonius_protocol::{op::Approval, NoniusError, Result};
+use nonius_sandbox::{CommandDecision, ExecPolicy, SandboxPolicy};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -223,7 +223,7 @@ impl PermissionManager {
             }
             _ => "hunk approval is only valid for file changes".into(),
         };
-        Err(LoomError::Tool {
+        Err(NoniusError::Tool {
             name: request.tool.clone(),
             message: format!("access denied: {reason}"),
         })
@@ -232,11 +232,11 @@ impl PermissionManager {
     pub fn authorize(&self, request: &PermissionRequest) -> Result<()> {
         match self.check(request) {
             PermissionOutcome::Allowed => Ok(()),
-            PermissionOutcome::RequiresApproval(reason) => Err(LoomError::Tool {
+            PermissionOutcome::RequiresApproval(reason) => Err(NoniusError::Tool {
                 name: request.tool.clone(),
                 message: format!("approval required: {reason}"),
             }),
-            PermissionOutcome::Denied(reason) => Err(LoomError::Tool {
+            PermissionOutcome::Denied(reason) => Err(NoniusError::Tool {
                 name: request.tool.clone(),
                 message: format!("access denied: {reason}"),
             }),
@@ -313,7 +313,7 @@ impl PermissionManager {
 
     fn within_workspace(&self, candidate: &Path) -> bool {
         if self.os == Os::Windows {
-            return loom_sandbox::windows::path_is_within(&self.workspace, candidate);
+            return nonius_sandbox::windows::path_is_within(&self.workspace, candidate);
         }
         let (Some(workspace), Some(candidate)) = (
             canonical_or_normalized(&self.workspace),
@@ -634,7 +634,7 @@ mod tests {
         #[cfg(unix)]
         {
             let base = std::env::temp_dir().join(format!(
-                "loom-perm-test-{}",
+                "nonius-perm-test-{}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()

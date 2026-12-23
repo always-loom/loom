@@ -6,7 +6,7 @@ pub mod office;
 pub mod path_resolver;
 pub mod pdf;
 
-use loom_protocol::attachment::Attachment;
+use nonius_protocol::attachment::Attachment;
 use std::path::PathBuf;
 
 use thiserror::Error;
@@ -138,7 +138,7 @@ pub fn prepare_verified_file_from_handle(
 }
 
 fn redact_prepared_secrets(prepared: PreparedAttachment) -> Result<PreparedAttachment> {
-    let scanner = loom_security::secrets::SecretScanner::new()
+    let scanner = nonius_security::secrets::SecretScanner::new()
         .map_err(|error| AttachmentError::Invalid(format!("secret scanner failed: {error}")))?;
     Ok(match prepared {
         PreparedAttachment::Pdf {
@@ -303,7 +303,7 @@ mod tests {
     fn preserves_custom_extension_as_a_file_reference() {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "loom-custom-attachment-{}-{id}",
+            "nonius-custom-attachment-{}-{id}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -325,7 +325,7 @@ mod tests {
     fn explicit_file_preparation_accepts_selected_files_outside_workspace() {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "loom-explicit-attachment-{}-{id}",
+            "nonius-explicit-attachment-{}-{id}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();

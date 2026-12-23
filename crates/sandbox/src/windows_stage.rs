@@ -43,7 +43,7 @@ impl StagedWorkspace {
             .truncate(false)
             .read(true)
             .write(true)
-            .open(std::env::temp_dir().join(format!("loom-appcontainer-{workspace_id}.lock")))?;
+            .open(std::env::temp_dir().join(format!("nonius-appcontainer-{workspace_id}.lock")))?;
         lock.lock()?;
         for root in [stage, destination] {
             let metadata = fs::symlink_metadata(root)?;

@@ -1,9 +1,9 @@
 //! Usage tracking and cost estimation based on model catalog prices.
 
 use crate::store::{timestamp_now, Result, SessionError, SessionStore, UsageRecord};
-use loom_models::Catalog;
-use loom_protocol::TokenUsage;
-use loom_security::budget::CostLimit;
+use nonius_models::Catalog;
+use nonius_protocol::TokenUsage;
+use nonius_security::budget::CostLimit;
 use rusqlite::{params, OptionalExtension, Row, TransactionBehavior};
 
 use std::collections::BTreeMap;
@@ -305,7 +305,7 @@ fn usage_from_row(row: &Row<'_>) -> rusqlite::Result<UsageRecord> {
 mod tests {
     use super::*;
     use crate::store::NewSession;
-    use loom_models::ModelInfo;
+    use nonius_models::ModelInfo;
 
     fn setup_store() -> SessionStore {
         let mut store = SessionStore::in_memory().unwrap();

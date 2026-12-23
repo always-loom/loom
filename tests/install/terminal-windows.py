@@ -27,7 +27,7 @@ def read_terminal(process, output):
 
 def test(shell):
     root = Path(__file__).resolve().parents[2]
-    with tempfile.TemporaryDirectory(prefix="loom-conpty-") as work:
+    with tempfile.TemporaryDirectory(prefix="nonius-conpty-") as work:
         release = Path(work) / "release"
         release.mkdir()
         target = "x86_64-pc-windows-msvc"
@@ -35,9 +35,9 @@ def test(shell):
             target = "aarch64-pc-windows-msvc"
         fixture(release, target, "9.1.2", "good")
         env = os.environ.copy()
-        for name in ("CI", "LOOM_NONINTERACTIVE", "LOOM_SKIP_SETUP", "LOOM_NO_MODIFY_PATH", "LOOM_INSTALL_DIR", "LC_ALL"):
+        for name in ("CI", "NONIUS_NONINTERACTIVE", "NONIUS_SKIP_SETUP", "NONIUS_NO_MODIFY_PATH", "NONIUS_INSTALL_DIR", "LC_ALL"):
             env.pop(name, None)
-        env.update(LOOM_HOME=str(Path(work) / "data"), LOOM_RELEASE_DIR=str(release),
+        env.update(NONIUS_HOME=str(Path(work) / "data"), NONIUS_RELEASE_DIR=str(release),
                    LANG="en_US.UTF-8", TERM="xterm", NO_COLOR="1")
         child = PtyProcess.spawn([shell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "ByPass",
                                   "-File", str(root / "install.ps1")], env=env)
@@ -66,8 +66,8 @@ def test(shell):
             wait_for("Run the setup wizard")
             child.write("n\r")
             wait_for("+-+-+")
-            version = subprocess.check_output([str(destination / "loom.exe"), "--version"], text=True)
-            assert version.strip() == "loom 9.1.2", version
+            version = subprocess.check_output([str(destination / "nonius.exe"), "--version"], text=True)
+            assert version.strip() == "nonius 9.1.2", version
         finally:
             child.close()
 

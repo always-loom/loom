@@ -2,8 +2,8 @@
 
 use crate::{retry::is_retryable, router::ModelRoute, LlmProvider, ProviderStream};
 use futures_util::{stream, StreamExt};
-use loom_models::estimate_prompt_tokens;
-use loom_protocol::{ChatRequest, ContentBlock, LoomError, Result};
+use nonius_models::estimate_prompt_tokens;
+use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Result};
 use std::{fmt, future::Future, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
@@ -123,7 +123,7 @@ impl FallbackChain {
             );
             let mut candidate = checked_request(&sanitize, candidate, cancel).await?;
             if candidate.model != route.model.id {
-                return Err(LoomError::Config(
+                return Err(NoniusError::Config(
                     "security guard changed the fallback model ID".into(),
                 ));
             }
@@ -158,7 +158,7 @@ impl FallbackChain {
             }
         }
         if cancel.is_cancelled() {
-            Err(LoomError::Cancelled)
+            Err(NoniusError::Cancelled)
         } else {
             Err(error)
         }
@@ -194,11 +194,11 @@ where
 {
     let request = tokio::select! {
         biased;
-        _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+        _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
         result = sanitize(request) => result?,
     };
     if request.model.trim().is_empty() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "security guard returned an empty model ID".into(),
         ));
     }
@@ -212,7 +212,7 @@ async fn open(
 ) -> Result<ProviderStream> {
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(LoomError::Cancelled),
+        _ = cancel.cancelled() => Err(NoniusError::Cancelled),
         result = provider.stream(request, cancel.clone()) => result,
     }
 }
@@ -225,12 +225,12 @@ async fn open_and_confirm(
     let mut stream = open(provider, request, cancel).await?;
     let first = tokio::select! {
         biased;
-        _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+        _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
         item = stream.next() => item,
     };
     // Usage also locks the route so the cost estimate stays associated with the correct model.
     let first = first
-        .ok_or_else(|| LoomError::Network("provider stream ended before any event".into()))??;
+        .ok_or_else(|| NoniusError::Network("provider stream ended before any event".into()))??;
     Ok(Box::pin(stream::iter([Ok(first)]).chain(stream)))
 }
 
@@ -239,8 +239,8 @@ mod tests {
     use super::*;
     use crate::{mock::MockProvider, ProviderCapabilities};
     use async_trait::async_trait;
-    use loom_models::ModelInfo;
-    use loom_protocol::{Message, Role, StreamEvent, TokenUsage};
+    use nonius_models::ModelInfo;
+    use nonius_protocol::{Message, Role, StreamEvent, TokenUsage};
     use std::{future, sync::Mutex, time::Duration};
 
     struct RecordingProvider {
@@ -283,8 +283,8 @@ mod tests {
         ModelRoute { model, provider }
     }
 
-    fn transient() -> LoomError {
-        LoomError::Http {
+    fn transient() -> NoniusError {
+        NoniusError::Http {
             status: 503,
             message: "unavailable".into(),
             retry_after_secs: None,
@@ -392,7 +392,7 @@ mod tests {
     #[tokio::test]
     async fn stops_on_non_retryable_errors_and_guard_denials() {
         let primary = MockProvider::new();
-        let auth_error = LoomError::Http {
+        let auth_error = NoniusError::Http {
             status: 401,
             message: "unauthorized".into(),
             retry_after_secs: None,
@@ -419,7 +419,7 @@ mod tests {
                 &cancel,
                 |request| {
                     future::ready(if request.model == "backup" {
-                        Err(LoomError::Provider("policy denied destination".into()))
+                        Err(NoniusError::Provider("policy denied destination".into()))
                     } else {
                         Ok(request)
                     })
@@ -427,7 +427,7 @@ mod tests {
             )
             .await;
         assert!(
-            matches!(result, Err(LoomError::Provider(message)) if message == "policy denied destination")
+            matches!(result, Err(NoniusError::Provider(message)) if message == "policy denied destination")
         );
         assert!(backup.attempts.lock().unwrap().is_empty());
     }
@@ -446,7 +446,7 @@ mod tests {
 
         async fn stream(&self, _: ChatRequest, _: CancellationToken) -> Result<ProviderStream> {
             Ok(Box::pin(stream::iter(self.0.clone().map(Ok)).chain(
-                stream::iter([Err(LoomError::Network("disconnected".into()))]),
+                stream::iter([Err(NoniusError::Network("disconnected".into()))]),
             )))
         }
     }
@@ -503,7 +503,7 @@ mod tests {
             assert_eq!(started.stream.next().await, Some(Ok(event)));
             assert!(matches!(
                 started.stream.next().await,
-                Some(Err(LoomError::Network(_)))
+                Some(Err(NoniusError::Network(_)))
             ));
         }
         assert!(backup.attempts.lock().unwrap().is_empty());
@@ -549,7 +549,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(matches!(result, Err(LoomError::Cancelled)));
+        assert!(matches!(result, Err(NoniusError::Cancelled)));
         assert!(backup.attempts.lock().unwrap().is_empty());
     }
 }

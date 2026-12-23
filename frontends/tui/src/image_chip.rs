@@ -1,6 +1,6 @@
 //! Human-readable attachment labels for the input area and transcript.
 
-use loom_protocol::attachment::Attachment;
+use nonius_protocol::attachment::Attachment;
 
 pub fn label(index: usize, attachment: &Attachment) -> String {
     let kind = match attachment {

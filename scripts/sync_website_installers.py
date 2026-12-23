@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy Loom installer bytes to a website checkout and update download metadata."""
+"""Copy Nonius installer bytes to a website checkout and update download metadata."""
 import argparse
 import hashlib
 import json
@@ -46,7 +46,7 @@ def main():
         if not (options.website / "next.config.ts").is_file():
             raise SystemExit("Next.js checkout must contain next.config.ts.")
         directory = options.website / "public"
-        metadata = options.website / "src" / "lib" / "loom-installers.json"
+        metadata = options.website / "src" / "lib" / "nonius-installers.json"
     directory.mkdir(parents=True, exist_ok=True)
     for name, content in data.items():
         path = directory / name

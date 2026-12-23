@@ -1,5 +1,5 @@
 [package]
-name = "loom-models"
+name = "nonius-models"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,5 +9,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-config = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-config = { workspace = true }

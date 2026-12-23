@@ -7,7 +7,7 @@ use std::{
 };
 
 use flate2::read::GzDecoder;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 
 /// Install an npm package as a plugin, copy its bundle into `dest`, and
 /// return the SHA-256 hex digest of the downloaded tarball.
@@ -20,13 +20,13 @@ pub fn install(package: &str, dest: &Path) -> Result<String> {
         eprintln!("warning: installing unpinned npm package '{spec}'");
     }
     if dest.exists() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "destination already exists: {}",
             dest.display()
         )));
     }
     let staging = tempfile::tempdir().map_err(|error| {
-        LoomError::Config(format!("could not create npm staging directory: {error}"))
+        NoniusError::Config(format!("could not create npm staging directory: {error}"))
     })?;
     let work = staging.path();
 
@@ -37,24 +37,24 @@ pub fn install(package: &str, dest: &Path) -> Result<String> {
         .arg(spec)
         .output()
         .map_err(|source| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "npm is not available; install Node.js/npm first: {source}"
             ))
         })?;
     if !packed.status.success() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "npm pack failed: {}",
             String::from_utf8_lossy(&packed.stderr).trim()
         )));
     }
     let tarball = find_tarball(work)?;
     let tarball_bytes = std::fs::read(&tarball).map_err(|source| {
-        LoomError::Config(format!("could not read npm tarball: {source}"))
+        NoniusError::Config(format!("could not read npm tarball: {source}"))
     })?;
     let integrity = sha256_hex(&tarball_bytes);
     let extracted = work.join("extracted");
     std::fs::create_dir_all(&extracted).map_err(|source| {
-        LoomError::Config(format!("could not create extraction directory: {source}"))
+        NoniusError::Config(format!("could not create extraction directory: {source}"))
     })?;
     unpack_tarball(&tarball, &extracted)?;
     let source = find_plugin_root(&extracted)?;
@@ -71,7 +71,7 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
     {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "invalid npm package specifier: {package}"
         )));
     }
@@ -87,13 +87,13 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
         }
     };
     if name.is_empty() || name.starts_with('-') || name.ends_with('/') {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "invalid npm package name in '{package}'"
         )));
     }
     if name.starts_with('@') {
         let Some((scope, pkg)) = name[1..].split_once('/') else {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "invalid scoped npm package name in '{package}'"
             )));
         };
@@ -103,12 +103,12 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
             || matches!(scope, "." | "..")
             || matches!(pkg, "." | "..")
         {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "invalid scoped npm package name in '{package}'"
             )));
         }
     } else if name.contains('/') {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "invalid path separator in npm package name '{package}'"
         )));
     }
@@ -117,7 +117,7 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
             || version.starts_with('-')
             || version.contains('/')
         {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "invalid npm package version in '{package}'"
             )));
         }
@@ -149,7 +149,7 @@ fn is_exact_semver(version: &str) -> bool {
         .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// FIPS 180-4 SHA-256 hex digest (avoids adding a new crate dependency to `loom-installer`).
+/// FIPS 180-4 SHA-256 hex digest (avoids adding a new crate dependency to `nonius-installer`).
 fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -227,7 +227,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn find_tarball(dir: &Path) -> Result<PathBuf> {
     std::fs::read_dir(dir)
-        .map_err(|source| LoomError::Config(format!("could not read {}: {source}", dir.display())))?
+        .map_err(|source| NoniusError::Config(format!("could not read {}: {source}", dir.display())))?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .find(|path| {
@@ -235,30 +235,30 @@ fn find_tarball(dir: &Path) -> Result<PathBuf> {
                 .map(|extension| extension == "tgz" || extension == "tar.gz")
                 .unwrap_or(false)
         })
-        .ok_or_else(|| LoomError::Config("npm pack did not produce a tarball".into()))
+        .ok_or_else(|| NoniusError::Config("npm pack did not produce a tarball".into()))
 }
 
 fn unpack_tarball(archive_path: &Path, destination: &Path) -> Result<()> {
     let file = File::open(archive_path)
-        .map_err(|source| LoomError::Config(format!("could not read npm tarball: {source}")))?;
+        .map_err(|source| NoniusError::Config(format!("could not read npm tarball: {source}")))?;
     let decoder = GzDecoder::new(file);
     tar::Archive::new(decoder)
         .unpack(destination)
-        .map_err(|source| LoomError::Config(format!("could not extract npm tarball: {source}")))
+        .map_err(|source| NoniusError::Config(format!("could not extract npm tarball: {source}")))
 }
 
 fn find_plugin_root(root: &Path) -> Result<PathBuf> {
     let direct = root.to_path_buf();
-    if direct.join("plugin.json").is_file() || direct.join(".loom-plugin/plugin.json").is_file() {
+    if direct.join("plugin.json").is_file() || direct.join(".nonius-plugin/plugin.json").is_file() {
         return Ok(direct);
     }
     let mut stack = vec![root.to_path_buf()];
     while let Some(directory) = stack.pop() {
         for entry in std::fs::read_dir(&directory).map_err(|source| {
-            LoomError::Config(format!("could not read {}: {source}", directory.display()))
+            NoniusError::Config(format!("could not read {}: {source}", directory.display()))
         })? {
             let entry = entry.map_err(|source| {
-                LoomError::Config(format!("could not read plugin entry: {source}"))
+                NoniusError::Config(format!("could not read plugin entry: {source}"))
             })?;
             let path = entry.path();
             let meta = match std::fs::symlink_metadata(&path) {
@@ -267,7 +267,7 @@ fn find_plugin_root(root: &Path) -> Result<PathBuf> {
             };
             if !meta.file_type().is_symlink() && meta.file_type().is_dir() {
                 if path.join("plugin.json").is_file()
-                    || path.join(".loom-plugin/plugin.json").is_file()
+                    || path.join(".nonius-plugin/plugin.json").is_file()
                 {
                     return Ok(path);
                 }
@@ -275,7 +275,7 @@ fn find_plugin_root(root: &Path) -> Result<PathBuf> {
             }
         }
     }
-    Err(LoomError::Config(format!(
+    Err(NoniusError::Config(format!(
         "npm package does not contain a plugin manifest: {}",
         root.display()
     )))
@@ -283,22 +283,22 @@ fn find_plugin_root(root: &Path) -> Result<PathBuf> {
 
 fn copy_dir(source: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest).map_err(|error| {
-        LoomError::Config(format!("could not create {}: {error}", dest.display()))
+        NoniusError::Config(format!("could not create {}: {error}", dest.display()))
     })?;
     for entry in std::fs::read_dir(source).map_err(|error| {
-        LoomError::Config(format!("could not read {}: {error}", source.display()))
+        NoniusError::Config(format!("could not read {}: {error}", source.display()))
     })? {
         let entry =
-            entry.map_err(|error| LoomError::Config(format!("could not read entry: {error}")))?;
+            entry.map_err(|error| NoniusError::Config(format!("could not read entry: {error}")))?;
         let target = dest.join(entry.file_name());
         let file_type = entry
             .file_type()
-            .map_err(|error| LoomError::Config(format!("could not stat entry: {error}")))?;
+            .map_err(|error| NoniusError::Config(format!("could not stat entry: {error}")))?;
         if file_type.is_dir() {
             copy_dir(&entry.path(), &target)?;
         } else if file_type.is_file() {
             std::fs::copy(entry.path(), &target).map_err(|error| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "could not copy {}: {error}",
                     entry.path().display()
                 ))

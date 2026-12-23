@@ -1,8 +1,8 @@
-//! Compat aliases for Hermes tool names backed by Loom-native tools.
+//! Compat aliases for Hermes tool names backed by Nonius-native tools.
 
 use crate::{registry::ToolRegistry, Tool, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -10,58 +10,58 @@ const ALIASES: &[(&str, &str, &str)] = &[
     (
         "read_file",
         "read",
-        "Read a file using Loom's guarded reader. External files require approval.",
+        "Read a file using Nonius's guarded reader. External files require approval.",
     ),
     (
         "write_file",
         "write",
-        "Write a workspace file using Loom's approval flow.",
+        "Write a workspace file using Nonius's approval flow.",
     ),
     (
         "patch",
         "apply_patch",
-        "Patch workspace files using Loom's approval flow.",
+        "Patch workspace files using Nonius's approval flow.",
     ),
     (
         "search_files",
         "grep",
-        "Search workspace files with Loom's bounded search tool.",
+        "Search workspace files with Nonius's bounded search tool.",
     ),
     (
         "execute_code",
         "shell",
-        "Run a command through Loom's permission and sandbox checks.",
+        "Run a command through Nonius's permission and sandbox checks.",
     ),
     (
         "terminal",
         "shell",
-        "Run a command through Loom's permission and sandbox checks.",
+        "Run a command through Nonius's permission and sandbox checks.",
     ),
     (
         "process_manage",
         "terminal_session",
-        "Manage sessions created by terminal_session through Loom's approval and sandbox checks.",
+        "Manage sessions created by terminal_session through Nonius's approval and sandbox checks.",
     ),
     (
         "clarify",
         "ask_question",
-        "Ask the user through Loom's interactive question picker.",
+        "Ask the user through Nonius's interactive question picker.",
     ),
     (
         "skills_list",
         "skill",
-        "Discover and load skills through Loom's skill tool.",
+        "Discover and load skills through Nonius's skill tool.",
     ),
     (
         "skill_view",
         "skill",
-        "Discover and load skills through Loom's skill tool.",
+        "Discover and load skills through Nonius's skill tool.",
     ),
     ("todo_list", "todo", "Manage the current turn's todo list."),
     (
         "web_extract",
         "web_fetch",
-        "Fetch a web page through Loom's SSRF-checked web tool.",
+        "Fetch a web page through Nonius's SSRF-checked web tool.",
     ),
 ];
 
@@ -106,7 +106,7 @@ impl Tool for AliasTool {
             .execute(arguments, context)
             .await
             .map_err(|error| match error {
-                LoomError::Tool { message, .. } => LoomError::Tool {
+                NoniusError::Tool { message, .. } => NoniusError::Tool {
                     name: self.name.into(),
                     message,
                 },
@@ -116,7 +116,7 @@ impl Tool for AliasTool {
 }
 
 fn normalize_process_manage_arguments(mut arguments: Value) -> Result<Value> {
-    let object = arguments.as_object_mut().ok_or_else(|| LoomError::Tool {
+    let object = arguments.as_object_mut().ok_or_else(|| NoniusError::Tool {
         name: "process_manage".into(),
         message: "arguments must be an object".into(),
     })?;
@@ -124,25 +124,25 @@ fn normalize_process_manage_arguments(mut arguments: Value) -> Result<Value> {
         .get("action")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| LoomError::Tool {
+        .ok_or_else(|| NoniusError::Tool {
             name: "process_manage".into(),
             message: "action must be a string".into(),
         })?;
     match action.as_str() {
         "poll" | "log" => {
-            *object.get_mut("action").ok_or_else(|| LoomError::Tool {
+            *object.get_mut("action").ok_or_else(|| NoniusError::Tool {
                 name: "process_manage".into(),
                 message: "action is required".into(),
             })? = Value::String("read".into())
         }
         "kill" => {
-            *object.get_mut("action").ok_or_else(|| LoomError::Tool {
+            *object.get_mut("action").ok_or_else(|| NoniusError::Tool {
                 name: "process_manage".into(),
                 message: "action is required".into(),
             })? = Value::String("stop".into())
         }
         "write" => {
-            let data = object.remove("data").ok_or_else(|| LoomError::Tool {
+            let data = object.remove("data").ok_or_else(|| NoniusError::Tool {
                 name: "process_manage".into(),
                 message: "write requires data".into(),
             })?;
@@ -150,7 +150,7 @@ fn normalize_process_manage_arguments(mut arguments: Value) -> Result<Value> {
         }
         "list" | "wait" => {}
         _ => {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "process_manage".into(),
                 message: "action must be list, poll, log, wait, kill, or write".into(),
             });
@@ -159,7 +159,7 @@ fn normalize_process_manage_arguments(mut arguments: Value) -> Result<Value> {
     Ok(arguments)
 }
 
-/// Register supported Hermes names where Loom already has a native equivalent.
+/// Register supported Hermes names where Nonius already has a native equivalent.
 pub fn register_available(registry: &mut ToolRegistry) -> Result<Vec<String>> {
     let mut registered = Vec::new();
     for (name, target, description) in ALIASES {

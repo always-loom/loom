@@ -1,59 +1,68 @@
+# Optional model tuning (defaults shown):
 # context_window = 128000
 # max_output = 8192
 # supports_images = false
 # supports_pdf = false
 # supports_tools = true
 # fallback_models = []
-# Cost per million tokens. Set model pricing to track usage costs.
+#
+# Cost per million tokens (optional, used for session usage tracking):
 # input_usd_per_mtok = 0.0
 # output_usd_per_mtok = 0.0
 # cache_read_usd_per_mtok = 0.0
 # cache_write_usd_per_mtok = 0.0
 
-# Add provider and model entries for other options (or use `/model` in the TUI).
+# Add more providers and models below (or run `nonius setup` / `/model` in the TUI).
+# See config.example.toml for the full annotated configuration reference.
+#
 # [providers.custom]
+# protocol = "openai"
 # base_url = "https://api.example.com/v1"
 # api_key_env = "CUSTOM_API_KEY"
+# api_key_keyring = false
+# prompt_cache = false
+#
 # [models."other-model"]
 # provider = "custom"
-
+# fallback_models = []
+#
 # [profiles.work]
+# provider = "custom"
 # model = "other-model"
-# provider = "openai-compatible"
-
-# [tui]
-# submit_key = "enter"
-# paste_burst = "auto"
-# osc52 = "auto"
+#
+# [tui] # Keybindings live in ~/.nonius/keybindings.toml
+# submit_key = "enter"          # "enter" | "ctrl+enter" | "alt+enter" | "ctrl+shift+enter"
+# paste_burst = "auto"          # "auto" | "off"
+# osc52 = "auto"                # "auto" | "always" | "never"
 # copy_on_select = true
-
+#
 # [sandbox]
-# policy = "workspace-write"
-
+# policy = "workspace-write"    # "read-only" | "workspace-write" | "full"
+#
 # [security]
 # audit_log = true
 # max_session_cost_usd = 5.0
-
-# Choose one transport for each MCP server.
+#
+# Choose exactly one transport (`command` or `url`) per MCP server.
 # [mcp.servers.local]
 # enabled = true
-# command = "./tools/my-mcp-server"
-# args = []
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
 # cwd = "."
 # env = { LOG_LEVEL = "warn" }
-
+#
 # [mcp.servers.remote]
 # enabled = true
 # url = "https://mcp.example.com/mcp"
 # headers = { "X-Tenant" = "example" }
 # bearer_token_env = "EXAMPLE_MCP_TOKEN"
-
+#
 # [[tools]]
 # name = "preview"
-# description = "Tampilkan pratinjau"
+# description = "Run a local preview command"
 # command = "./scripts/preview"
 # input_schema = '{"type":"object","properties":{}}'
-
+#
 # [[hooks]]
 # event = "after_tool"
 # match = "write|edit"

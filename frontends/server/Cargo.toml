@@ -1,5 +1,5 @@
 [package]
-name = "loom-server"
+name = "nonius-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-core = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
+nonius-core = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
 axum = { version = "0.8", features = ["ws"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -21,7 +21,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 futures-util = { workspace = true }
-loom-config = { workspace = true }
-loom-provider = { workspace = true }
-loom-session = { workspace = true }
+nonius-config = { workspace = true }
+nonius-provider = { workspace = true }
+nonius-session = { workspace = true }
 tokio-tungstenite = "0.29"

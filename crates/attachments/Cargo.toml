@@ -1,5 +1,5 @@
 [package]
-name = "loom-attachments"
+name = "nonius-attachments"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-security = { workspace = true }
-loom-workspace = { workspace = true }
-loom-platform = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-security = { workspace = true }
+nonius-workspace = { workspace = true }
+nonius-platform = { workspace = true }
 calamine = { workspace = true }
 csv = { workspace = true }
 image = { workspace = true }

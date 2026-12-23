@@ -14,14 +14,49 @@ use crate::{
     paths::ConfigPaths,
     profile::ProfileConfig,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::Path,
 };
+
+/// Richly documented default configuration template shipped with Nonius.
+pub const DEFAULT_CONFIG_TEMPLATE: &str = include_str!("../../../config.example.toml");
+
+/// Ensure `path` exists by writing [`DEFAULT_CONFIG_TEMPLATE`] if missing.
+///
+/// Creates missing parent directories automatically. Uses `create_new(true)` so
+/// an existing file is never overwritten or modified. Returns `Ok(true)` when
+/// the file was created, or `Ok(false)` when it already existed.
+pub fn ensure_default_global_config(path: &Path) -> std::io::Result<bool> {
+    if path.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            if let Err(error) = file.write_all(DEFAULT_CONFIG_TEMPLATE.as_bytes()) {
+                drop(file);
+                let _ = fs::remove_file(path);
+                return Err(error);
+            }
+            Ok(true)
+        }
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -42,22 +77,22 @@ pub struct ModelConfig {
 impl ModelConfig {
     fn validate(&self, id: &str) -> Result<()> {
         if id.trim().is_empty() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "model ID in the [models] table must not be empty".into(),
             ));
         }
         if self.provider.trim().is_empty() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "model '{id}' must specify a provider"
             )));
         }
         if self.context_window == 0 || self.max_output == 0 {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "model '{id}' must have context_window and max_output greater than 0"
             )));
         }
         if self.max_output > self.context_window {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "model '{id}' max_output must not exceed context_window"
             )));
         }
@@ -68,7 +103,7 @@ impl ModelConfig {
             ("cache_write_usd_per_mtok", self.cache_write_usd_per_mtok),
         ] {
             if price.is_some_and(|price| !price.is_finite() || price < 0.0) {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "model '{id}' price {field} must be a valid non-negative number"
                 )));
             }
@@ -287,7 +322,7 @@ impl SecuritySettings {
             .max_session_cost_usd
             .is_some_and(|cap| !cap.is_finite() || cap <= 0.0)
         {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "security.max_session_cost_usd must be finite and greater than zero".into(),
             ));
         }
@@ -439,7 +474,7 @@ const RESERVED_MCP_HEADERS: [&str; 4] = [
 fn validate_mcp_settings(settings: &mut McpSettings, environment: &Environment) -> Result<()> {
     for (name, server) in &mut settings.servers {
         if name.trim().is_empty() || name.chars().any(char::is_control) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server name '{name}' is invalid"
             )));
         }
@@ -471,40 +506,40 @@ fn validate_mcp_settings(settings: &mut McpSettings, environment: &Environment) 
                     || server.url_is_remote_plain_http()
             })
         {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "[mcp.servers.{name}] invalid registered OAuth client settings"
             )));
         }
         match (command.as_deref(), url.as_deref()) {
             (Some(command), None) => {
                 if command.contains('\0') {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "[mcp.servers.{name}] has an invalid command"
                     )));
                 }
                 if !server.headers.is_empty() {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "[mcp.servers.{name}] headers require a url transport"
                     )));
                 }
                 if server.bearer_token_env.is_some() {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "[mcp.servers.{name}] bearer_token_env requires a url transport"
                     )));
                 }
                 if server.cwd.as_deref().is_some_and(|cwd| cwd.contains('\0')) {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "[mcp.servers.{name}] has an invalid cwd"
                     )));
                 }
                 for (key, value) in &server.env {
                     if !valid_environment_name(key) {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "[mcp.servers.{name}] has invalid environment name '{key}'"
                         )));
                     }
                     if value.contains('\0') {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "[mcp.servers.{name}] has an invalid value for environment '{key}'"
                         )));
                     }
@@ -512,12 +547,12 @@ fn validate_mcp_settings(settings: &mut McpSettings, environment: &Environment) 
             }
             (None, Some(url)) => validate_http_mcp_server(name, url, server, environment)?,
             (Some(_), Some(_)) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "[mcp.servers.{name}] must set exactly one of command or url"
                 )));
             }
             (None, None) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "[mcp.servers.{name}] requires a non-empty command or url"
                 )));
             }
@@ -533,40 +568,40 @@ fn validate_http_mcp_server(
     environment: &Environment,
 ) -> Result<()> {
     if !server.args.is_empty() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] args require a command transport"
         )));
     }
     if !server.env.is_empty() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] env requires a command transport"
         )));
     }
     if server.cwd.is_some() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] cwd requires a command transport"
         )));
     }
 
     let url = url::Url::parse(raw_url)
-        .map_err(|_| LoomError::Config(format!("[mcp.servers.{name}] has an invalid url")))?;
+        .map_err(|_| NoniusError::Config(format!("[mcp.servers.{name}] has an invalid url")))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] url must use http or https"
         )));
     }
     if url.host().is_none() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] url requires a host"
         )));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] url must not contain credentials"
         )));
     }
     if url.fragment().is_some() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] url must not contain a fragment"
         )));
     }
@@ -574,22 +609,22 @@ fn validate_http_mcp_server(
     let mut seen = BTreeSet::new();
     for (header, value) in &server.headers {
         let header_name = http::HeaderName::from_bytes(header.as_bytes()).map_err(|_| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "[mcp.servers.{name}] has an invalid header name '{header}'"
             ))
         })?;
         http::HeaderValue::from_str(value).map_err(|_| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "[mcp.servers.{name}] has an invalid value for header '{header}'"
             ))
         })?;
         if RESERVED_MCP_HEADERS.contains(&header_name.as_str()) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "[mcp.servers.{name}] header '{header}' is managed by the transport"
             )));
         }
         if !seen.insert(header_name.as_str().to_string()) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "[mcp.servers.{name}] has duplicate header '{header}'"
             )));
         }
@@ -599,12 +634,12 @@ fn validate_http_mcp_server(
         return Ok(());
     };
     if !valid_environment_name(variable) {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] has invalid bearer token environment name '{variable}'"
         )));
     }
     if seen.contains("authorization") {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "[mcp.servers.{name}] cannot combine an Authorization header with bearer_token_env"
         )));
     }
@@ -723,7 +758,7 @@ impl ConfigLoader {
             .unwrap_or_default();
         let environment = env::merge(dotenv_environment, process_environment);
         let raw: RawConfig = merged.try_into().map_err(|error| {
-            LoomError::Config(format!("invalid configuration structure: {error}"))
+            NoniusError::Config(format!("invalid configuration structure: {error}"))
         })?;
         Config::from_raw(raw, &environment)
     }
@@ -736,7 +771,7 @@ impl Config {
             let mut seen = BTreeSet::new();
             for fallback in &model.fallback_models {
                 if fallback == id || !seen.insert(fallback) || !models.contains_key(fallback) {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "model '{id}' has invalid fallback '{fallback}'; use distinct registered model IDs other than '{id}'"
                     )));
                 }
@@ -747,7 +782,7 @@ impl Config {
 
     fn from_raw(mut raw: RawConfig, environment: &Environment) -> Result<Self> {
         if raw.version != migrate::CURRENT_CONFIG_VERSION {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "configuration version {} is unsupported; current version is {}",
                 raw.version,
                 migrate::CURRENT_CONFIG_VERSION
@@ -769,19 +804,19 @@ impl Config {
                     .as_deref()
                     .is_some_and(|provider| provider.trim().is_empty())
             {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "profile '{name}' has an empty model or provider name"
                 )));
             }
         }
 
         let active_profile =
-            non_empty_environment(environment, "LOOM_PROFILE").or(raw.active_profile);
+            non_empty_environment(environment, "NONIUS_PROFILE").or(raw.active_profile);
         let profile = active_profile
             .as_deref()
             .map(|name| {
                 raw.profiles.get(name).ok_or_else(|| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "profile '{name}' was not found; check [profiles.{name}]"
                     ))
                 })
@@ -792,19 +827,19 @@ impl Config {
             .and_then(|profile| profile.model.clone())
             .or(raw.default_model);
         let active_model =
-            non_empty_environment(environment, "LOOM_MODEL").or_else(|| configured_model.clone());
+            non_empty_environment(environment, "NONIUS_MODEL").or_else(|| configured_model.clone());
         let active_model_config = active_model
             .as_deref()
             .map(|id| {
                 raw.models.get(id).ok_or_else(|| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "active model '{id}' was not found; register it in [models.\"{id}\"]"
                     ))
                 })
             })
             .transpose()?;
 
-        let active_provider = non_empty_environment(environment, "LOOM_PROVIDER")
+        let active_provider = non_empty_environment(environment, "NONIUS_PROVIDER")
             .or_else(|| {
                 profile
                     .filter(|_| active_model == configured_model)
@@ -813,7 +848,7 @@ impl Config {
             .or_else(|| active_model_config.map(|model| model.provider.clone()));
         if let (Some(provider), Some(model)) = (&active_provider, active_model_config) {
             if provider != &model.provider {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "active provider '{provider}' does not match provider '{}' for the active model",
                     model.provider
                 )));
@@ -834,13 +869,13 @@ impl Config {
                         .as_deref()
                         .is_some_and(|name| !valid_environment_name(name))
                 {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "provider '{id}' has an invalid base_url or api_key_env"
                     )));
                 }
                 if let Some(protocol) = provider.protocol.as_deref() {
                     if !matches!(protocol, "openai" | "anthropic") {
-                        return Err(LoomError::Config(format!(
+                        return Err(NoniusError::Config(format!(
                             "provider '{id}' has unsupported protocol '{protocol}'; use \"openai\" or \"anthropic\""
                         )));
                     }
@@ -951,50 +986,50 @@ fn validate_custom_tools(tools: &[CustomToolConfig]) -> Result<()> {
                 .chars()
                 .all(|character| character.is_ascii_alphanumeric() || character == '_');
         if !valid_name {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool name '{name}' must be 1-64 ASCII letters, digits, or underscores, starting with a letter or digit"
             )));
         }
         if !names.insert(name.to_owned()) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "duplicate custom tool name '{name}'"
             )));
         }
         if tool.description.trim().is_empty() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' must have a description"
             )));
         }
         if tool.description.chars().count() > 2_000 {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' description must not exceed 2000 characters"
             )));
         }
         if tool.command.trim().is_empty() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' command must not be empty"
             )));
         }
         if tool.command.chars().count() > 8_192 {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' command must not exceed 8192 characters"
             )));
         }
         if tool.input_schema.trim().is_empty() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' input_schema must not be empty"
             )));
         }
         let schema = match serde_json::from_str::<serde_json::Value>(&tool.input_schema) {
             Ok(schema) => schema,
             Err(error) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "custom tool '{name}' input_schema is not valid JSON: {error}"
                 )))
             }
         };
         if !schema.is_object() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "custom tool '{name}' input_schema must be a JSON object"
             )));
         }
@@ -1008,27 +1043,27 @@ fn validate_hooks(hooks: &[HookConfig]) -> Result<()> {
             continue;
         }
         let event = HookEvent::parse(&hook.event).ok_or_else(|| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "hook '{}' has unknown event '{}'; expected session_start, before_tool, after_tool, or on_message",
                 hook.command.trim(),
                 hook.event
             ))
         })?;
         if hook.command.trim().is_empty() {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "hook for {} must not have an empty command",
                 event.as_str()
             )));
         }
         if hook.command.chars().count() > 8_192 {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "hook for {} command must not exceed 8192 characters",
                 event.as_str()
             )));
         }
         if let Some(matcher) = &hook.matcher {
             if matcher.chars().count() > 512 {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "hook for {} 'match' must not exceed 512 characters",
                     event.as_str()
                 )));
@@ -1037,14 +1072,14 @@ fn validate_hooks(hooks: &[HookConfig]) -> Result<()> {
                 .chars()
                 .any(|character| matches!(character, '\n' | '\r' | '\0'))
             {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "hook for {} 'match' must not contain control characters",
                     event.as_str()
                 )));
             }
         }
         if !(100..=600_000).contains(&hook.timeout_ms) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "hook for {} timeout_ms must be between 100 and 600000",
                 event.as_str()
             )));
@@ -1075,7 +1110,7 @@ fn read_optional_file(path: Option<&Path>) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(contents) => Ok(Some(contents)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(LoomError::Config(format!(
+        Err(error) => Err(NoniusError::Config(format!(
             "could not read {}: {error}",
             path.display()
         ))),
@@ -1084,9 +1119,9 @@ fn read_optional_file(path: Option<&Path>) -> Result<Option<String>> {
 
 fn parse_config(source: &str, description: &str) -> Result<toml::Value> {
     let mut value: toml::Value = toml::from_str(source)
-        .map_err(|error| LoomError::Config(format!("{description} is not valid TOML: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("{description} is not valid TOML: {error}")))?;
     migrate::migrate(&mut value)
-        .map_err(|error| LoomError::Config(format!("{description}: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("{description}: {error}")))?;
     Ok(value)
 }
 
@@ -1122,7 +1157,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-config-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-config-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -1168,7 +1203,7 @@ model = "shared"
         )
         .unwrap();
         fs::write(
-            project.join("loom.toml"),
+            project.join("nonius.toml"),
             r#"
 version = 1
 
@@ -1183,14 +1218,14 @@ output_usd_per_mtok = 3.0
         .unwrap();
         fs::write(
             project.join(".env"),
-            "OPENAI_API_KEY=dotenv-secret\nLOOM_MODEL=shared\n",
+            "OPENAI_API_KEY=dotenv-secret\nNONIUS_MODEL=shared\n",
         )
         .unwrap();
 
         let paths = ConfigPaths::from_roots(Some(&global), Some(&project));
         let process_environment = Environment::from([
             ("OPENAI_API_KEY".into(), "process-secret".into()),
-            ("LOOM_MODEL".into(), "other".into()),
+            ("NONIUS_MODEL".into(), "other".into()),
         ]);
         let config = ConfigLoader::new(paths)
             .load_with_env(&process_environment)
@@ -1242,12 +1277,12 @@ provider = "ollama"
             )
             .unwrap()
         };
-        let mut environment = Environment::from([("LOOM_MODEL".into(), "local".into())]);
+        let mut environment = Environment::from([("NONIUS_MODEL".into(), "local".into())]);
         let config = Config::from_raw(raw(), &environment).unwrap();
         assert_eq!(config.active_model.as_deref(), Some("local"));
         assert_eq!(config.active_provider.as_deref(), Some("ollama"));
 
-        environment.insert("LOOM_PROVIDER".into(), "openai".into());
+        environment.insert("NONIUS_PROVIDER".into(), "openai".into());
         let error = Config::from_raw(raw(), &environment).unwrap_err();
         assert!(error
             .to_string()
@@ -1322,7 +1357,7 @@ prompt_cache = false
     #[test]
     fn reports_unknown_active_models_and_invalid_toml_with_context() {
         let unknown_model_environment =
-            Environment::from([("LOOM_MODEL".into(), "missing".into())]);
+            Environment::from([("NONIUS_MODEL".into(), "missing".into())]);
         let error = ConfigLoader::new(ConfigPaths::default())
             .load_with_env(&unknown_model_environment)
             .unwrap_err();
@@ -1331,7 +1366,7 @@ prompt_cache = false
         let temp = TempDir::new();
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
-        let config_path = project.join("loom.toml");
+        let config_path = project.join("nonius.toml");
         fs::write(&config_path, "version = 'invalid'\n").unwrap();
         let paths = ConfigPaths::from_roots(None, Some(&project));
         let error = ConfigLoader::new(paths)
@@ -1352,7 +1387,7 @@ prompt_cache = false
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
         fs::write(
-            project.join("loom.toml"),
+            project.join("nonius.toml"),
             r#"
 version = 1
 
@@ -1380,7 +1415,7 @@ submit_key = "alt+enter"
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
         fs::write(
-            project.join("loom.toml"),
+            project.join("nonius.toml"),
             "version = 1\n[tui]\nosc52 = \"unknown\"\n",
         )
         .unwrap();
@@ -1395,7 +1430,7 @@ submit_key = "alt+enter"
         let temp = TempDir::new();
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("loom.toml"), source).unwrap();
+        fs::write(project.join("nonius.toml"), source).unwrap();
         ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
             .load_with_env(&Environment::new())
             .unwrap()
@@ -1405,7 +1440,7 @@ submit_key = "alt+enter"
         let temp = TempDir::new();
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("loom.toml"), source).unwrap();
+        fs::write(project.join("nonius.toml"), source).unwrap();
         ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
             .load_with_env(&Environment::new())
             .unwrap_err()
@@ -1416,7 +1451,7 @@ submit_key = "alt+enter"
         let temp = TempDir::new();
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("loom.toml"), source).unwrap();
+        fs::write(project.join("nonius.toml"), source).unwrap();
         let environment: Environment = environment
             .iter()
             .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
@@ -1518,9 +1553,9 @@ version = 1
 [mcp.servers.remote]
 url = "https://mcp.example.com/mcp?tenant=acme"
 headers = { "X-Tenant" = "acme" }
-bearer_token_env = "LOOM_TEST_MCP_TOKEN"
+bearer_token_env = "NONIUS_TEST_MCP_TOKEN"
 "#,
-            &[("LOOM_TEST_MCP_TOKEN", "secret-token")],
+            &[("NONIUS_TEST_MCP_TOKEN", "secret-token")],
         );
         let server = &config.mcp.servers["remote"];
         assert_eq!(
@@ -1530,7 +1565,7 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
         assert_eq!(server.headers["X-Tenant"], "acme");
         assert_eq!(
             server.bearer_token_env.as_deref(),
-            Some("LOOM_TEST_MCP_TOKEN")
+            Some("NONIUS_TEST_MCP_TOKEN")
         );
         assert_eq!(server.bearer_token(), Some("secret-token"));
         assert_eq!(
@@ -1623,11 +1658,11 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
         let project = temp.0.join("project");
         fs::create_dir_all(&project).unwrap();
         fs::write(
-            project.join("loom.toml"),
-            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"LOOM_TEST_MCP_TOKEN\"\n",
+            project.join("nonius.toml"),
+            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"NONIUS_TEST_MCP_TOKEN\"\n",
         )
         .unwrap();
-        fs::write(project.join(".env"), "LOOM_TEST_MCP_TOKEN=from-dotenv\n").unwrap();
+        fs::write(project.join(".env"), "NONIUS_TEST_MCP_TOKEN=from-dotenv\n").unwrap();
         let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(&project)))
             .load_with_env(&Environment::new())
             .unwrap();
@@ -1637,8 +1672,8 @@ bearer_token_env = "LOOM_TEST_MCP_TOKEN"
         );
 
         let config = load_with(
-            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"LOOM_TEST_MCP_TOKEN\"\n",
-            &[("LOOM_TEST_MCP_TOKEN", "")],
+            "version = 1\n[mcp.servers.remote]\nurl = \"https://example.com/mcp\"\nbearer_token_env = \"NONIUS_TEST_MCP_TOKEN\"\n",
+            &[("NONIUS_TEST_MCP_TOKEN", "")],
         );
         assert_eq!(config.mcp.servers["remote"].bearer_token(), None);
     }
@@ -1692,7 +1727,7 @@ oauth_callback_port = 41237
 [mcp.servers.remote]
 url = "https://example.com/mcp"
 oauth_client_id = "registered"
-bearer_token_env = "LOOM_TEST_TOKEN"
+bearer_token_env = "NONIUS_TEST_TOKEN"
 "#,
         );
         assert!(error.contains("registered OAuth"));
@@ -1805,10 +1840,70 @@ provider = "project"
     #[test]
     fn load_with_overrides_rejects_an_active_provider_mismatch() {
         let loader = ConfigLoader::new(ConfigPaths::from_roots(None, Some(Path::new("project"))));
-        let environment = Environment::from([("LOOM_PROVIDER".into(), "other".into())]);
+        let environment = Environment::from([("NONIUS_PROVIDER".into(), "other".into())]);
         let error = loader
             .load_with_overrides(Some(OVERRIDE_GLOBAL), None, &environment)
             .unwrap_err();
         assert!(error.to_string().contains("does not match"));
+    }
+
+    #[test]
+    fn config_example_template_parses_with_unconfigured_defaults() {
+        let template = include_str!("../../../config.example.toml");
+        let loader = ConfigLoader::new(ConfigPaths::from_roots(None, None));
+        let config = loader
+            .load_with_overrides(Some(template), None, &Environment::new())
+            .expect("config.example.toml must parse cleanly");
+
+        assert_eq!(config.version, migrate::CURRENT_CONFIG_VERSION);
+        assert!(config.active_profile.is_none());
+        assert!(config.active_model.is_none());
+        assert!(config.active_provider.is_none());
+        assert!(config.providers.is_empty());
+        assert!(config.models.is_empty());
+        assert_eq!(config.sandbox.policy, SandboxSetting::WorkspaceWrite);
+        assert!(config.security.audit_log);
+        assert!(config.security.max_session_cost_usd.is_none());
+        assert_eq!(config.tui.submit_key, keybinds::SubmitKey::Enter);
+        assert_eq!(config.tui.paste_burst, PasteBurstMode::Auto);
+        assert_eq!(config.tui.osc52, Osc52Mode::Auto);
+        assert!(config.tui.copy_on_select);
+        assert!(config.mcp.servers.is_empty());
+        assert!(config.custom_tools.tools.is_empty());
+        assert!(config.hooks.is_empty());
+    }
+
+    #[test]
+    fn ensure_default_global_config_creates_once_and_preserves_existing() {
+        let temp = TempDir::new();
+        let path = temp.0.join("nested").join("config.toml");
+
+        assert!(ensure_default_global_config(&path).unwrap());
+        let created = fs::read_to_string(&path).unwrap();
+        assert_eq!(created, DEFAULT_CONFIG_TEMPLATE);
+
+        let loader = ConfigLoader::new(ConfigPaths::from_roots(path.parent(), None));
+        let parsed = loader.load_with_env(&Environment::new()).unwrap();
+        assert_eq!(parsed.version, migrate::CURRENT_CONFIG_VERSION);
+        assert!(parsed.active_model.is_none());
+        assert!(parsed.active_provider.is_none());
+        assert!(parsed.providers.is_empty());
+
+        // Existing file is never overwritten or modified.
+        let custom = "version = 1\n# user custom content\n";
+        fs::write(&path, custom).unwrap();
+        assert!(!ensure_default_global_config(&path).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+    }
+
+    #[test]
+    fn ensure_default_global_config_returns_err_when_parent_is_a_file() {
+        let temp = TempDir::new();
+        let blocker = temp.0.join("not-a-dir");
+        fs::write(&blocker, "blocker").unwrap();
+        let path = blocker.join("config.toml");
+
+        let result = ensure_default_global_config(&path);
+        assert!(result.is_err());
     }
 }

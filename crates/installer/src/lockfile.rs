@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::{Deserialize, Serialize};
 
 /// Lockfile schema version.
 pub const LOCK_VERSION: u32 = 1;
 
-/// One installed plugin recorded in `loom.lock`.
+/// One installed plugin recorded in `nonius.lock`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LockedPlugin {
     pub name: String,
@@ -25,7 +25,7 @@ pub struct LockedPlugin {
     pub integrity: Option<String>,
 }
 
-/// `~/.loom/loom.lock`.
+/// `~/.nonius/nonius.lock`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Lockfile {
     #[serde(default = "default_lock_version")]
@@ -41,13 +41,13 @@ fn default_lock_version() -> u32 {
 impl Lockfile {
     /// Load the lockfile, returning an empty lock when it does not exist.
     pub fn load(home: &Path) -> Result<Self> {
-        let path = home.join("loom.lock");
+        let path = home.join("nonius.lock");
         match fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|source| {
-                LoomError::Config(format!("invalid lockfile {}: {source}", path.display()))
+                NoniusError::Config(format!("invalid lockfile {}: {source}", path.display()))
             }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(source) => Err(LoomError::Config(format!(
+            Err(source) => Err(NoniusError::Config(format!(
                 "could not read lockfile {}: {source}",
                 path.display()
             ))),
@@ -57,16 +57,16 @@ impl Lockfile {
     /// Write the lockfile, creating the data directory when needed.
     pub fn save(&self, home: &Path) -> Result<()> {
         fs::create_dir_all(home).map_err(|source| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not create plugin directory {}: {source}",
                 home.display()
             ))
         })?;
         let text = toml::to_string_pretty(self).map_err(|source| {
-            LoomError::Config(format!("could not serialize lockfile: {source}"))
+            NoniusError::Config(format!("could not serialize lockfile: {source}"))
         })?;
-        fs::write(home.join("loom.lock"), text)
-            .map_err(|_| LoomError::Config("could not write lockfile".into()))?;
+        fs::write(home.join("nonius.lock"), text)
+            .map_err(|_| NoniusError::Config("could not write lockfile".into()))?;
         Ok(())
     }
 
@@ -109,7 +109,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-lockfile-{}-{}",
+                "nonius-lockfile-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

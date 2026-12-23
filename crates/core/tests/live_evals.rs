@@ -2,19 +2,19 @@
 //!
 //! All tests use `#[ignore]` so normal `cargo test` runs stay offline.
 //! Run them through `evals/run.sh` or:
-//! `LOOM_EVAL_ENDPOINT=... LOOM_EVAL_API_KEY=... cargo test -p loom-core --test live_evals -- --ignored --nocapture`
+//! `NONIUS_EVAL_ENDPOINT=... NONIUS_EVAL_API_KEY=... cargo test -p nonius-core --test live_evals -- --ignored --nocapture`
 
-use loom_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
-use loom_core::{
+use nonius_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
+use nonius_core::{
     provider_setup::{discover_target_details, DiscoveryTarget},
     Core, CoreBuilder,
 };
-use loom_protocol::{
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
 };
-use loom_provider::discovery::Flavor;
-use loom_session::SessionStore;
+use nonius_provider::discovery::Flavor;
+use nonius_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -29,7 +29,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("loom-eval-{}-{id}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("nonius-eval-{}-{id}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -47,15 +47,15 @@ impl Drop for TempDir {
 
 fn eval_env() -> (String, String, String) {
     let endpoint =
-        std::env::var("LOOM_EVAL_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:20128/v1".into());
-    let key = std::env::var("LOOM_EVAL_API_KEY").expect("set LOOM_EVAL_API_KEY to run live_evals");
+        std::env::var("NONIUS_EVAL_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:20128/v1".into());
+    let key = std::env::var("NONIUS_EVAL_API_KEY").expect("set NONIUS_EVAL_API_KEY to run live_evals");
     let model =
-        std::env::var("LOOM_EVAL_MODEL").unwrap_or_else(|_| "nous/upstage/solar-mini4:free".into());
+        std::env::var("NONIUS_EVAL_MODEL").unwrap_or_else(|_| "nous/upstage/solar-mini4:free".into());
     (endpoint, key, model)
 }
 
 fn build_core(toml: &str, key: &str, workspace: &Path) -> Core {
-    let environment = Environment::from([("LOOM_EVAL_API_KEY".into(), key.to_owned())]);
+    let environment = Environment::from([("NONIUS_EVAL_API_KEY".into(), key.to_owned())]);
     let config = ConfigLoader::new(ConfigPaths::default())
         .load_with_overrides(Some(toml), None, &environment)
         .unwrap();
@@ -108,7 +108,7 @@ async fn run_turn(core: &Core, prompt: &str) -> (String, Vec<Event>) {
 }
 
 #[tokio::test]
-#[ignore = "requires live model endpoint via LOOM_EVAL_API_KEY"]
+#[ignore = "requires live model endpoint via NONIUS_EVAL_API_KEY"]
 async fn eval_openai_discovery_and_tool_calling() {
     let (endpoint, key, model) = eval_env();
     let discovered = discover_target_details(DiscoveryTarget {
@@ -121,9 +121,9 @@ async fn eval_openai_discovery_and_tool_calling() {
     assert!(!discovered.is_empty(), "expected at least one model");
 
     let dir = TempDir::new();
-    fs::write(dir.path().join("eval_note.txt"), "LOOM_EVAL_TOKEN_42\n").unwrap();
+    fs::write(dir.path().join("eval_note.txt"), "NONIUS_EVAL_TOKEN_42\n").unwrap();
     let toml = format!(
-        "version = 1\ndefault_model = \"{model}\"\n[providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"LOOM_EVAL_API_KEY\"\n[models.\"{model}\"]\nprovider = \"eval\"\nsupports_tools = true\n"
+        "version = 1\ndefault_model = \"{model}\"\n[providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"NONIUS_EVAL_API_KEY\"\n[models.\"{model}\"]\nprovider = \"eval\"\nsupports_tools = true\n"
     );
     let core = build_core(&toml, &key, dir.path());
     let (reply, _) = run_turn(
@@ -131,16 +131,16 @@ async fn eval_openai_discovery_and_tool_calling() {
         "Read eval_note.txt using the read tool and reply with the exact token inside it.",
     )
     .await;
-    assert!(reply.contains("LOOM_EVAL_TOKEN_42"), "reply: {reply}");
+    assert!(reply.contains("NONIUS_EVAL_TOKEN_42"), "reply: {reply}");
 }
 
 #[tokio::test]
-#[ignore = "requires live model endpoint via LOOM_EVAL_API_KEY"]
+#[ignore = "requires live model endpoint via NONIUS_EVAL_API_KEY"]
 async fn eval_compaction() {
     let (endpoint, key, model) = eval_env();
     let dir = TempDir::new();
     let toml = format!(
-        "version = 1\ndefault_model = \"{model}\"\n[providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"LOOM_EVAL_API_KEY\"\n[models.\"{model}\"]\nprovider = \"eval\"\n"
+        "version = 1\ndefault_model = \"{model}\"\n[providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"NONIUS_EVAL_API_KEY\"\n[models.\"{model}\"]\nprovider = \"eval\"\n"
     );
     let core = build_core(&toml, &key, dir.path());
     let session = core.new_session(None).await.unwrap();
@@ -181,14 +181,14 @@ async fn eval_compaction() {
 }
 
 #[tokio::test]
-#[ignore = "requires live model endpoint via LOOM_EVAL_API_KEY"]
+#[ignore = "requires live model endpoint via NONIUS_EVAL_API_KEY"]
 async fn eval_fallback_to_live_model() {
     let (endpoint, key, model) = eval_env();
     let dir = TempDir::new();
     let toml = format!(
         "version = 1\ndefault_model = \"broken-model\"\n\
-         [providers.broken]\nbase_url = \"http://127.0.0.1:9/v1\"\napi_key_env = \"LOOM_EVAL_API_KEY\"\n\
-         [providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"LOOM_EVAL_API_KEY\"\n\
+         [providers.broken]\nbase_url = \"http://127.0.0.1:9/v1\"\napi_key_env = \"NONIUS_EVAL_API_KEY\"\n\
+         [providers.eval]\nbase_url = \"{endpoint}\"\napi_key_env = \"NONIUS_EVAL_API_KEY\"\n\
          [models.\"broken-model\"]\nprovider = \"broken\"\nfallback_models = [\"{model}\"]\n\
          [models.\"{model}\"]\nprovider = \"eval\"\n"
     );
@@ -204,15 +204,15 @@ async fn eval_fallback_to_live_model() {
 }
 
 #[tokio::test]
-#[ignore = "requires live model endpoint via LOOM_EVAL_API_KEY"]
+#[ignore = "requires live model endpoint via NONIUS_EVAL_API_KEY"]
 async fn eval_anthropic_proxy() {
     let (endpoint, key, model) = eval_env();
-    let anthropic_base = std::env::var("LOOM_EVAL_ANTHROPIC_ENDPOINT")
+    let anthropic_base = std::env::var("NONIUS_EVAL_ANTHROPIC_ENDPOINT")
         .unwrap_or_else(|_| endpoint.trim_end_matches("/v1").to_owned());
     let dir = TempDir::new();
     let toml = format!(
         "version = 1\ndefault_model = \"{model}\"\n\
-         [providers.anthro]\nbase_url = \"{anthropic_base}\"\nprotocol = \"anthropic\"\napi_key_env = \"LOOM_EVAL_API_KEY\"\n\
+         [providers.anthro]\nbase_url = \"{anthropic_base}\"\nprotocol = \"anthropic\"\napi_key_env = \"NONIUS_EVAL_API_KEY\"\n\
          [models.\"{model}\"]\nprovider = \"anthro\"\n"
     );
     let core = build_core(&toml, &key, dir.path());

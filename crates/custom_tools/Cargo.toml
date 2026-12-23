@@ -1,5 +1,5 @@
 [package]
-name = "loom-custom_tools"
+name = "nonius-custom_tools"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-permission = { workspace = true }
-loom-protocol = { workspace = true }
-loom-sandbox = { workspace = true }
-loom-tools = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-sandbox = { workspace = true }
+nonius-tools = { workspace = true }
 async-trait = { workspace = true }
 regex = { workspace = true }
 serde_json = { workspace = true }

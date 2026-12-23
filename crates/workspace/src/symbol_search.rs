@@ -1,7 +1,7 @@
 //! Find identifier declarations and occurrences in source files across repositories.
 
 use crate::ignore::walk;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs::File,
     io::Read,
@@ -17,7 +17,7 @@ pub struct SymbolHit {
 
 pub fn search(roots: &[PathBuf], name: &str) -> Result<Vec<SymbolHit>> {
     if name.is_empty() || !name.chars().all(is_identifier) {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "Symbol search needs one identifier.".into(),
         ));
     }
@@ -159,14 +159,14 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root =
-            std::env::temp_dir().join(format!("loom-symbols-{}-{unique}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-symbols-{}-{unique}", std::process::id()));
         let first = root.join("first");
         let second = root.join("second");
         fs::create_dir_all(&first).unwrap();
         fs::create_dir_all(&second).unwrap();
         fs::write(first.join("lib.rs"), "pub fn run_task() {}").unwrap();
         fs::write(second.join("consumer.ts"), "run_task();").unwrap();
-        fs::write(second.join(".loomignore"), "hidden.py\n").unwrap();
+        fs::write(second.join(".noniusignore"), "hidden.py\n").unwrap();
         fs::write(second.join("hidden.py"), "def run_task(): pass").unwrap();
         let hits = search(&[first.clone(), second.clone()], "run_task").unwrap();
         fs::remove_dir_all(root).unwrap();

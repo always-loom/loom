@@ -1,6 +1,6 @@
 //! Resolve configured API keys from the environment and keyring.
-use loom_config::Config;
-use loom_protocol::Result;
+use nonius_config::Config;
+use nonius_protocol::Result;
 
 pub fn resolve_keyring(config: &mut Config) -> Result<()> {
     resolve_with(config, super::keyring::load)
@@ -29,8 +29,8 @@ pub fn resolve_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_config::ProviderConfig;
-    use loom_protocol::LoomError;
+    use nonius_config::ProviderConfig;
+    use nonius_protocol::NoniusError;
 
     #[test]
     fn lookup_is_opt_in_and_preserves_existing_credentials() {
@@ -66,7 +66,7 @@ mod tests {
         provider.api_key_keyring = true;
         config.providers.insert("configured".into(), provider);
         fn offline(_: &str) -> Result<Option<String>> {
-            Err(LoomError::Config("keyring offline".into()))
+            Err(NoniusError::Config("keyring offline".into()))
         }
         assert!(resolve_with(&mut config, offline).is_ok());
         config.active_provider = Some("configured".into());

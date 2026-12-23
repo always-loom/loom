@@ -1,12 +1,12 @@
-//! JSON Schema for `config.toml` and `loom.toml` (editor completion and validation).
+//! JSON Schema for `config.toml` and `nonius.toml` (editor completion and validation).
 
 use serde_json::{json, Value};
 
-/// Generate a JSON Schema Draft 07 for Loom configuration files.
+/// Generate a JSON Schema Draft 07 for Nonius configuration files.
 pub fn json_schema() -> Value {
     json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
-        "title": "Loom Configuration",
+        "title": "Nonius Configuration",
         "type": "object",
         "additionalProperties": false,
         "properties": {

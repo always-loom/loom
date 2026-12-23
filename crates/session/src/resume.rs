@@ -25,7 +25,7 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use crate::store::{NewSession, SessionStore};
-    use loom_protocol::{Message, Role, TokenUsage};
+    use nonius_protocol::{Message, Role, TokenUsage};
 
     #[test]
     fn resume_loads_session_history_and_usage() {

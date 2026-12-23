@@ -1,6 +1,6 @@
 //! SQLite note storage isolated by workspace path.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     fs,
@@ -37,7 +37,7 @@ impl MemoryStore {
     /// Prepare the path. The database is created on the first write.
     pub fn new(data_home: &Path, workspace: &Path) -> Result<Self> {
         let workspace = fs::canonicalize(workspace).map_err(|error| {
-            LoomError::Config(format!("memory workspace is unavailable: {error}"))
+            NoniusError::Config(format!("memory workspace is unavailable: {error}"))
         })?;
         Ok(Self {
             database: data_home.join("memory.sqlite3"),
@@ -105,7 +105,7 @@ impl MemoryStore {
 
     pub(crate) fn save(&self, note: &str, cancel: &CancellationToken) -> Result<i64> {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         if let Some(parent) = self
             .database
@@ -115,7 +115,7 @@ impl MemoryStore {
             #[cfg(unix)]
             let parent_existed = parent.exists();
             fs::create_dir_all(parent)
-                .map_err(|error| LoomError::Internal(format!("memory data directory: {error}")))?;
+                .map_err(|error| NoniusError::Internal(format!("memory data directory: {error}")))?;
             #[cfg(unix)]
             if !parent_existed {
                 set_private_mode(parent, 0o700)?;
@@ -129,7 +129,7 @@ impl MemoryStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(database_error)?;
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         transaction.execute_batch(SCHEMA).map_err(database_error)?;
         let workspace = self.workspace_key();
@@ -152,10 +152,10 @@ impl MemoryStore {
             )
             .map_err(database_error)?;
         if count >= MAX_NOTES {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "memory".into(),
                 message: format!(
-                    "workspace memory is full ({MAX_NOTES} notes); use `loom memory forget <id>`"
+                    "workspace memory is full ({MAX_NOTES} notes); use `nonius memory forget <id>`"
                 ),
             });
         }
@@ -167,7 +167,7 @@ impl MemoryStore {
             .map_err(database_error)?;
         let id = transaction.last_insert_rowid();
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         transaction.commit().map_err(database_error)?;
         Ok(id)
@@ -176,7 +176,7 @@ impl MemoryStore {
     fn exists(&self) -> Result<bool> {
         self.database
             .try_exists()
-            .map_err(|error| LoomError::Internal(format!("memory database: {error}")))
+            .map_err(|error| NoniusError::Internal(format!("memory database: {error}")))
     }
 
     fn connect(&self, flags: OpenFlags) -> Result<Connection> {
@@ -199,8 +199,8 @@ fn has_schema(connection: &Connection) -> Result<bool> {
         .map_err(database_error)
 }
 
-fn database_error(error: rusqlite::Error) -> LoomError {
-    LoomError::Internal(format!("memory database: {error}"))
+fn database_error(error: rusqlite::Error) -> NoniusError {
+    NoniusError::Internal(format!("memory database: {error}"))
 }
 
 #[cfg(test)]
@@ -214,7 +214,7 @@ mod tests {
         fn new() -> Self {
             static NEXT_ID: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-memory-test-{}-{}",
+                "nonius-memory-test-{}-{}",
                 std::process::id(),
                 NEXT_ID.fetch_add(1, Ordering::Relaxed)
             ));
@@ -263,11 +263,11 @@ mod tests {
         cancel.cancel();
         assert!(matches!(
             crate::recall::recall(reopened, &cancel).await,
-            Err(LoomError::Cancelled)
+            Err(NoniusError::Cancelled)
         ));
         assert!(matches!(
             left.save("cancelled note", &cancel),
-            Err(LoomError::Cancelled)
+            Err(NoniusError::Cancelled)
         ));
         assert_eq!(left.list().unwrap().len(), 10);
     }
@@ -315,5 +315,5 @@ mod tests {
 fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|error| LoomError::Internal(format!("memory permissions: {error}")))
+        .map_err(|error| NoniusError::Internal(format!("memory permissions: {error}")))
 }

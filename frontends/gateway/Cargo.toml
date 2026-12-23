@@ -1,5 +1,5 @@
 [package]
-name = "loom-gateway"
+name = "nonius-gateway"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-core = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
+nonius-core = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
 reqwest = { workspace = true, features = ["query"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

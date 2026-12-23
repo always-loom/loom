@@ -4,7 +4,7 @@ use crate::{
     dialogs::{DialogAction, DialogState},
     keymap::KeyAction,
 };
-use loom_core::SessionSummary;
+use nonius_core::SessionSummary;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionPickerAction {

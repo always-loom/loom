@@ -1,7 +1,7 @@
-use loom_config::{Config, ModelConfig};
-use loom_core::{CoreBuilder, InvocableKind};
-use loom_provider::mock::MockProvider;
-use loom_session::SessionStore;
+use nonius_config::{Config, ModelConfig};
+use nonius_core::{CoreBuilder, InvocableKind};
+use nonius_provider::mock::MockProvider;
+use nonius_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,7 +19,7 @@ impl TempDir {
     fn new() -> Self {
         let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("loom-core-test-{}-{sequence}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-core-test-{}-{sequence}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -51,7 +51,7 @@ fn config() -> Config {
     }
 }
 
-fn core(root: &Path) -> loom_core::Core {
+fn core(root: &Path) -> nonius_core::Core {
     CoreBuilder::from_config(config(), root)
         .with_provider(Arc::new(MockProvider::new()))
         .with_session_store(SessionStore::in_memory().unwrap())
@@ -70,12 +70,12 @@ fn invocables_merge_commands_skills_tools_and_builtins() {
     let root = TempDir::new();
     write(
         root.path(),
-        ".loom/commands/review.md",
+        ".nonius/commands/review.md",
         "---\ndescription: Review the diff\nargument-hint: <files...>\n---\nReview $ARGUMENTS\n",
     );
     write(
         root.path(),
-        ".loom/skills/pdf/SKILL.md",
+        ".nonius/skills/pdf/SKILL.md",
         "---\nname: pdf\ndescription: Read and edit PDF files\n---\nUse the PDF workflow.\n",
     );
     let core = core(root.path());
@@ -94,7 +94,7 @@ fn custom_command_wins_over_same_named_tool() {
     let root = TempDir::new();
     write(
         root.path(),
-        ".loom/commands/read.md",
+        ".nonius/commands/read.md",
         "---\ndescription: Custom read\n---\nRead something.\n",
     );
     let core = core(root.path());
@@ -112,12 +112,12 @@ fn search_skills_accepts_skill_prefix_and_name_substring() {
     let root = TempDir::new();
     write(
         root.path(),
-        ".loom/skills/pdf/SKILL.md",
+        ".nonius/skills/pdf/SKILL.md",
         "---\nname: pdf\ndescription: Read PDF files\n---\nUse the PDF workflow.\n",
     );
     write(
         root.path(),
-        ".loom/skills/spreadsheet/SKILL.md",
+        ".nonius/skills/spreadsheet/SKILL.md",
         "---\nname: spreadsheet\ndescription: Work with sheets\n---\nUse the spreadsheet workflow.\n",
     );
     let core = core(root.path());

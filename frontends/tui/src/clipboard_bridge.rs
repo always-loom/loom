@@ -1,6 +1,6 @@
 //! Map Core clipboard operations to editor actions and TUI messages.
 use crate::app::App;
-use loom_core::{ClipboardPaste, Core, CoreSession};
+use nonius_core::{ClipboardPaste, Core, CoreSession};
 
 pub fn copy_last(app: &mut App, core: &Core) {
     match app.last_assistant_text() {

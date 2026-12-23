@@ -5,7 +5,7 @@
 
 use crate::migrate::CURRENT_CONFIG_VERSION;
 use crate::McpServerConfig;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs,
     io::{self, ErrorKind},
@@ -54,23 +54,23 @@ pub fn apply_mcp_servers(
             servers: servers.clone(),
         },
     })
-    .map_err(|error| LoomError::Config(format!("could not encode MCP settings: {error}")))?;
+    .map_err(|error| NoniusError::Config(format!("could not encode MCP settings: {error}")))?;
     let imported: DocumentMut = imported_source
         .parse()
-        .map_err(|error| LoomError::Config(format!("could not encode MCP settings: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("could not encode MCP settings: {error}")))?;
     let imported_servers = imported
         .get("mcp")
         .and_then(Item::as_table)
         .and_then(|mcp| mcp.get("servers"))
         .and_then(Item::as_table)
         .cloned()
-        .ok_or_else(|| LoomError::Internal("encoded MCP servers were not a table".into()))?;
+        .ok_or_else(|| NoniusError::Internal("encoded MCP servers were not a table".into()))?;
 
     let mcp = section_entry(document.as_table_mut(), "mcp")?;
     let current = table_entry(mcp, "servers", "mcp")?;
     for (name, server) in imported_servers {
         if current.contains_key(&name) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "MCP server '{name}' already exists; remove or rename it before import"
             )));
         }
@@ -132,7 +132,7 @@ pub fn apply_provider_with_metadata(
     if let Some(base_url) = update.base_url {
         match provider.get("base_url").and_then(Item::as_str) {
             Some(existing) if existing.trim_end_matches('/') != base_url.trim_end_matches('/') => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "provider '{}' is already configured with a different base_url; choose another --id or update the existing provider",
                     update.id
                 )))
@@ -187,7 +187,7 @@ pub fn apply_model_with_metadata(
     if let Some(models) = document.as_table_mut().get_mut("models") {
         let models = models
             .as_table_mut()
-            .ok_or_else(|| LoomError::Config("[models] must be a table".into()))?;
+            .ok_or_else(|| NoniusError::Config("[models] must be a table".into()))?;
         if let Some(existing) = models.get_mut(model) {
             // Reuse models from the same provider so user metadata is preserved.
             require_model_owner(existing, provider, model)?;
@@ -210,7 +210,7 @@ pub fn remove_provider(source: &str, provider_id: &str) -> Result<String> {
         .and_then(|providers| providers.remove(provider_id))
         .is_some();
     if !removed {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "provider '{provider_id}' was not found in this configuration file"
         )));
     }
@@ -253,7 +253,7 @@ pub fn remove_model(source: &str, model: &str) -> Result<String> {
         .and_then(|models| models.remove(model))
         .is_some();
     if !removed {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "model '{model}' was not found in this configuration file"
         )));
     }
@@ -358,7 +358,7 @@ pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
 fn parse(source: &str) -> Result<DocumentMut> {
     source
         .parse::<DocumentMut>()
-        .map_err(|error| LoomError::Config(format!("configuration is not valid TOML: {error}")))
+        .map_err(|error| NoniusError::Config(format!("configuration is not valid TOML: {error}")))
 }
 
 /// Get or create a section table (`providers`/`models`) that is not written as
@@ -372,7 +372,7 @@ fn section_entry<'a>(table: &'a mut Table, key: &str) -> Result<&'a mut Table> {
     table
         .get_mut(key)
         .and_then(Item::as_table_mut)
-        .ok_or_else(|| LoomError::Config(format!("[{key}] must be a table")))
+        .ok_or_else(|| NoniusError::Config(format!("[{key}] must be a table")))
 }
 
 /// Get or create the `key` table without treating dots as path separators.
@@ -381,20 +381,20 @@ fn table_entry<'a>(table: &'a mut Table, key: &str, section: &str) -> Result<&'a
         .entry(key)
         .or_insert(Item::Table(Table::new()))
         .as_table_mut()
-        .ok_or_else(|| LoomError::Config(format!("[{section}].{key} must be a table")))
+        .ok_or_else(|| NoniusError::Config(format!("[{section}].{key} must be a table")))
 }
 
 fn require_model_owner(item: &mut Item, provider: &str, model: &str) -> Result<()> {
     let entry = item
         .as_table_mut()
-        .ok_or_else(|| LoomError::Config(format!("[models.\"{model}\"] must be a table")))?;
+        .ok_or_else(|| NoniusError::Config(format!("[models.\"{model}\"] must be a table")))?;
     let Some(owner) = entry.get("provider").and_then(Item::as_str) else {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "model '{model}' is already registered without a provider; choose another model"
         )));
     };
     if owner != provider {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "model '{model}' is already registered for provider '{owner}'; choose another model"
         )));
     }
@@ -452,7 +452,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir()
-                .join(format!("loom-config-update-{}-{id}", std::process::id()));
+                .join(format!("nonius-config-update-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -531,7 +531,7 @@ mod tests {
         let output =
             apply_provider(Some(source), &provider_update("openai", None, "new-model")).unwrap();
         assert!(output.contains("# user comment"), "{output}");
-        assert!(output.contains("audit_log = false # tetap"), "{output}");
+        assert!(output.contains("audit_log = false # keep"), "{output}");
         assert!(output.contains("default_model = \"new-model\""), "{output}");
     }
 

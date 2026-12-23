@@ -4,7 +4,7 @@ check:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 run *ARGS:
-    cargo run -p loom-cli -- {{ARGS}}
+    cargo run -p nonius-cli -- {{ARGS}}
 status:
     ./scripts/status.sh
 deps:

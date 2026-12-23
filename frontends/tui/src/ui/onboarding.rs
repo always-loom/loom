@@ -155,7 +155,7 @@ pub fn render_onboarding(
     let block = Block::default()
         .title(Line::from(vec![
             Span::raw(" "),
-            Span::styled("Loom Setup (/init)", theme.title),
+            Span::styled("Nonius Setup (/init)", theme.title),
             Span::raw(" "),
         ]))
         .borders(Borders::ALL)
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn writes_config_without_secrets() {
-        let dir = std::env::temp_dir().join(format!("loom-onboard-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nonius-onboard-{}", std::process::id()));
         write_onboarding_config(&dir, "ollama", "qwen2.5-coder", ThemePreset::Gruvbox).unwrap();
         let cfg = fs::read_to_string(dir.join("config.toml")).unwrap();
         let theme = fs::read_to_string(dir.join("theme.toml")).unwrap();
@@ -289,7 +289,7 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(text.contains("Loom Setup (/init)"));
+        assert!(text.contains("Nonius Setup (/init)"));
         assert!(text.contains("ollama"));
     }
 }

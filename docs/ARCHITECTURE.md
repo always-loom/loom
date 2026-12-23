@@ -14,12 +14,12 @@ Lapisan (atas bergantung ke bawah, tidak boleh sebaliknya):
                           clipboard, platform
 
 Aturan:
-- `protocol` tidak bergantung ke crate loom lain.
-- Frontend mengakses runtime aplikasi melalui `core`. CLI dan binary `loom-exec` memakai
+- `protocol` tidak bergantung ke crate nonius lain.
+- Frontend mengakses runtime aplikasi melalui `core`. CLI dan binary `nonius-exec` memakai
   adapter prompt dan keluaran yang sama di `frontends/exec`.
-- Binary `loom` dan `loom-tui` memakai entry point TUI yang sama di `frontends/tui`.
+- Binary `nonius` dan `nonius-tui` memakai entry point TUI yang sama di `frontends/tui`.
 - UI-agnostik: logika (diff, paste, mention) di crate, tampilan di frontend.
-- `platform` tidak bergantung ke crate loom lain. Kode spesifik OS hanya di `platform` atau di balik trait dengan
+- `platform` tidak bergantung ke crate nonius lain. Kode spesifik OS hanya di `platform` atau di balik trait dengan
   implementasi untuk Linux, macOS, dan Windows; logika murni menerima `Os`/`PathStyle`/`ShellKind` sebagai parameter
   agar bisa diuji di Linux (lihat `docs/PLATFORMS.md`).
 - Semua tool call lewat `permission` dan `sandbox`; semua jalur keluar ke
@@ -28,7 +28,7 @@ Aturan:
   keputusan `ApprovalBroker` ke `PermissionManager`. Launcher sandbox berada di `sandbox`, bukan frontend.
 - Agent memeriksa referensi lampiran eksternal lewat resolver baca tool sebelum membaca isi file.
   TUI memakai broker approval untuk file dan meminta verifikasi navigasi sebelum Core memuat proyek tujuan.
-  `permission::path_trust` menyimpan izin baca file dan izin navigasi pada direktori data Loom.
+  `permission::path_trust` menyimpan izin baca file dan izin navigasi pada direktori data Nonius.
 - `memory` menyediakan tool melalui kontrak `tools` dan menyimpan catatan di SQLite. `agent` memuat
   recall, `prompt` merender teksnya sebagai data latar, dan `core` menyediakan perintah pengelolaan untuk CLI.
 - Router di `provider` menghubungkan katalog `models` ke adapter dalam registry. `core` memakai rute
@@ -88,6 +88,6 @@ Kontrak core <-> frontend (crate `runtime`):
   `workspace::symbol_search` dan review hunk memakai kontrak diff pada permission.
 - `installer::marketplace` memverifikasi blob katalog dan commit plugin dari sumber HTTPS
   berpinned. `marketplace::MarketplaceIndex` menyimpan metadata asal katalog.
-- Launcher Windows di `sandbox::windows` menjalankan AppContainer melalui worker executable Loom.
+- Launcher Windows di `sandbox::windows` menjalankan AppContainer melalui worker executable Nonius.
   `windows_stage` menyalin workspace ke staging privat dan memvalidasi perubahan sebelum ekspor.
   Frontend memanggil entry point worker yang diekspor Core sebelum memproses argumen aplikasi.

@@ -4,7 +4,7 @@ use crate::{
     dialogs::{DialogAction, DialogState},
     keymap::KeyAction,
 };
-use loom_core::DirectoryListing;
+use nonius_core::DirectoryListing;
 use std::path::PathBuf;
 
 pub enum DirectoryAction {

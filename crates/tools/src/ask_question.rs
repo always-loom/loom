@@ -2,7 +2,7 @@
 
 use crate::{parse_arguments, Tool, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -53,7 +53,7 @@ impl Tool for AskQuestionTool {
         let args: AskQuestionArgs = parse_arguments("ask_question", arguments)?;
         let question = args.question.trim();
         if question.is_empty() {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "ask_question".into(),
                 message: "question must not be empty".into(),
             });
@@ -65,7 +65,7 @@ impl Tool for AskQuestionTool {
             .filter(|opt| !opt.is_empty())
             .collect();
         if options.len() < 2 {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "ask_question".into(),
                 message: "at least two non-empty options are required".into(),
             });

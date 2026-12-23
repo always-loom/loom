@@ -1,5 +1,5 @@
 [package]
-name = "loom-checkpoint"
+name = "nonius-checkpoint"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,4 +11,4 @@ workspace = true
 [dependencies]
 fs4 = { workspace = true }
 ignore = { workspace = true }
-loom-protocol = { workspace = true }
+nonius-protocol = { workspace = true }

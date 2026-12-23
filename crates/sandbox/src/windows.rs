@@ -7,16 +7,16 @@ use crate::SandboxPolicy;
 use sandboxrs_windows::{BackendKind, BackendPreference, Sandbox};
 use std::ffi::OsString;
 
-const WORKER: &str = "--loom-windows-sandbox-worker";
+const WORKER: &str = "--nonius-windows-sandbox-worker";
 
 pub(crate) fn sandbox_command(
     workspace: &Path,
     policy: crate::SandboxPolicy,
     program: &Path,
     args: &[String],
-) -> loom_protocol::Result<(OsString, Vec<OsString>)> {
+) -> nonius_protocol::Result<(OsString, Vec<OsString>)> {
     let worker = std::env::current_exe().map_err(|error| {
-        loom_protocol::LoomError::Internal(format!(
+        nonius_protocol::NoniusError::Internal(format!(
             "cannot locate Windows sandbox launcher: {error}"
         ))
     })?;
@@ -24,7 +24,7 @@ pub(crate) fn sandbox_command(
         crate::SandboxPolicy::ReadOnly => "ro",
         crate::SandboxPolicy::WorkspaceWrite => "rw",
         crate::SandboxPolicy::Full => {
-            return Err(loom_protocol::LoomError::Internal(
+            return Err(nonius_protocol::NoniusError::Internal(
                 "unrestricted mode must not use the Windows sandbox launcher".into(),
             ))
         }
@@ -45,7 +45,7 @@ pub fn run_worker() -> Option<i32> {
         let mut args = std::env::args_os().skip(1);
         if args.next().as_deref() == Some(std::ffi::OsStr::new(WORKER)) {
             return Some(launch_worker(args).unwrap_or_else(|error| {
-                eprintln!("loom: Windows AppContainer launch failed: {error}");
+                eprintln!("nonius: Windows AppContainer launch failed: {error}");
                 125
             }));
         }
@@ -82,7 +82,7 @@ pub fn app_container_status() -> (bool, String) {
 fn launch_worker(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    use loom_platform::{exec::resolve_executable, os::Os};
+    use nonius_platform::{exec::resolve_executable, os::Os};
     use std::path::PathBuf;
 
     let mode = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -141,7 +141,7 @@ fn launch_worker(
     };
     let sandbox = builder
         .preferred_backend(BackendPreference::AppContainer)
-        .identity("loom")
+        .identity("nonius")
         .build()?;
     // sandboxrs 0.1.1 may return the experimental backend even when AppContainer is requested.
     if sandbox.backend() != BackendKind::AppContainer {
@@ -151,7 +151,7 @@ fn launch_worker(
     let mut command = sandbox.command(&executable);
     command.env_clear();
     for (key, value) in
-        loom_platform::process::safe_child_environment(Os::Windows, std::env::vars_os())
+        nonius_platform::process::safe_child_environment(Os::Windows, std::env::vars_os())
     {
         command.env(key, value);
     }
@@ -159,7 +159,7 @@ fn launch_worker(
     // so command-group cannot wrap it directly.
     let mut child = command
         .current_dir(staged_cwd)
-        .env("LOOM_WORKSPACE", &stage)
+        .env("NONIUS_WORKSPACE", &stage)
         .env("TEMP", &temp)
         .env("TMP", &temp)
         .args(args)

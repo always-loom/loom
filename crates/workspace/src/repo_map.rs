@@ -224,7 +224,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir =
-            std::env::temp_dir().join(format!("loom-repo-map-{label}-{}-{unique}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-repo-map-{label}-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -255,7 +255,7 @@ mod tests {
                      pass\n",
         )
         .unwrap();
-        std::fs::write(root.join(".loomignore"), "hidden.rs\n").unwrap();
+        std::fs::write(root.join(".noniusignore"), "hidden.rs\n").unwrap();
         std::fs::write(root.join("hidden.rs"), "pub fn secret() {}\n").unwrap();
 
         let map = build_repo_map(&root, &RepoMapOptions::default());

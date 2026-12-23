@@ -1,8 +1,8 @@
 //! Resolve global and project configuration paths and environment files.
 
 use crate::env::Environment;
-use loom_platform::{dirs::loom_home, os::Os};
-use loom_protocol::{LoomError, Result};
+use nonius_platform::{dirs::nonius_home_read, os::Os};
+use nonius_protocol::{NoniusError, Result};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -13,24 +13,24 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// Build file locations from the Loom data directory and project root.
+    /// Build file locations from the Nonius data directory and project root.
     pub fn from_roots(global_home: Option<&Path>, project_root: Option<&Path>) -> Self {
         Self {
             global_config: global_home.map(|home| home.join("config.toml")),
             dotenv: project_root.map(|root| root.join(".env")),
-            project_config: project_root.map(|root| root.join("loom.toml")),
+            project_config: project_root.map(|root| root.join("nonius.toml")),
         }
     }
 
     /// Discover configuration locations using the provided environment and project directory.
     pub fn discover(environment: &Environment, project_root: Option<&Path>) -> Result<Self> {
-        let home = Os::current().and_then(|os| loom_home(os, environment));
+        let home = Os::current().and_then(|os| nonius_home_read(os, environment));
         let current_dir;
         let project_root = match project_root {
             Some(root) => Some(root),
             None => {
                 current_dir = std::env::current_dir().map_err(|error| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "could not determine the current project directory: {error}"
                     ))
                 })?;
@@ -48,13 +48,13 @@ mod tests {
     #[test]
     fn resolves_global_and_project_configuration_paths() {
         let paths = ConfigPaths::from_roots(
-            Some(Path::new("/home/test/.loom")),
+            Some(Path::new("/home/test/.nonius")),
             Some(Path::new("/work/project")),
         );
 
         assert_eq!(
             paths.global_config.as_deref(),
-            Some(Path::new("/home/test/.loom/config.toml"))
+            Some(Path::new("/home/test/.nonius/config.toml"))
         );
         assert_eq!(
             paths.dotenv.as_deref(),
@@ -62,7 +62,7 @@ mod tests {
         );
         assert_eq!(
             paths.project_config.as_deref(),
-            Some(Path::new("/work/project/loom.toml"))
+            Some(Path::new("/work/project/nonius.toml"))
         );
     }
 
@@ -74,13 +74,13 @@ mod tests {
         assert_eq!(paths.dotenv, Some(PathBuf::from("project/.env")));
         assert_eq!(
             paths.project_config,
-            Some(PathBuf::from("project/loom.toml"))
+            Some(PathBuf::from("project/nonius.toml"))
         );
     }
 
     #[test]
-    fn discovery_uses_loom_home_override() {
-        let environment = Environment::from([("LOOM_HOME".into(), "custom-home".into())]);
+    fn discovery_uses_nonius_home_override() {
+        let environment = Environment::from([("NONIUS_HOME".into(), "custom-home".into())]);
         let paths = ConfigPaths::discover(&environment, Some(Path::new("workspace"))).unwrap();
 
         assert_eq!(
@@ -89,7 +89,7 @@ mod tests {
         );
         assert_eq!(
             paths.project_config,
-            Some(PathBuf::from("workspace/loom.toml"))
+            Some(PathBuf::from("workspace/nonius.toml"))
         );
     }
 }

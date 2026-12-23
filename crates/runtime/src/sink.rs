@@ -1,5 +1,5 @@
 //! Event broadcast channel for multiple subscribers (TUI, logs, server, ...).
-use loom_protocol::event::Event;
+use nonius_protocol::event::Event;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 

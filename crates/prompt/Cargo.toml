@@ -1,5 +1,5 @@
 [package]
-name = "loom-prompt"
+name = "nonius-prompt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-models = { workspace = true }
-loom-skills = { workspace = true }
-loom-workspace = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-models = { workspace = true }
+nonius-skills = { workspace = true }
+nonius-workspace = { workspace = true }
 serde_json = { workspace = true }

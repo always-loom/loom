@@ -1,6 +1,6 @@
 //! Hook payloads and reports shared by the runner and its callers.
 
-use loom_config::HookEvent;
+use nonius_config::HookEvent;
 use serde::Serialize;
 use serde_json::Value;
 

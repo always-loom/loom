@@ -41,7 +41,7 @@ impl SessionStore {
 mod tests {
     use super::*;
     use crate::store::{NewSession, SessionStore};
-    use loom_protocol::{Message, Role};
+    use nonius_protocol::{Message, Role};
 
     #[test]
     fn full_text_search_finds_message_and_obeys_limit() {

@@ -22,7 +22,7 @@ INSTALLER = Path(__file__).resolve().parents[2] / "install.sh"
 
 class TerminalInstall(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="loom-tty-")
+        self.directory = tempfile.TemporaryDirectory(prefix="nonius-tty-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.home = self.root / "home"
@@ -35,9 +35,9 @@ class TerminalInstall(unittest.TestCase):
     def start(self, columns, args=(), **overrides):
         self.transcript = bytearray()
         env = dict(os.environ)
-        for name in ("CI", "LC_ALL", "LC_CTYPE", "LOOM_NONINTERACTIVE", "NO_COLOR", "LOOM_SKIP_SETUP"):
+        for name in ("CI", "LC_ALL", "LC_CTYPE", "NONIUS_NONINTERACTIVE", "NO_COLOR", "NONIUS_SKIP_SETUP"):
             env.pop(name, None)
-        env.update(HOME=str(self.home), LOOM_HOME=str(self.home / ".loom"), SHELL="/bin/zsh",
+        env.update(HOME=str(self.home), NONIUS_HOME=str(self.home / ".nonius"), SHELL="/bin/zsh",
                    COLUMNS=str(columns), TERM="xterm", LANG="en_US.UTF-8", TMPDIR=str(self.root))
         env.update(overrides)
         reader, writer = os.pipe()
@@ -88,7 +88,7 @@ class TerminalInstall(unittest.TestCase):
         self.read_until()
         _, status = os.waitpid(self.pid, 0)
         self.assertEqual(os.waitstatus_to_exitcode(status), code, self.transcript)
-        self.assertEqual(list(self.root.glob("loom-install.*")), [])
+        self.assertEqual(list(self.root.glob("nonius-install.*")), [])
 
     def test_width_and_terminal_modes(self):
         for width, framed in ((40, False), (80, True), (200, True)):
@@ -106,7 +106,7 @@ class TerminalInstall(unittest.TestCase):
         root = self.root / "release"
         root.mkdir()
         fixture(root, self.target, "9.1.2", "good")
-        self.start(80, LOOM_RELEASE_DIR=str(root), NO_COLOR="1")
+        self.start(80, NONIUS_RELEASE_DIR=str(root), NO_COLOR="1")
         self.read_until(b"Install directory")
         os.write(self.tty, (str(self.home / "my bin") + "\n").encode())
         self.read_until(b"Add to PATH")
@@ -114,7 +114,7 @@ class TerminalInstall(unittest.TestCase):
         self.read_until(b"Run the setup wizard")
         os.write(self.tty, b"y\n")
         self.finished()
-        self.assertTrue((self.home / "my bin" / "loom").exists())
+        self.assertTrue((self.home / "my bin" / "nonius").exists())
         self.assertFalse((self.home / ".zshrc").exists())
         self.assertIn(b"+-+-+", self.transcript)
         self.assertNotIn(b"\x1b", self.transcript)
@@ -138,7 +138,7 @@ class TerminalInstall(unittest.TestCase):
             self.fail("HTTPS fixture did not start listening")
         port = (root / "port").read_text()
         self.start(80, ("--yes", "--no-modify-path", "--skip-setup"),
-                   LOOM_RELEASE_BASE=f"https://127.0.0.1:{port}/releases",
+                   NONIUS_RELEASE_BASE=f"https://127.0.0.1:{port}/releases",
                    CURL_CA_BUNDLE=str(root / "cert.pem"))
         self.read_until(b"\x1b[?25l")
         os.write(self.tty, b"\x03")

@@ -1,7 +1,7 @@
 //! Snapshotting the workspace into the shadow Git repository.
 
 use crate::shadow_repo::ShadowRepo;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -137,7 +137,7 @@ impl CheckpointStore {
         let mut entries = Vec::new();
         for result in walker {
             let entry = result.map_err(|error| {
-                LoomError::Internal(format!("checkpoint: could not read workspace: {error}"))
+                NoniusError::Internal(format!("checkpoint: could not read workspace: {error}"))
             })?;
             let path = entry.path();
             if path == self.repo.git_dir() || path.starts_with(self.repo.git_dir()) {
@@ -147,7 +147,7 @@ impl CheckpointStore {
                 continue;
             }
             let file_type = entry.file_type().ok_or_else(|| {
-                LoomError::Internal(format!("checkpoint: could not inspect {}", path.display()))
+                NoniusError::Internal(format!("checkpoint: could not inspect {}", path.display()))
             })?;
             if file_type.is_dir() {
                 continue;
@@ -157,7 +157,7 @@ impl CheckpointStore {
             }
             if file_type.is_symlink() {
                 let target = fs::read_link(path).map_err(|error| {
-                    LoomError::Internal(format!(
+                    NoniusError::Internal(format!(
                         "checkpoint: could not read symlink {}: {error}",
                         path.display()
                     ))
@@ -170,7 +170,7 @@ impl CheckpointStore {
                 });
             } else if file_type.is_file() {
                 let metadata = fs::metadata(path).map_err(|error| {
-                    LoomError::Internal(format!(
+                    NoniusError::Internal(format!(
                         "checkpoint: could not read {}: {error}",
                         path.display()
                     ))
@@ -193,9 +193,9 @@ impl CheckpointStore {
     fn relative(&self, path: &Path) -> Result<PathBuf> {
         let relative = path
             .strip_prefix(self.repo.worktree())
-            .map_err(|_| LoomError::Internal("checkpoint: path escaped the workspace".into()))?;
+            .map_err(|_| NoniusError::Internal("checkpoint: path escaped the workspace".into()))?;
         relative.to_str().map(PathBuf::from).ok_or_else(|| {
-            LoomError::Internal(format!(
+            NoniusError::Internal(format!(
                 "checkpoint: workspace path is not valid UTF-8: {}",
                 path.display()
             ))
@@ -208,14 +208,14 @@ impl CheckpointStore {
         for (index, entry) in entries.iter().enumerate() {
             if entry.is_symlink {
                 let target = entry.target.as_ref().ok_or_else(|| {
-                    LoomError::Internal("checkpoint: missing symlink target".into())
+                    NoniusError::Internal("checkpoint: missing symlink target".into())
                 })?;
                 hashes[index] = self.hash_bytes(target.to_string_lossy().as_bytes())?;
             } else if let Some(path) = entry.relative.to_str() {
                 if path.contains('\n') || path.contains('\r') {
                     let bytes =
                         fs::read(self.repo.worktree().join(&entry.relative)).map_err(|error| {
-                            LoomError::Internal(format!(
+                            NoniusError::Internal(format!(
                                 "checkpoint: could not read {}: {error}",
                                 entry.relative.display()
                             ))
@@ -225,7 +225,7 @@ impl CheckpointStore {
                     batch.push((index, path.to_owned()));
                 }
             } else {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "checkpoint: workspace path is not valid UTF-8: {}",
                     entry.relative.display()
                 )));
@@ -244,13 +244,13 @@ impl CheckpointStore {
                 input.as_bytes(),
             )?;
             let stdout = String::from_utf8(output.stdout).map_err(|error| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "checkpoint: git returned non-UTF-8 output: {error}"
                 ))
             })?;
             let returned = stdout.lines().collect::<Vec<_>>();
             if returned.len() != batch.len() {
-                return Err(LoomError::Internal(format!(
+                return Err(NoniusError::Internal(format!(
                     "checkpoint: git hashed {} of {} files",
                     returned.len(),
                     batch.len()
@@ -268,7 +268,7 @@ impl CheckpointStore {
             .repo
             .run_with_input(false, &["hash-object", "-w", "--stdin"], bytes)?;
         let stdout = String::from_utf8(output.stdout).map_err(|error| {
-            LoomError::Internal(format!("checkpoint: non-UTF-8 git output: {error}"))
+            NoniusError::Internal(format!("checkpoint: non-UTF-8 git output: {error}"))
         })?;
         Ok(stdout.trim().to_owned())
     }
@@ -277,7 +277,7 @@ impl CheckpointStore {
         let mut input = Vec::new();
         for (entry, hash) in entries.iter().zip(hashes) {
             let path = entry.relative.to_str().ok_or_else(|| {
-                LoomError::Internal(format!(
+                NoniusError::Internal(format!(
                     "checkpoint: workspace path is not valid UTF-8: {}",
                     entry.relative.display()
                 ))
@@ -296,7 +296,7 @@ impl CheckpointStore {
             &input,
         )?;
         if !output.status.success() {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "checkpoint: git could not update the index".into(),
             ));
         }
@@ -321,7 +321,7 @@ impl CheckpointStore {
             Err(error) => return Err(error),
         };
         let stdout = String::from_utf8(output.stdout).map_err(|error| {
-            LoomError::Internal(format!("checkpoint: non-UTF-8 git output: {error}"))
+            NoniusError::Internal(format!("checkpoint: non-UTF-8 git output: {error}"))
         })?;
         let mut checkpoints = Vec::new();
         for line in stdout.lines() {
@@ -330,7 +330,7 @@ impl CheckpointStore {
                 .next()
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| {
-                    LoomError::Internal("checkpoint: malformed git log output".into())
+                    NoniusError::Internal("checkpoint: malformed git log output".into())
                 })?;
             let created_at = parts
                 .next()
@@ -354,7 +354,7 @@ impl CheckpointStore {
             .into_iter()
             .find(|checkpoint| checkpoint.id == id)
             .ok_or_else(|| {
-                LoomError::Internal(format!("checkpoint: commit '{id}' no longer exists"))
+                NoniusError::Internal(format!("checkpoint: commit '{id}' no longer exists"))
             })
     }
 
@@ -363,7 +363,7 @@ impl CheckpointStore {
     pub(crate) fn resolve(&self, target: &str) -> Result<String> {
         let checkpoints = self.list(0)?;
         if checkpoints.is_empty() {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "checkpoint: there are no checkpoints yet".into(),
             ));
         }
@@ -382,7 +382,7 @@ impl CheckpointStore {
             return Ok(matches[0].id.clone());
         }
         if matches.len() > 1 {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "checkpoint id '{target}' is ambiguous; matches: {}",
                 matches
                     .iter()
@@ -400,7 +400,7 @@ impl CheckpointStore {
             return Ok(matches[0].id.clone());
         }
         if matches.len() > 1 {
-            return Err(LoomError::Internal(format!(
+            return Err(NoniusError::Internal(format!(
                 "checkpoint message '{target}' is ambiguous; matches: {}",
                 matches
                     .iter()
@@ -410,7 +410,7 @@ impl CheckpointStore {
             )));
         }
 
-        Err(LoomError::Internal(format!(
+        Err(NoniusError::Internal(format!(
             "checkpoint '{target}' was not found; run /rewind to list checkpoints"
         )))
     }
@@ -460,7 +460,7 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "loom-checkpoint-{label}-{}-{nanos}",
+                "nonius-checkpoint-{label}-{}-{nanos}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).unwrap();

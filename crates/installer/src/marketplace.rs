@@ -7,8 +7,8 @@ use std::{
     process::{Command, Output},
 };
 
-use loom_marketplace::{MarketplaceIndex, Source, SourceKind};
-use loom_protocol::{LoomError, Result};
+use nonius_marketplace::{MarketplaceIndex, Source, SourceKind};
+use nonius_protocol::{NoniusError, Result};
 use url::Url;
 
 pub fn index_path(home: &Path, alias: &str) -> Result<PathBuf> {
@@ -178,7 +178,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<Output> {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env(
             "GIT_CONFIG_GLOBAL",
-            dir.join(".git").join("loom-empty-config"),
+            dir.join(".git").join("nonius-empty-config"),
         )
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
@@ -220,11 +220,11 @@ fn text(output: &Output) -> Result<&str> {
         .map_err(|_| config("verified marketplace Git output is not UTF-8"))
 }
 
-fn config(message: impl Into<String>) -> LoomError {
-    LoomError::Config(message.into())
+fn config(message: impl Into<String>) -> NoniusError {
+    NoniusError::Config(message.into())
 }
 
-fn io_error(error: std::io::Error) -> LoomError {
+fn io_error(error: std::io::Error) -> NoniusError {
     config(format!("verified marketplace: {error}"))
 }
 

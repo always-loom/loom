@@ -31,10 +31,10 @@ pub use process::run_process;
 pub use skill::SkillTool;
 
 use async_trait::async_trait;
-use loom_permission::{PermissionAction, PermissionManager, PermissionOutcome, PermissionRequest};
-use loom_platform::os::{Os, PathStyle};
-use loom_protocol::{op::Approval, LoomError, Result};
-use loom_sandbox::SandboxPolicy;
+use nonius_permission::{PermissionAction, PermissionManager, PermissionOutcome, PermissionRequest};
+use nonius_platform::os::{Os, PathStyle};
+use nonius_protocol::{op::Approval, NoniusError, Result};
+use nonius_sandbox::SandboxPolicy;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
@@ -86,14 +86,14 @@ pub struct ToolContext {
     task_approval_handler: Option<Arc<dyn ToolApprovalHandler>>,
     question_handler: Option<Arc<dyn QuestionHandler>>,
     todos: todo::TodoList,
-    external_file_trust: Option<loom_permission::path_trust::PathTrust>,
+    external_file_trust: Option<nonius_permission::path_trust::PathTrust>,
 }
 
 impl ToolContext {
     /// Create a context with a canonicalized working directory.
     pub fn new(workspace_root: impl AsRef<Path>, cancellation: CancellationToken) -> Result<Self> {
         let os = Os::current().ok_or_else(|| {
-            LoomError::Internal("this operating system is not supported by loom-tools".into())
+            NoniusError::Internal("this operating system is not supported by nonius-tools".into())
         })?;
         Self::with_os(workspace_root, cancellation, os)
     }
@@ -104,19 +104,19 @@ impl ToolContext {
         os: Os,
     ) -> Result<Self> {
         let workspace_root =
-            fs::canonicalize(workspace_root.as_ref()).map_err(|error| LoomError::Tool {
+            fs::canonicalize(workspace_root.as_ref()).map_err(|error| NoniusError::Tool {
                 name: "context".into(),
                 message: format!("workspace could not be opened: {error}"),
             })?;
         if !workspace_root.is_dir() {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "context".into(),
                 message: "workspace must be a directory".into(),
             });
         }
         let workspace_dir =
             cap_std::fs::Dir::open_ambient_dir(&workspace_root, cap_std::ambient_authority())
-                .map_err(|error| LoomError::Tool {
+                .map_err(|error| NoniusError::Tool {
                     name: "context".into(),
                     message: format!("workspace could not be anchored: {error}"),
                 })?;
@@ -147,7 +147,7 @@ impl ToolContext {
 
     pub fn with_external_file_trust(
         mut self,
-        trust: Option<loom_permission::path_trust::PathTrust>,
+        trust: Option<nonius_permission::path_trust::PathTrust>,
     ) -> Self {
         self.external_file_trust = trust;
         self
@@ -166,7 +166,7 @@ impl ToolContext {
                 )
             })?;
             let request = PermissionRequest::file(
-                loom_protocol::op::EXTERNAL_FILE_APPROVAL,
+                nonius_protocol::op::EXTERNAL_FILE_APPROVAL,
                 PermissionAction::Read,
                 path,
             );
@@ -250,7 +250,7 @@ impl ToolContext {
         let handler = self
             .question_handler
             .as_ref()
-            .ok_or_else(|| LoomError::Tool {
+            .ok_or_else(|| NoniusError::Tool {
                 name: "ask_question".into(),
                 message: "interactive questions are not available in this context".into(),
             })?;
@@ -379,7 +379,7 @@ impl ToolContext {
         after: Option<&str>,
     ) -> Result<Option<String>> {
         let diff = before.and_then(|before| {
-            loom_permission::diff::TextDiff::new(before, after.unwrap_or_default()).ok()
+            nonius_permission::diff::TextDiff::new(before, after.unwrap_or_default()).ok()
         });
         let preview = diff
             .as_ref()
@@ -388,7 +388,7 @@ impl ToolContext {
         let supports_hunks = after.is_some()
             && diff
                 .as_ref()
-                .is_some_and(loom_permission::diff::TextDiff::is_selectable);
+                .is_some_and(nonius_permission::diff::TextDiff::is_selectable);
         let request = PermissionRequest::file(tool, PermissionAction::Write, path);
         let selected = self
             .authorize_permission_preview(request, preview, supports_hunks)
@@ -416,7 +416,7 @@ impl ToolContext {
         supports_hunks: bool,
     ) -> Result<Option<Vec<usize>>> {
         if self.cancellation.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         match self.permissions.precheck(&request) {
             PermissionOutcome::Allowed => self.permissions.authorize(&request).map(|_| None),
@@ -429,11 +429,11 @@ impl ToolContext {
                     ));
                 };
                 let decision = tokio::select! {
-                    _ = self.cancellation.cancelled() => return Err(LoomError::Cancelled),
+                    _ = self.cancellation.cancelled() => return Err(NoniusError::Cancelled),
                     decision = handler.request_approval(&request, &reason, diff.as_deref()) => decision?,
                 };
                 if self.cancellation.is_cancelled() {
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 if let Approval::AllowHunks(hunks) = decision {
                     if !supports_hunks || diff.is_none() {
@@ -501,7 +501,7 @@ pub(crate) async fn verify_preview_source(
     Ok(())
 }
 
-fn permission_error(request: &PermissionRequest, reason: String) -> LoomError {
+fn permission_error(request: &PermissionRequest, reason: String) -> NoniusError {
     tool_error(&request.tool, format!("access denied: {reason}"))
 }
 
@@ -517,26 +517,26 @@ pub trait Tool: Send + Sync {
 }
 
 pub(crate) fn parse_arguments<T: DeserializeOwned>(tool: &str, arguments: Value) -> Result<T> {
-    serde_json::from_value(arguments).map_err(|error| LoomError::Tool {
+    serde_json::from_value(arguments).map_err(|error| NoniusError::Tool {
         name: tool.into(),
         message: format!("invalid arguments: {error}"),
     })
 }
 
-pub(crate) fn tool_error(tool: &str, message: impl Into<String>) -> LoomError {
-    LoomError::Tool {
+pub(crate) fn tool_error(tool: &str, message: impl Into<String>) -> NoniusError {
+    NoniusError::Tool {
         name: tool.into(),
         message: message.into(),
     }
 }
 
-pub(crate) fn io_error(tool: &str, action: &str, error: std::io::Error) -> LoomError {
+pub(crate) fn io_error(tool: &str, action: &str, error: std::io::Error) -> NoniusError {
     tool_error(tool, format!("{action}: {error}"))
 }
 
 pub(crate) fn ensure_not_cancelled(context: &ToolContext) -> Result<()> {
     if context.cancellation.is_cancelled() {
-        Err(LoomError::Cancelled)
+        Err(NoniusError::Cancelled)
     } else {
         Ok(())
     }
@@ -672,7 +672,7 @@ async fn resolve_read_path(
             .join(validate_relative_path(raw, context.os.path_style(), tool)?)
     };
     let resolved = tokio::select! {
-        _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
+        _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
         result = tokio::fs::canonicalize(&candidate) => {
             result.map_err(|error| io_error(tool, "could not access path", error))?
         }
@@ -766,7 +766,7 @@ pub(crate) async fn read_text_file(
     let mut reader = file.take(MAX_TEXT_FILE_BYTES + 1);
     let mut bytes = Vec::new();
     tokio::select! {
-        _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
+        _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
         result = reader.read_to_end(&mut bytes) => {
             result.map_err(|error| io_error(tool, "failed to read file", error))?;
         }
@@ -799,7 +799,7 @@ pub(crate) async fn write_file_atomically(
     let mut file = None;
     for _ in 0..16 {
         let id = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
-        let candidate = PathBuf::from(format!(".loom-{}-{id}.tmp", std::process::id()));
+        let candidate = PathBuf::from(format!(".nonius-{}-{id}.tmp", std::process::id()));
         match parent.open_with(
             &candidate,
             cap_std::fs::OpenOptions::new().write(true).create_new(true),
@@ -819,19 +819,19 @@ pub(crate) async fn write_file_atomically(
 
     let write_result = async {
         tokio::select! {
-            _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
             result = file.write_all(contents) => {
                 result.map_err(|error| io_error(tool, "failed to write temporary file", error))?
             }
         }
         tokio::select! {
-            _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
             result = file.flush() => {
                 result.map_err(|error| io_error(tool, "failed to finish writing", error))?
             }
         }
         tokio::select! {
-            _ = context.cancellation.cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
             result = file.sync_all() => {
                 result.map_err(|error| io_error(tool, "failed to sync temporary file", error))?
             }
@@ -849,7 +849,7 @@ pub(crate) async fn write_file_atomically(
         let rename = tokio::select! {
             _ = context.cancellation.cancelled() => {
                 let _ = parent.remove_file(&temporary);
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
             result = rename_capability(&parent, &temporary, &filename) => result,
         };
@@ -862,7 +862,7 @@ pub(crate) async fn write_file_atomically(
                     tokio::select! {
                         _ = context.cancellation.cancelled() => {
                             let _ = parent.remove_file(&temporary);
-                            return Err(LoomError::Cancelled);
+                            return Err(NoniusError::Cancelled);
                         }
                         _ = tokio::time::sleep(Duration::from_millis(10 * (attempt + 1))) => {}
                     }
@@ -989,7 +989,7 @@ pub(crate) mod test_support {
         pub fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-tools-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-tools-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 
 /// How a plugin source is fetched.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl Source {
     pub fn parse(input: &str) -> Result<Self> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
-            return Err(LoomError::Config("plugin source is empty".into()));
+            return Err(NoniusError::Config("plugin source is empty".into()));
         }
 
         let (body, rev) = split_revision(trimmed);

@@ -1,6 +1,6 @@
 //! Pending request brokers: tools request approval or user answers, and the frontend responds via `Op`.
 use crate::sink::EventSink;
-use loom_protocol::{event::Event, op::Approval};
+use nonius_protocol::{event::Event, op::Approval};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

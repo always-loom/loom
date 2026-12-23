@@ -1,13 +1,13 @@
-use loom_config::{Config, ModelConfig};
-use loom_core::{BuiltinCommand, CoreBuilder, InputCommand};
-use loom_protocol::{
+use nonius_config::{Config, ModelConfig};
+use nonius_core::{BuiltinCommand, CoreBuilder, InputCommand};
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Approval, Op, UserInput},
-    ChatRequest, ContentBlock, LoomError, Result, StreamEvent, TokenUsage,
+    ChatRequest, ContentBlock, NoniusError, Result, StreamEvent, TokenUsage,
 };
-use loom_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
-use loom_runtime::CancellationToken;
-use loom_session::SessionStore;
+use nonius_provider::{mock::MockProvider, LlmProvider, ProviderCapabilities, ProviderStream};
+use nonius_runtime::CancellationToken;
+use nonius_session::SessionStore;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -27,7 +27,7 @@ impl TempDir {
     fn new() -> Self {
         let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("loom-core-test-{}-{sequence}", std::process::id()));
+            std::env::temp_dir().join(format!("nonius-core-test-{}-{sequence}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -59,7 +59,7 @@ fn config() -> Config {
     }
 }
 
-fn core(root: &Path, provider: Arc<MockProvider>) -> loom_core::Core {
+fn core(root: &Path, provider: Arc<MockProvider>) -> nonius_core::Core {
     CoreBuilder::from_config(config(), root)
         .with_provider(provider)
         .with_session_store(SessionStore::in_memory().unwrap())
@@ -314,7 +314,7 @@ async fn budget_checks_fallback_before_sending_to_its_provider() {
     });
     provider
         .script
-        .push_error(LoomError::Network("temporary error".into()))
+        .push_error(NoniusError::Network("temporary error".into()))
         .unwrap();
     let core = CoreBuilder::from_config(config, root.path())
         .with_provider(provider.clone())
@@ -337,17 +337,17 @@ async fn budget_checks_fallback_before_sending_to_its_provider() {
 
 #[tokio::test]
 async fn blocks_a_configured_credential_even_without_a_recognizable_pattern() {
-    use loom_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
+    use nonius_config::{env::Environment, paths::ConfigPaths, ConfigLoader};
 
     let root = TempDir::new();
     fs::write(
-        root.path().join("loom.toml"),
+        root.path().join("nonius.toml"),
         r#"
 version = 1
 default_model = "mock-model"
 
 [providers.openai]
-api_key_env = "LOOM_TEST_PROVIDER_KEY"
+api_key_env = "NONIUS_TEST_PROVIDER_KEY"
 
 [models.mock-model]
 provider = "openai"
@@ -357,7 +357,7 @@ provider = "openai"
     let key = "random-local-example";
     let config = ConfigLoader::new(ConfigPaths::from_roots(None, Some(root.path())))
         .load_with_env(&Environment::from([(
-            "LOOM_TEST_PROVIDER_KEY".into(),
+            "NONIUS_TEST_PROVIDER_KEY".into(),
             key.into(),
         )]))
         .unwrap();
@@ -441,7 +441,7 @@ async fn session_switch_and_resume_use_the_configured_model_route() {
     assert!(!core.model_supports_images());
     let invalid = core.session_with_model(id, "unavailable").await;
     assert!(
-        matches!(invalid, Err(LoomError::Config(message)) if message.contains("provider 'missing'"))
+        matches!(invalid, Err(NoniusError::Config(message)) if message.contains("provider 'missing'"))
     );
 
     let resumed = core.resume_session(id).await.unwrap();
@@ -496,7 +496,7 @@ async fn configured_fallback_reports_the_route_and_records_usage_for_the_respond
     });
     provider
         .script
-        .push_error(LoomError::Network("offline".into()))
+        .push_error(NoniusError::Network("offline".into()))
         .unwrap();
     let reply = || {
         vec![
@@ -794,15 +794,15 @@ async fn assembled_core_uses_real_write_tool_after_runtime_approval() {
 #[cfg(unix)]
 #[tokio::test]
 async fn assembled_core_runs_custom_tool_after_approval() {
-    use loom_config::{CustomToolConfig, CustomToolSettings};
+    use nonius_config::{CustomToolConfig, CustomToolSettings};
     use std::os::unix::fs::PermissionsExt;
 
     let root = TempDir::new();
     #[cfg(target_os = "linux")]
-    if let Err(error) = loom_sandbox::linux::run_in_restricted_thread(
-        loom_sandbox::SandboxPolicy::WorkspaceWrite,
+    if let Err(error) = nonius_sandbox::linux::run_in_restricted_thread(
+        nonius_sandbox::SandboxPolicy::WorkspaceWrite,
         root.path(),
-        || Ok::<_, LoomError>(()),
+        || Ok::<_, NoniusError>(()),
     ) {
         if error
             .to_string()
@@ -1004,7 +1004,7 @@ fn malformed_provider_configuration_fails_before_network_use() {
     config.active_provider = Some("custom".into());
     config.models.get_mut("mock-model").unwrap().provider = "custom".into();
     let result = CoreBuilder::from_config(config, root.path()).build();
-    assert!(matches!(result, Err(LoomError::Config(_))));
+    assert!(matches!(result, Err(NoniusError::Config(_))));
 }
 
 fn write_custom_command(home: &Path, name: &str, body: &str) {
@@ -1017,7 +1017,7 @@ fn write_custom_command(home: &Path, name: &str, body: &str) {
     .unwrap();
 }
 
-fn core_with_home(root: &Path, home: &Path) -> loom_core::Core {
+fn core_with_home(root: &Path, home: &Path) -> nonius_core::Core {
     CoreBuilder::from_config(config(), root)
         .with_provider(Arc::new(MockProvider::default()))
         .with_data_home(Some(home.to_path_buf()))
@@ -1078,7 +1078,7 @@ fn core_loads_plugin_skills_commands_and_hooks() {
     )
     .unwrap();
 
-    let plugin = loom_plugin::Plugin::load(&plugin_root).unwrap();
+    let plugin = nonius_plugin::Plugin::load(&plugin_root).unwrap();
     let builder = CoreBuilder::from_config(config(), root.path().join("project"))
         .with_provider(Arc::new(MockProvider::default()))
         .with_data_home(Some(root.path().join("home")))

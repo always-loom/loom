@@ -120,7 +120,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-exec-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-exec-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn finds_an_executable_on_a_unix_path() {
         let dir = temp_dir();
-        let bin = dir.0.join("loom-test-bin");
+        let bin = dir.0.join("nonius-test-bin");
         fs::write(&bin, b"#!/bin/sh\n").unwrap();
         make_executable(&bin, true);
         let path = dir.0.to_string_lossy();
@@ -158,7 +158,7 @@ mod tests {
                 Os::Linux,
                 Some(&path),
                 None,
-                "loom-test-bin",
+                "nonius-test-bin",
                 Path::new("/")
             ),
             Some(bin)
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn ignores_a_non_executable_file_on_a_unix_path() {
         let dir = temp_dir();
-        let bin = dir.0.join("loom-not-executable");
+        let bin = dir.0.join("nonius-not-executable");
         fs::write(&bin, b"x").unwrap();
         make_executable(&bin, false);
         let path = dir.0.to_string_lossy();
@@ -210,7 +210,7 @@ mod tests {
                 Os::Linux,
                 Some(&path),
                 None,
-                "loom-not-executable",
+                "nonius-not-executable",
                 Path::new("/")
             ),
             None
@@ -224,7 +224,7 @@ mod tests {
                 Os::Linux,
                 Some(""),
                 None,
-                "loom-missing-bin",
+                "nonius-missing-bin",
                 Path::new("/")
             ),
             None

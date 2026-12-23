@@ -1,6 +1,6 @@
 //! Check configuration and runtime security boundaries.
 
-use loom_core::{CheckStatus, CoreBuilder};
+use nonius_core::{CheckStatus, CoreBuilder};
 
 pub fn run(builder: &CoreBuilder) -> bool {
     let checks = builder.doctor_report();

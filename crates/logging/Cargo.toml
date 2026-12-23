@@ -1,5 +1,5 @@
 [package]
-name = "loom-logging"
+name = "nonius-logging"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-security = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-security = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

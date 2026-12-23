@@ -1,8 +1,8 @@
-//! Subperintah `loom model` (list, default, remove).
+//! Subperintah `nonius model` (list, default, remove).
 
 use clap::Subcommand;
-use loom_core::provider_setup::{load_config_here, remove_model_here, set_default_model_here};
-use loom_protocol::Result;
+use nonius_core::provider_setup::{load_config_here, remove_model_here, set_default_model_here};
+use nonius_protocol::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum ModelCommand {

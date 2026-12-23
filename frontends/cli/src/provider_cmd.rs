@@ -1,7 +1,7 @@
-//! Subperintah `loom provider` dan setup interaktif berbasis deteksi model.
+//! Subperintah `nonius provider` dan setup interaktif berbasis deteksi model.
 
 use clap::{Args, Subcommand};
-use loom_core::{
+use nonius_core::{
     credentials,
     provider_setup::{
         chat_base, discover_target, discover_target_details, install_provider_here_with_metadata,
@@ -12,7 +12,7 @@ use loom_core::{
     AddProviderOutcome, AddProviderRequest, CoreBuilder, Credential, DiscoveredModel, KeySource,
     ModelMetadata, Preset, PRESETS,
 };
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     fs::OpenOptions,
     io::{self, IsTerminal, Read, Write},
@@ -110,7 +110,7 @@ pub async fn interactive_setup(project_root: &Path) -> Result<()> {
     match path.symlink_metadata() {
         Ok(_) => {
             println!(
-                "Configuration already exists at {}; use `loom provider add` to add or update providers.",
+                "Configuration already exists at {}; use `nonius provider add` to add or update providers.",
                 path.display()
             );
             crate::setup_cmd::write_env_example(project_root);
@@ -118,19 +118,19 @@ pub async fn interactive_setup(project_root: &Path) -> Result<()> {
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "failed to inspect {}: {error}",
                 path.display()
             )));
         }
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err(LoomError::Config(
-            "loom setup needs an interactive terminal; use `loom setup --model <id>` or `loom provider add`".into(),
+        return Err(NoniusError::Config(
+            "nonius setup needs an interactive terminal; use `nonius setup --model <id>` or `nonius provider add`".into(),
         ));
     }
 
-    println!("Loom setup");
+    println!("Nonius setup");
     add(
         AddProviderArgs {
             provider: None,
@@ -149,7 +149,7 @@ pub async fn interactive_setup(project_root: &Path) -> Result<()> {
 
 async fn add(args: AddProviderArgs, append_template: bool) -> Result<()> {
     if args.key_stdin && args.key_env.is_some() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "use either --key-stdin or --key-env, not both".into(),
         ));
     }
@@ -159,7 +159,7 @@ async fn add(args: AddProviderArgs, append_template: bool) -> Result<()> {
         Some(value) => parse_preset(value)?,
         None if interactive => prompt_preset()?,
         None => {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "--provider is required when standard input is not a terminal".into(),
             ));
         }
@@ -169,7 +169,7 @@ async fn add(args: AddProviderArgs, append_template: bool) -> Result<()> {
         Some(value) => Some(value),
         None if interactive => prompt_endpoint(preset)?,
         None if preset.is_custom() => {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "--endpoint is required for the custom provider".into(),
             ));
         }
@@ -196,7 +196,7 @@ async fn add(args: AddProviderArgs, append_template: bool) -> Result<()> {
         validate_model_id(model)?;
         (model.to_owned(), ModelMetadata::default())
     } else if !interactive {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "--model is required when standard input is not a terminal".into(),
         ));
     } else {
@@ -232,17 +232,17 @@ pub(crate) fn validate_unattended(
     model: Option<&str>,
 ) -> Result<()> {
     if preset.is_custom() && endpoint.is_none_or(|value| value.trim().is_empty()) {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "--endpoint is required for the custom provider".into(),
         ));
     }
     if preset != Preset::Ollama && credential.is_none() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "pass --key-stdin or --key-env <VAR> when running without a terminal".into(),
         ));
     }
     let Some(model) = model else {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "--model is required when running without a terminal".into(),
         ));
     };
@@ -279,11 +279,11 @@ fn resolve_credential(
     if args.key_stdin {
         let mut key = String::new();
         io::stdin().read_to_string(&mut key).map_err(|error| {
-            LoomError::Config(format!("failed to read API key from stdin: {error}"))
+            NoniusError::Config(format!("failed to read API key from stdin: {error}"))
         })?;
         let key = key.trim().to_owned();
         if key.is_empty() {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "API key from --key-stdin is empty".into(),
             ));
         }
@@ -293,7 +293,7 @@ fn resolve_credential(
         return Ok(Credential::Existing);
     }
     if !interactive {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "pass --key-stdin or --key-env <VAR> when running without a terminal".into(),
         ));
     }
@@ -312,10 +312,10 @@ fn resolve_credential(
         }
     }
     let key = rpassword::prompt_password("Enter your API key (hidden): ")
-        .map_err(|error| LoomError::Config(format!("failed to read API key: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("failed to read API key: {error}")))?;
     let key = key.trim().to_owned();
     if key.is_empty() {
-        return Err(LoomError::Config("API key cannot be empty".into()));
+        return Err(NoniusError::Config("API key cannot be empty".into()));
     }
     Ok(Credential::Key(key))
 }
@@ -333,7 +333,7 @@ async fn choose_model_interactively(
                 .filter(|value| !value.trim().is_empty())
                 .cloned()
                 .ok_or_else(|| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "environment variable '{variable}' is not set or empty"
                     ))
                 })?;
@@ -428,7 +428,7 @@ fn prompt_preset() -> Result<Preset> {
     loop {
         let selection = prompt(&format!("Provider [1-{}, q to cancel]: ", PRESETS.len()))?;
         if selection.eq_ignore_ascii_case("q") {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         if let Some(preset) = selection
             .parse::<usize>()
@@ -473,14 +473,14 @@ fn prompt(label: &str) -> Result<String> {
     print!("{label}");
     io::stdout()
         .flush()
-        .map_err(|_| LoomError::Config("failed to display the prompt".into()))?;
+        .map_err(|_| NoniusError::Config("failed to display the prompt".into()))?;
     let mut line = String::new();
     if io::stdin()
         .read_line(&mut line)
-        .map_err(|_| LoomError::Config("failed to read input".into()))?
+        .map_err(|_| NoniusError::Config("failed to read input".into()))?
         == 0
     {
-        return Err(LoomError::Cancelled);
+        return Err(NoniusError::Cancelled);
     }
     Ok(line.trim().to_owned())
 }

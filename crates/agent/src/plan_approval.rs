@@ -1,7 +1,7 @@
 //! Request explicit approval before the agent leaves plan mode.
 
-use loom_protocol::op::Approval;
-use loom_runtime::TurnContext;
+use nonius_protocol::op::Approval;
+use nonius_runtime::TurnContext;
 
 const MAX_PLAN_SUMMARY_CHARS: usize = 4_000;
 

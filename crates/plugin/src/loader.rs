@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use loom_config::McpServerConfig;
-use loom_protocol::{LoomError, Result};
-use loom_skills::{SkillIndex, SkillRoot};
+use nonius_config::McpServerConfig;
+use nonius_protocol::{NoniusError, Result};
+use nonius_skills::{SkillIndex, SkillRoot};
 use serde::Deserialize;
 
 use crate::manifest::PluginManifest;
@@ -22,20 +22,20 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// Load the plugin at `root`, accepting either `plugin.json` or `.loom-plugin/plugin.json`.
+    /// Load the plugin at `root`, accepting either `plugin.json` or `.nonius-plugin/plugin.json`.
     pub fn load(root: impl AsRef<Path>) -> Result<Self> {
         let root = std::fs::canonicalize(root.as_ref()).map_err(|source| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not open plugin directory {}: {source}",
                 root.as_ref().display()
             ))
         })?;
         let manifest_path = if root.join("plugin.json").is_file() {
             root.join("plugin.json")
-        } else if root.join(".loom-plugin/plugin.json").is_file() {
-            root.join(".loom-plugin/plugin.json")
+        } else if root.join(".nonius-plugin/plugin.json").is_file() {
+            root.join(".nonius-plugin/plugin.json")
         } else {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "no plugin.json found in {}",
                 root.display()
             )));
@@ -58,7 +58,7 @@ impl Plugin {
         };
         let mcp_servers = match mcp_path {
             Some(path) => parse_mcp_config(&fs::read_to_string(&path).map_err(|source| {
-                LoomError::Config(format!("could not read {}: {source}", path.display()))
+                NoniusError::Config(format!("could not read {}: {source}", path.display()))
             })?)?,
             None => BTreeMap::new(),
         };
@@ -77,7 +77,7 @@ impl Plugin {
         let entries = match std::fs::read_dir(dir.as_ref()) {
             Ok(entries) => entries,
             Err(source) => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "could not read plugin directory {}: {source}",
                     dir.as_ref().display()
                 )))
@@ -88,7 +88,7 @@ impl Plugin {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(source) => {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "could not read plugin entry: {source}"
                     )))
                 }
@@ -96,7 +96,7 @@ impl Plugin {
             let is_dir = match entry.file_type() {
                 Ok(file_type) => file_type.is_dir(),
                 Err(source) => {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "could not stat plugin entry: {source}"
                     )))
                 }
@@ -125,10 +125,10 @@ impl Plugin {
     }
 
     /// Slash-command root, when the plugin declares or ships commands.
-    pub fn command_root(&self) -> Option<loom_commands::CommandRoot> {
+    pub fn command_root(&self) -> Option<nonius_commands::CommandRoot> {
         self.commands_dir
             .as_ref()
-            .map(|path| loom_commands::CommandRoot::plugin(path.clone()))
+            .map(|path| nonius_commands::CommandRoot::plugin(path.clone()))
     }
 
     /// MCP servers declared by the plugin.
@@ -148,13 +148,13 @@ impl Plugin {
             roots.push(root);
         }
         SkillIndex::load(&roots)
-            .map_err(|source| LoomError::Config(format!("could not load plugin skills: {source}")))
+            .map_err(|source| NoniusError::Config(format!("could not load plugin skills: {source}")))
     }
 }
 
 fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf> {
     if relative.is_absolute() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "plugin path {} must be relative to the plugin root",
             relative.display()
         )));
@@ -165,13 +165,13 @@ fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf> {
             std::path::Component::Normal(part) => {
                 current.push(part);
                 let meta = fs::symlink_metadata(&current).map_err(|source| {
-                    LoomError::Config(format!(
+                    NoniusError::Config(format!(
                         "plugin asset {} does not exist or cannot be inspected: {source}",
                         current.display()
                     ))
                 })?;
                 if meta.file_type().is_symlink() {
-                    return Err(LoomError::Config(format!(
+                    return Err(NoniusError::Config(format!(
                         "plugin asset {} must not traverse symlinks",
                         relative.display()
                     )));
@@ -179,7 +179,7 @@ fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf> {
             }
             std::path::Component::CurDir => {}
             _ => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "plugin path {} must not contain '..'",
                     relative.display()
                 )));
@@ -187,19 +187,19 @@ fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf> {
         }
     }
     let canon_root = fs::canonicalize(root).map_err(|source| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "could not canonicalize plugin root {}: {source}",
             root.display()
         ))
     })?;
     let canon_target = fs::canonicalize(&current).map_err(|source| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "plugin asset {} does not exist: {source}",
             current.display()
         ))
     })?;
     if !canon_target.starts_with(&canon_root) {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "plugin asset {} escapes plugin root",
             relative.display()
         )));
@@ -218,7 +218,7 @@ fn parse_mcp_config(text: &str) -> Result<BTreeMap<String, McpServerConfig>> {
         return Ok(config.mcp_servers);
     }
     serde_json::from_str::<BTreeMap<String, McpServerConfig>>(text)
-        .map_err(|source| LoomError::Config(format!("invalid MCP configuration: {source}")))
+        .map_err(|source| NoniusError::Config(format!("invalid MCP configuration: {source}")))
 }
 
 /// Re-exported for callers that need to name the manifest type explicitly.
@@ -235,7 +235,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-plugin-test-{}-{}",
+                "nonius-plugin-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

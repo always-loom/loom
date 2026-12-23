@@ -36,7 +36,7 @@ pub fn walk(root: &Path) -> Walk {
     let mut builder = WalkBuilder::new(root);
     builder
         .standard_filters(true)
-        .add_custom_ignore_filename(".loomignore")
+        .add_custom_ignore_filename(".noniusignore")
         .follow_links(false);
 
     if broad {
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn walk_skips_heavy_dirs_outside_git_repo() {
-        let dir = std::env::temp_dir().join(format!("loom-ws-ignore-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nonius-ws-ignore-{}", std::process::id()));
         let heavy = dir.join("node_modules");
         fs::create_dir_all(&heavy).unwrap();
         fs::write(heavy.join("big.js"), "x").unwrap();

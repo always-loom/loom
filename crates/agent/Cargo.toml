@@ -1,5 +1,5 @@
 [package]
-name = "loom-agent"
+name = "nonius-agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,22 +9,22 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-memory = { workspace = true }
+nonius-memory = { workspace = true }
 async-trait = { workspace = true }
 futures-util = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
-loom-models = { workspace = true }
-loom-provider = { workspace = true }
-loom-tools = { workspace = true }
-loom-prompt = { workspace = true }
-loom-session = { workspace = true }
-loom-permission = { workspace = true }
-loom-sandbox = { workspace = true }
-loom-mcp = { workspace = true }
-loom-skills = { workspace = true }
-loom-security = { workspace = true }
-loom-attachments = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
+nonius-models = { workspace = true }
+nonius-provider = { workspace = true }
+nonius-tools = { workspace = true }
+nonius-prompt = { workspace = true }
+nonius-session = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-sandbox = { workspace = true }
+nonius-mcp = { workspace = true }
+nonius-skills = { workspace = true }
+nonius-security = { workspace = true }
+nonius-attachments = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }

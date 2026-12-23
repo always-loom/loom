@@ -1,6 +1,6 @@
 //! Migrate TOML configuration file versions.
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use toml::Value;
 
 pub const CURRENT_CONFIG_VERSION: u32 = 1;
@@ -10,7 +10,7 @@ pub const CURRENT_CONFIG_VERSION: u32 = 1;
 /// Files without `version` are treated as version 0 and upgraded to the first version.
 pub fn migrate(config: &mut Value) -> Result<u32> {
     let Some(table) = config.as_table_mut() else {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "TOML configuration must be a top-level table".into(),
         ));
     };
@@ -18,18 +18,18 @@ pub fn migrate(config: &mut Value) -> Result<u32> {
     let mut version = match table.get("version") {
         None => 0,
         Some(Value::Integer(version)) => u32::try_from(*version).map_err(|_| {
-            LoomError::Config("configuration version must be a non-negative integer".into())
+            NoniusError::Config("configuration version must be a non-negative integer".into())
         })?,
         Some(_) => {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "configuration version must be an integer".into(),
             ))
         }
     };
 
     if version > CURRENT_CONFIG_VERSION {
-        return Err(LoomError::Config(format!(
-            "configuration version {version} is newer than the supported version ({CURRENT_CONFIG_VERSION}); update Loom"
+        return Err(NoniusError::Config(format!(
+            "configuration version {version} is newer than the supported version ({CURRENT_CONFIG_VERSION}); update Nonius"
         )));
     }
 
@@ -43,7 +43,7 @@ pub fn migrate(config: &mut Value) -> Result<u32> {
                 version = CURRENT_CONFIG_VERSION;
             }
             _ => {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "no configuration migration exists from version {version}"
                 )))
             }

@@ -1,7 +1,7 @@
 //! Build Seatbelt profiles without shell interpolation.
 
 use crate::policy::SandboxPolicy;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::{ffi::OsString, path::Path};
 
 const MINIMAL_READ_DIRS: &[&str] = &[
@@ -15,7 +15,7 @@ const MINIMAL_READ_DIRS: &[&str] = &[
 
 const MINIMAL_READ_FILES: &[&str] = &["/dev/null", "/dev/urandom", "/dev/zero"];
 
-const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".loom", ".gnupg", ".config/gcloud"];
+const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".nonius", ".gnupg", ".config/gcloud"];
 
 pub fn profile(workspace: &Path, policy: SandboxPolicy) -> Result<String> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -73,7 +73,7 @@ pub fn sandbox_exec_command(
 fn escape_profile_path(path: &Path) -> Result<String> {
     let path = path.to_string_lossy();
     if path.chars().any(char::is_control) {
-        return Err(LoomError::Tool {
+        return Err(NoniusError::Tool {
             name: "sandbox".into(),
             message:
                 "workspace path contains control characters that cannot be used in a Seatbelt profile"

@@ -2,7 +2,7 @@
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum LoomError {
+pub enum NoniusError {
     #[error("cancelled")]
     Cancelled,
     #[error("HTTP {status}: {message}")]
@@ -24,4 +24,4 @@ pub enum LoomError {
     Internal(String),
 }
 
-pub type Result<T> = std::result::Result<T, LoomError>;
+pub type Result<T> = std::result::Result<T, NoniusError>;

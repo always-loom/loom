@@ -7,7 +7,7 @@
 
 use crate::http::require_success;
 use crate::map_reqwest_error;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use reqwest::Url;
 use serde_json::Value;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -66,7 +66,7 @@ const ALLOWED_KEY_ENV_PREFIXES: &[&str] = &[
     "ANTHROPIC_",
     "GEMINI_",
     "GOOGLE_",
-    "LOOM_",
+    "NONIUS_",
     "OLLAMA_",
     "MISTRAL_",
     "GROQ_",
@@ -92,7 +92,7 @@ pub fn validate_key_env(name: &str) -> Result<()> {
         .any(|prefix| trimmed.starts_with(prefix));
     let allowed_suffix = trimmed.ends_with("_KEY") || trimmed.ends_with("_TOKEN");
     if !valid_chars || !allowed_prefix || !allowed_suffix {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "invalid credential environment variable '{name}': must use an allowlisted provider prefix and end with _KEY or _TOKEN"
         )));
     }
@@ -197,7 +197,7 @@ pub fn parse_model_page(
     body: &str,
 ) -> Result<(Vec<DiscoveredModel>, Option<String>)> {
     let value: Value = serde_json::from_str(body).map_err(|_| {
-        LoomError::Provider(
+        NoniusError::Provider(
             "the model list response is not valid JSON; the endpoint may not support model listing"
                 .into(),
         )
@@ -360,7 +360,7 @@ fn paginated_url(flavor: Flavor, base_url: &str, cursor: Option<&str>) -> Result
         return Ok(base_url.to_owned());
     };
     let mut url = Url::parse(base_url)
-        .map_err(|error| LoomError::Config(format!("invalid discovery URL: {error}")))?;
+        .map_err(|error| NoniusError::Config(format!("invalid discovery URL: {error}")))?;
     match flavor {
         Flavor::Anthropic => {
             url.query_pairs_mut().append_pair("after_id", cursor);
@@ -437,7 +437,7 @@ fn validate_endpoint(endpoint: &str) -> Result<Url> {
 
 fn validate_endpoint_with_loopback(endpoint: &str, _allow_loopback: bool) -> Result<Url> {
     let invalid = || {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "invalid endpoint '{endpoint}': expected an http(s) URL such as https://api.example.com/v1"
         ))
     };
@@ -462,7 +462,7 @@ fn validate_endpoint_with_loopback(endpoint: &str, _allow_loopback: bool) -> Res
         .trim_end_matches('.');
     let reject_ip = |ip: IpAddr| -> Result<()> {
         if is_blocked_ip(ip) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "blocked endpoint address '{ip}': link-local, unspecified, multicast, and broadcast addresses are not allowed"
             )));
         }
@@ -517,7 +517,7 @@ fn strip_suffix<'a>(value: &'a str, suffix: &str) -> &'a str {
 
 fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
     value.get(field).and_then(Value::as_array).ok_or_else(|| {
-        LoomError::Provider(format!(
+        NoniusError::Provider(format!(
             "the model list response has no '{field}' array; the endpoint may not support model listing"
         ))
     })

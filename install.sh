@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 
-# Nama repositori untuk skrip mandiri. LOOM_RELEASE_BASE juga dipakai oleh fixture HTTPS.
-release_base_default=https://github.com/always-loom/loom/releases
+# Nama repositori untuk skrip mandiri. NONIUS_RELEASE_BASE juga dipakai oleh fixture HTTPS.
+release_base_default=https://github.com/koff1ee/nonius/releases
 
 message() {
     case "$1" in
-        title) en='Loom Installer'; id='Instalator Loom' ;;
+        title) en='Nonius Installer'; id='Instalator Nonius' ;;
         tagline) en='AI coding agent for your terminal'; id='Agent coding AI untuk terminal Anda' ;;
         platform) en='Detected'; id='Terdeteksi' ;;
         unsupported) en='Unsupported system or architecture. See the supported targets in the install guide.'; id='Sistem atau arsitektur belum didukung. Lihat target di panduan instalasi.' ;;
@@ -19,7 +19,7 @@ message() {
         current) en='Already installed'; id='Sudah terpasang' ;;
         removed) en='Uninstalled'; id='Dicopot' ;;
         plan) en='Dry run'; id='Simulasi' ;;
-        confirm) en='Permanently remove Loom data'; id='Hapus permanen data Loom' ;;
+        confirm) en='Permanently remove Nonius data'; id='Hapus permanen data Nonius' ;;
         cancelled) en='Cancelled'; id='Dibatalkan' ;;
         purge_yes) en='Use --yes to confirm data removal without a terminal.'; id='Gunakan --yes untuk mengonfirmasi penghapusan data tanpa terminal.' ;;
         unsafe_path) en='Unsafe path. Choose an absolute user directory without control characters or colons.'; id='Path tidak aman. Pilih direktori pengguna absolut tanpa karakter kontrol atau titik dua.' ;;
@@ -28,13 +28,13 @@ message() {
         checksum) en='Release checksum is missing, ambiguous, or incorrect. Download again from GitHub Releases.'; id='Checksum rilis hilang, ambigu, atau salah. Unduh ulang dari GitHub Releases.' ;;
         tools) en='Install curl or GNU wget and a SHA-256 tool (sha256sum or shasum), then retry.'; id='Pasang curl atau GNU wget serta sha256sum atau shasum, lalu coba lagi.' ;;
         archive) en='Cannot extract the release. Check the archive and install unzip or Python 3 for Windows targets, or tar for Unix targets.'; id='Arsip gagal diekstrak. Pasang unzip atau Python 3 untuk target Windows, atau tar untuk target Unix.' ;;
-        write) en='Cannot write or remove files. Check the directory permissions and close running Loom processes.'; id='Berkas gagal ditulis atau dihapus. Periksa izin direktori dan tutup proses Loom.' ;;
+        write) en='Cannot write or remove files. Check the directory permissions and close running Nonius processes.'; id='Berkas gagal ditulis atau dihapus. Periksa izin direktori dan tutup proses Nonius.' ;;
         invalid_bin) en='The release binary could not report its expected version. Check the target and download again.'; id='Binary gagal melaporkan versi yang diharapkan. Periksa target lalu unduh ulang.' ;;
         manual_path) en='Add this directory to your PATH manually'; id='Tambahkan direktori ini ke PATH secara manual' ;;
         terminal) en='Open a new terminal to use the updated PATH.'; id='Buka terminal baru untuk memakai PATH yang diperbarui.' ;;
         next) en='Next'; id='Langkah berikutnya' ;;
         setup) en='Run the setup wizard now? [Y/n]'; id='Jalankan wizard konfigurasi sekarang? [Y/n]' ;;
-        setup_failed) en='Setup ended early. Run loom setup to try again.'; id='Wizard berhenti. Jalankan loom setup untuk mencoba lagi.' ;;
+        setup_failed) en='Setup ended early. Run nonius setup to try again.'; id='Wizard berhenti. Jalankan nonius setup untuk mencoba lagi.' ;;
         winpath) en='Windows user PATH'; id='PATH pengguna Windows' ;;
         usage) en='Usage'; id='Pemakaian' ;;
     esac
@@ -71,7 +71,7 @@ select_archive() {
         {
             name = $2
             sub(/^\*/, "", name)
-            if (index(name, "loom-") != 1 || substr(name, length(name) - length(suffix) + 1) != suffix) next
+            if (index(name, "nonius-") != 1 || substr(name, length(name) - length(suffix) + 1) != suffix) next
             version = substr(name, 6, length(name) - length(suffix) - 5)
             if (requested != "latest" && version != requested) next
             count++
@@ -246,8 +246,8 @@ checksum() {
 
 profile_filter() {
     LC_ALL=C awk '
-        $0 == "# >>> loom >>>" { if (skip) bad = 1; skip = 1; next }
-        $0 == "# <<< loom <<<" { if (!skip) bad = 1; skip = 0; next }
+        $0 == "# >>> nonius >>>" { if (skip) bad = 1; skip = 1; next }
+        $0 == "# <<< nonius <<<" { if (!skip) bad = 1; skip = 0; next }
         !skip { print }
         END { if (skip || bad) exit 1 }' "$1"
 }
@@ -264,18 +264,18 @@ quote_path() {
 
 edit_profile() {
     profile=$1
-    [ "$2" = add ] || { [ -f "$profile" ] && grep -Fqx '# >>> loom >>>' "$profile"; } || return 0
+    [ "$2" = add ] || { [ -f "$profile" ] && grep -Fqx '# >>> nonius >>>' "$profile"; } || return 0
     mkdir -p "${profile%/*}" || return 1
     profile_tmp=$(mktemp "$temp/profile.XXXXXX") || return 1
     if [ -f "$profile" ]; then profile_filter "$profile" >"$profile_tmp" || return 1; fi
     if [ "$2" = add ]; then
         case "$profile" in
             */config.fish)
-                printf '# >>> loom >>>\nfish_add_path --path %s\n# <<< loom <<<\n' "$(quote_path fish)" >>"$profile_tmp" ;;
+                printf '# >>> nonius >>>\nfish_add_path --path %s\n# <<< nonius <<<\n' "$(quote_path fish)" >>"$profile_tmp" ;;
             *)
                 quoted=$(quote_path sh)
                 # shellcheck disable=SC2016 # PATH dibaca oleh shell pengguna.
-                printf '# >>> loom >>>\ncase ":$PATH:" in\n  *:%s:*) ;;\n  *) export PATH=%s:"$PATH" ;;\nesac\n# <<< loom <<<\n' \
+                printf '# >>> nonius >>>\ncase ":$PATH:" in\n  *:%s:*) ;;\n  *) export PATH=%s:"$PATH" ;;\nesac\n# <<< nonius <<<\n' \
                     "$quoted" "$quoted" >>"$profile_tmp" ;;
         esac
     fi
@@ -287,14 +287,14 @@ windows_path() {
     command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1 || return 1
     entry=$(cygpath -aw "$bin_dir") || return 1
     # shellcheck disable=SC2016 # PowerShell menafsirkan variabel ini.
-    LOOM_PATH_ENTRY="$entry" LOOM_PATH_ACTION="$1" powershell.exe -NoProfile -NonInteractive -Command '
+    NONIUS_PATH_ENTRY="$entry" NONIUS_PATH_ACTION="$1" powershell.exe -NoProfile -NonInteractive -Command '
         $ErrorActionPreference = "Stop"
-        $entry = $env:LOOM_PATH_ENTRY
+        $entry = $env:NONIUS_PATH_ENTRY
         $old = [Environment]::GetEnvironmentVariable("Path", "User")
         $rest = @($old -split ";" | Where-Object {
             $_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd("\") -ne $entry.TrimEnd("\")
         })
-        if ($env:LOOM_PATH_ACTION -eq "add") { $rest = @($entry) + $rest }
+        if ($env:NONIUS_PATH_ACTION -eq "add") { $rest = @($entry) + $rest }
         $next = $rest -join ";"
         if ($old -ne $next) { [Environment]::SetEnvironmentVariable("Path", $next, "User") }
     ' >/dev/null
@@ -348,9 +348,9 @@ safe_path() {
 }
 
 purge_guard() {
-    [ -d "$loom_home" ] || return 0
-    [ ! -L "$loom_home" ] || return 1
-    canonical=$(CDPATH='' cd -P "$loom_home" && pwd -P) || return 1
+    [ -d "$nonius_home" ] || return 0
+    [ ! -L "$nonius_home" ] || return 1
+    canonical=$(CDPATH='' cd -P "$nonius_home" && pwd -P) || return 1
     user_home=$(CDPATH='' cd -P "$HOME" && pwd -P) || return 1
     case "$user_home/" in "$canonical/"*|//*) return 1 ;; esac
     [ "$canonical" != / ]
@@ -358,13 +358,13 @@ purge_guard() {
 
 binary_version() {
     output=$("$1" --version 2>/dev/null) || return 1
-    case "$output" in "loom $version"|"loom $version "*) printf '%s\n' "$output" ;; *) return 1 ;; esac
+    case "$output" in "nonius $version"|"nonius $version "*) printf '%s\n' "$output" ;; *) return 1 ;; esac
 }
 
 install_binary() {
     mkdir -p "$bin_dir" || die 1 write
     [ ! -d "$destination" ] || die 1 write
-    staged=$(mktemp "$bin_dir/.loom.XXXXXX") || die 1 write
+    staged=$(mktemp "$bin_dir/.nonius.XXXXXX") || die 1 write
     if [ "$extension" = zip ]; then
         if command -v unzip >/dev/null 2>&1; then
             unzip -p "$temp/$asset" "$binary" >"$staged" || die 1 archive
@@ -384,7 +384,7 @@ install_binary() {
     installed_version=$(binary_version "$staged") || die 1 invalid_bin
     if ! mv -f "$staged" "$destination"; then
         if [ "$extension" != zip ] || [ ! -f "$destination" ]; then die 1 write; fi
-        backup=$(mktemp "$bin_dir/.loom-old.XXXXXX") || die 1 write
+        backup=$(mktemp "$bin_dir/.nonius-old.XXXXXX") || die 1 write
         if ! mv -f "$destination" "$backup"; then rm -f "$backup"; die 1 write; fi
         if ! mv -f "$staged" "$destination"; then
             mv -f "$backup" "$destination" || log "$error_mark $backup"
@@ -398,13 +398,13 @@ install_binary() {
 main() {
     language=en
     case "${LC_ALL:-${LANG:-}}" in id|id[_-]*|id.*) language=id ;; esac
-    requested=${LOOM_VERSION:-latest}
-    bin_dir=${LOOM_INSTALL_DIR:-}
-    release_dir=${LOOM_RELEASE_DIR:-}
-    release_base=${LOOM_RELEASE_BASE:-$release_base_default}
-    no_path=${LOOM_NO_MODIFY_PATH:-0}
-    quiet=${LOOM_NONINTERACTIVE:-0}
-    skip_setup=${LOOM_SKIP_SETUP:-0}
+    requested=${NONIUS_VERSION:-latest}
+    bin_dir=${NONIUS_INSTALL_DIR:-}
+    release_dir=${NONIUS_RELEASE_DIR:-}
+    release_base=${NONIUS_RELEASE_BASE:-$release_base_default}
+    no_path=${NONIUS_NO_MODIFY_PATH:-0}
+    quiet=${NONIUS_NONINTERACTIVE:-0}
+    skip_setup=${NONIUS_SKIP_SETUP:-0}
     yes=0 dry_run=0 force=0 uninstall=0 purge=0 verbose=0 json=0
     interactive=0 color=0 cursor_hidden=0
     log_file='' temp='' staged='' download_pid='' destination='' version='' target=''
@@ -460,12 +460,12 @@ main() {
             if [ "${PROCESSOR_ARCHITECTURE:-}" = ARM64 ]; then extra=ARM64; fi ;;
     esac
     target=$(detect_target "$system" "$machine" "$extra") || die 3 unsupported
-    case "$target" in *windows*) binary=loom.exe; extension=zip ;; *) binary=loom; extension=tar.gz ;; esac
+    case "$target" in *windows*) binary=nonius.exe; extension=zip ;; *) binary=nonius; extension=tar.gz ;; esac
     stage=location
     [ -n "${HOME:-}" ] || die 2 unsafe_path
-    loom_home=$(absolute_path "${LOOM_HOME:-$HOME/.loom}") || die 2 unsafe_path
-    bin_dir=$(absolute_path "${bin_dir:-$loom_home/bin}") || die 2 unsafe_path
-    if ! safe_path "$loom_home" || ! safe_path "$bin_dir"; then die 2 unsafe_path; fi
+    nonius_home=$(absolute_path "${NONIUS_HOME:-$HOME/.nonius}") || die 2 unsafe_path
+    bin_dir=$(absolute_path "${bin_dir:-$nonius_home/bin}") || die 2 unsafe_path
+    if ! safe_path "$nonius_home" || ! safe_path "$bin_dir"; then die 2 unsafe_path; fi
     destination=$bin_dir/$binary
     select_profiles
     case "$release_base" in https://?*) release_base=${release_base%/} ;; *) die 2 args ;; esac
@@ -478,7 +478,7 @@ main() {
         log "$(message plan) $destination"
         if [ "$uninstall" = 0 ]; then log "$manifest_url/SHA256SUMS"; fi
         if [ "$no_path" != 1 ]; then log "$(message path) ($profile_label)"; fi
-        if [ "$purge" = 1 ]; then log "$(message confirm) $loom_home"; fi
+        if [ "$purge" = 1 ]; then log "$(message confirm) $nonius_home"; fi
         stage='' outcome=dry-run
         return
     fi
@@ -487,23 +487,23 @@ main() {
         purge_guard || die 2 unsafe_path
         if [ "$yes" != 1 ]; then
             [ "$interactive" = 1 ] || die 2 purge_yes
-            prompt "$(message confirm) $loom_home? [y/N]"
+            prompt "$(message confirm) $nonius_home? [y/N]"
             case "$answer" in y|Y|yes|YES|ya|YA) ;; *) log "$(message cancelled)"; stage=; outcome=cancelled; return ;; esac
         fi
     fi
 
     umask 077
-    temp=$(mktemp -d "${TMPDIR:-/tmp}/loom-install.XXXXXX") || die 1 write
+    temp=$(mktemp -d "${TMPDIR:-/tmp}/nonius-install.XXXXXX") || die 1 write
     if [ "$uninstall" = 1 ]; then
         rm -f "$destination" || die 1 write
         if [ "$no_path" != 1 ] && ! modify_path remove; then log "$warn $(message manual_path) $bin_dir"; fi
-        if [ "$purge" = 1 ]; then rm -rf "$loom_home" || die 1 write; fi
+        if [ "$purge" = 1 ]; then rm -rf "$nonius_home" || die 1 write; fi
         log "$ok $(message removed) $destination"
         stage='' outcome=uninstalled
         return
     fi
-    mkdir -p "$loom_home/logs" || die 1 write
-    log_file=$loom_home/logs/install.log
+    mkdir -p "$nonius_home/logs" || die 1 write
+    log_file=$nonius_home/logs/install.log
     printf '[1/5] %s %s\n' "$ok" "$target" >>"$log_file" || die 1 write
 
     stage=release
@@ -553,18 +553,18 @@ main() {
         log "$warn $(message manual_path) $bin_dir"
     fi
     log "[5/5] $ok $(message installed) $destination ($installed_version)"
-    log "$(message next) loom"
+    log "$(message next) nonius"
     if "$destination" setup --help >/dev/null 2>&1; then
-        log "  loom setup"
+        log "  nonius setup"
         if [ "$skip_setup" != 1 ] && [ "$interactive" = 1 ] && [ "$yes" = 0 ] &&
             confirm_default_yes "$(message setup)"; then
             "$destination" setup <&3 >&3 2>&3 || log "$warn $(message setup_failed)"
         fi
     fi
-    log "  ${LOOM_DOCS_URL:-${release_base_default%/releases}/blob/main/docs/INSTALL.md}"
+    log "  ${NONIUS_DOCS_URL:-${release_base_default%/releases}/blob/main/docs/INSTALL.md}"
     if [ "$interactive" = 1 ]; then
         if [ "$color" = 1 ]; then printf '\033[36m' >&2; fi
-        printf '\n  +-+-+  Loom\n  |-+-|\n  +-+-+\n' >&2
+        printf '\n  +-+-+  Nonius\n  |-+-|\n  +-+-+\n' >&2
         if [ "$color" = 1 ]; then printf '\033[0m' >&2; fi
     fi
     stage='' outcome=installed

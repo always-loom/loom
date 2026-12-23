@@ -5,16 +5,16 @@
 //! ID/model conflicts, credential preflight, and save-key-before-write ordering
 //! so both entry points behave consistently.
 
-pub use loom_config::update::ModelMetadata;
-use loom_config::{
+pub use nonius_config::update::ModelMetadata;
+use nonius_config::{
     env::{merge, parse_dotenv, Environment},
     paths::ConfigPaths,
     update::{self, CredentialFields, ProviderUpdate},
     Config, ConfigLoader,
 };
-use loom_protocol::{LoomError, Result};
-pub use loom_provider::discovery::DiscoveredModel;
-use loom_provider::discovery::{self, Flavor};
+use nonius_protocol::{NoniusError, Result};
+pub use nonius_provider::discovery::DiscoveredModel;
+use nonius_provider::discovery::{self, Flavor};
 use std::{fs, io::ErrorKind, path::Path};
 
 /// Provider preset available to users.
@@ -47,7 +47,7 @@ impl Preset {
             "ollama" => Ok(Self::Ollama),
             "custom" => Ok(Self::Custom),
             "custom-anthropic" | "anthropic-compatible" => Ok(Self::CustomAnthropic),
-            other => Err(LoomError::Config(format!(
+            other => Err(NoniusError::Config(format!(
                 "unknown provider '{other}'; choose openai, anthropic, gemini, ollama, custom, or custom-anthropic"
             ))),
         }
@@ -189,11 +189,11 @@ pub struct KeyringStore;
 
 impl KeyStore for KeyringStore {
     fn store(&self, provider_id: &str, key: &str) -> Result<()> {
-        loom_auth::keyring::store(provider_id, key.to_owned(), None)
+        nonius_auth::keyring::store(provider_id, key.to_owned(), None)
     }
 
     fn load(&self, provider_id: &str) -> Result<Option<String>> {
-        loom_auth::keyring::load(provider_id)
+        nonius_auth::keyring::load(provider_id)
     }
 }
 
@@ -208,7 +208,7 @@ pub struct PreparedProvider {
 pub fn chat_base(preset: Preset, endpoint: Option<&str>) -> Result<Option<String>> {
     let endpoint = endpoint.map(str::trim).filter(|value| !value.is_empty());
     if preset.is_custom() && endpoint.is_none() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "a custom provider needs an endpoint URL, e.g. https://api.example.com/v1".into(),
         ));
     }
@@ -264,7 +264,7 @@ pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result
         if endpoint_given
             && root.as_deref().map(trim_slash) != existing_root.as_deref().map(trim_slash)
         {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "provider '{id}' is already configured with a different endpoint; use the custom preset with --id to add another endpoint"
             )));
         }
@@ -288,7 +288,7 @@ pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result
                     base_url: existing.base_url.clone(),
                 })
             }
-            Some(_) => Err(LoomError::Config(format!(
+            Some(_) => Err(NoniusError::Config(format!(
                 "provider '{id}' already uses a different endpoint; choose another --id"
             ))),
         };
@@ -306,7 +306,7 @@ pub fn prepare_provider(config: &Config, request: &AddProviderRequest) -> Result
     }
     let slug = slug_for(&root)?;
     if config.providers.contains_key(&slug) {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "provider '{slug}' already uses a different endpoint; pass --id to choose another provider ID"
         )));
     }
@@ -338,7 +338,7 @@ pub fn load_config_here() -> Result<Config> {
 /// Load effective local configuration, including keys from the OS keyring.
 pub fn load_config_resolved_here() -> Result<Config> {
     let mut config = load_config_here()?;
-    loom_auth::api_keys::resolve_keyring(&mut config)?;
+    nonius_auth::api_keys::resolve_keyring(&mut config)?;
     Ok(config)
 }
 
@@ -395,12 +395,12 @@ pub fn target_for_saved(config: &Config, provider_id: &str) -> Result<DiscoveryT
     let provider = config
         .providers
         .get(provider_id)
-        .ok_or_else(|| LoomError::Config(format!("provider '{provider_id}' is not configured")))?;
+        .ok_or_else(|| NoniusError::Config(format!("provider '{provider_id}' is not configured")))?;
     let flavor = flavor_for_config(config, provider_id);
     let key = provider.api_key().map(str::to_owned);
     if key.is_none() && flavor != Flavor::Ollama {
-        return Err(LoomError::Config(format!(
-            "No API key available for provider '{provider_id}'; run `loom auth store {provider_id}` or set api_key_env"
+        return Err(NoniusError::Config(format!(
+            "No API key available for provider '{provider_id}'; run `nonius auth store {provider_id}` or set api_key_env"
         )));
     }
     Ok(DiscoveryTarget {
@@ -442,7 +442,7 @@ pub fn validate_model_id(model: &str) -> Result<()> {
     if valid {
         Ok(())
     } else {
-        Err(LoomError::Config(format!(
+        Err(NoniusError::Config(format!(
             "model ID '{model}' is invalid; use letters, digits, '.', '-', '_', ':', or '/'"
         )))
     }
@@ -464,7 +464,7 @@ pub fn local_model_id(config: &Config, provider_id: &str, model: &str) -> Result
         .get(&qualified)
         .is_some_and(|existing| existing.provider != provider_id)
     {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "model '{qualified}' is already registered for another provider"
         )));
     }
@@ -517,9 +517,9 @@ pub fn install_provider_batch_with_metadata(
 ) -> Result<AddProviderOutcome> {
     let (model, metadata) = models
         .first()
-        .ok_or_else(|| LoomError::Config("select at least one model".into()))?;
+        .ok_or_else(|| NoniusError::Config("select at least one model".into()))?;
     let global_path = paths.global_config.as_deref().ok_or_else(|| {
-        LoomError::Config("cannot find the Loom config directory; set LOOM_HOME".into())
+        NoniusError::Config("cannot find the Nonius config directory; set NONIUS_HOME".into())
     })?;
     let global = read_optional(global_path)?;
     let project = paths
@@ -567,7 +567,7 @@ pub fn install_provider_batch_with_metadata(
     // Preflight credentials before saving the key or touching files.
     match &request.credential {
         Credential::Key(key) if key.trim().is_empty() || key.contains(char::is_control) => {
-            return Err(LoomError::Config("the API key is empty or invalid".into()));
+            return Err(NoniusError::Config("the API key is empty or invalid".into()));
         }
         Credential::Key(_) => {}
         Credential::Env(variable) => {
@@ -577,7 +577,7 @@ pub fn install_provider_batch_with_metadata(
                 .and_then(|provider| provider.api_key())
                 .is_some();
             if !available && flavor != Flavor::Ollama {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "environment variable '{variable}' is not set or empty"
                 )));
             }
@@ -585,7 +585,7 @@ pub fn install_provider_batch_with_metadata(
         Credential::Existing if flavor == Flavor::Ollama => {}
         Credential::Existing => {
             if key_store.load(&prepared.id)?.is_none() {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "no stored API key for provider '{}'; enter a key or set api_key_env",
                     prepared.id
                 )));
@@ -595,13 +595,13 @@ pub fn install_provider_batch_with_metadata(
 
     if let Credential::Key(key) = &request.credential {
         key_store.store(&prepared.id, key.trim()).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "the credential store is unavailable ({error}); unlock it or set `api_key_env`"
             ))
         })?;
     }
     update::write_atomic(global_path, &proposed).map_err(|error| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "could not write {}: {error}",
             global_path.display()
         ))
@@ -610,7 +610,7 @@ pub fn install_provider_batch_with_metadata(
     let mut warnings = Vec::new();
     if validated.active_model.as_deref() != Some(model.as_str()) {
         warnings.push(format!(
-            "the active model is still '{}' because LOOM_MODEL, a profile, or the project config overrides default_model",
+            "the active model is still '{}' because NONIUS_MODEL, a profile, or the project config overrides default_model",
             validated.active_model.as_deref().unwrap_or("none")
         ));
     }
@@ -694,7 +694,7 @@ pub fn install_model_batch_with_metadata(
 ) -> Result<()> {
     let (model, metadata) = models
         .first()
-        .ok_or_else(|| LoomError::Config("select at least one model".into()))?;
+        .ok_or_else(|| NoniusError::Config("select at least one model".into()))?;
     let global = paths
         .global_config
         .as_deref()
@@ -747,14 +747,14 @@ pub fn install_model_batch_with_metadata(
         let validated = loader.load_with_overrides(global.as_deref(), Some(&proposed), environment);
         (paths.project_config.as_deref(), proposed, validated)
     } else {
-        return Err(LoomError::Config(format!(
-            "provider '{provider_id}' is not configured; add it with /provider or `loom provider add`"
+        return Err(NoniusError::Config(format!(
+            "provider '{provider_id}' is not configured; add it with /provider or `nonius provider add`"
         )));
     };
     validated?;
-    let path = path.ok_or_else(|| LoomError::Internal("config path disappeared".into()))?;
+    let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
     update::write_atomic(path, &proposed)
-        .map_err(|error| LoomError::Config(format!("could not write {}: {error}", path.display())))
+        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
 }
 
 /// Remove a provider and its models from the configuration layer that defines it.
@@ -794,14 +794,14 @@ pub fn remove_provider(
         let validated = loader.load_with_overrides(global.as_deref(), Some(&proposed), environment);
         (paths.project_config.as_deref(), proposed, validated)
     } else {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "provider '{provider_id}' is not configured"
         )));
     };
     validated?;
-    let path = path.ok_or_else(|| LoomError::Internal("config path disappeared".into()))?;
+    let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
     update::write_atomic(path, &proposed)
-        .map_err(|error| LoomError::Config(format!("could not write {}: {error}", path.display())))
+        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
 }
 
 pub fn remove_provider_here(provider_id: &str) -> Result<()> {
@@ -833,7 +833,7 @@ pub fn remove_model(paths: &ConfigPaths, environment: &Environment, model: &str)
             }
             Err(_) => {
                 let project_src = project.as_deref().ok_or_else(|| {
-                    LoomError::Config(format!("model '{model}' is not configured"))
+                    NoniusError::Config(format!("model '{model}' is not configured"))
                 })?;
                 let proposed = update::remove_model(project_src, model)?;
                 let validated =
@@ -846,14 +846,14 @@ pub fn remove_model(paths: &ConfigPaths, environment: &Environment, model: &str)
         let validated = loader.load_with_overrides(global.as_deref(), Some(&proposed), environment);
         (paths.project_config.as_deref(), proposed, validated)
     } else {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "model '{model}' is not configured"
         )));
     };
     validated?;
-    let path = path.ok_or_else(|| LoomError::Internal("config path disappeared".into()))?;
+    let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
     update::write_atomic(path, &proposed)
-        .map_err(|error| LoomError::Config(format!("could not write {}: {error}", path.display())))
+        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
 }
 
 pub fn remove_model_here(model: &str) -> Result<()> {
@@ -882,8 +882,8 @@ pub fn set_default_model(
     let loader = ConfigLoader::new(paths.clone());
     let current = loader.load_with_overrides(global.as_deref(), project.as_deref(), environment)?;
     if !current.models.contains_key(model) {
-        return Err(LoomError::Config(format!(
-            "model '{model}' is not configured; add it first with `loom provider add`"
+        return Err(NoniusError::Config(format!(
+            "model '{model}' is not configured; add it first with `nonius provider add`"
         )));
     }
     let (path, proposed, validated) = if global.is_some() || paths.global_config.is_some() {
@@ -897,9 +897,9 @@ pub fn set_default_model(
         (paths.project_config.as_deref(), proposed, validated)
     };
     validated?;
-    let path = path.ok_or_else(|| LoomError::Config("no configuration path available".into()))?;
+    let path = path.ok_or_else(|| NoniusError::Config("no configuration path available".into()))?;
     update::write_atomic(path, &proposed)
-        .map_err(|error| LoomError::Config(format!("could not write {}: {error}", path.display())))
+        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
 }
 
 pub fn set_default_model_here(model: &str) -> Result<()> {
@@ -914,13 +914,13 @@ fn validate_provider_id(id: &str) -> Result<()> {
     if valid {
         Ok(())
     } else {
-        Err(LoomError::Config(format!(
+        Err(NoniusError::Config(format!(
             "provider ID '{id}' is invalid; use letters, digits, '-', or '_'"
         )))
     }
 }
 
-fn provider_root<'a>(id: &str, provider: &'a loom_config::ProviderConfig) -> &'a str {
+fn provider_root<'a>(id: &str, provider: &'a nonius_config::ProviderConfig) -> &'a str {
     match provider.base_url.as_deref() {
         Some(base_url) => trim_slash(base_url),
         None => trim_slash(discovery::default_chat_root(flavor_for_provider(id))),
@@ -935,14 +935,14 @@ fn reqwest_url(endpoint: &str) -> Result<url::Url> {
     url::Url::parse(endpoint.trim())
         .ok()
         .filter(|url| url.host_str().is_some_and(|host| !host.is_empty()))
-        .ok_or_else(|| LoomError::Config(format!("invalid endpoint '{endpoint}'")))
+        .ok_or_else(|| NoniusError::Config(format!("invalid endpoint '{endpoint}'")))
 }
 
 fn read_optional(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(source) => Ok(Some(source)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(LoomError::Config(format!(
+        Err(error) => Err(NoniusError::Config(format!(
             "could not read {}: {error}",
             path.display()
         ))),
@@ -970,7 +970,7 @@ mod tests {
         });
 
         assert_eq!(metadata.supports_tools, None);
-        assert!(loom_config::ModelConfig::default().supports_tools);
+        assert!(nonius_config::ModelConfig::default().supports_tools);
     }
 
     struct TempDir(PathBuf);
@@ -979,7 +979,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-provider-setup-{}-{}",
+                "nonius-provider-setup-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -997,7 +997,7 @@ mod tests {
         }
 
         fn project(&self) -> PathBuf {
-            self.0.join("project").join("loom.toml")
+            self.0.join("project").join("nonius.toml")
         }
     }
 
@@ -1016,7 +1016,7 @@ mod tests {
     impl KeyStore for MemoryKeyStore {
         fn store(&self, provider_id: &str, key: &str) -> Result<()> {
             if self.fail {
-                return Err(LoomError::Config("keyring locked".into()));
+                return Err(NoniusError::Config("keyring locked".into()));
             }
             self.keys
                 .lock()
@@ -1220,7 +1220,7 @@ mod tests {
     fn does_not_store_the_key_when_preflight_fails() {
         let dir = TempDir::new();
         let store = MemoryKeyStore::default();
-        let environment = Environment::from([("LOOM_PROVIDER".into(), "other".into())]);
+        let environment = Environment::from([("NONIUS_PROVIDER".into(), "other".into())]);
         assert!(
             install_provider(&dir.paths(), &environment, &openai_key(), "gpt-4o", &store).is_err()
         );
@@ -1252,7 +1252,7 @@ mod tests {
     fn rejects_a_missing_env_key_before_writing() {
         let dir = TempDir::new();
         let request = AddProviderRequest {
-            credential: Credential::Env("MISSING_LOOM_KEY".into()),
+            credential: Credential::Env("MISSING_NONIUS_KEY".into()),
             ..openai_key()
         };
         let error = install_provider(
@@ -1264,10 +1264,10 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("MISSING_LOOM_KEY"), "{error}");
+        assert!(error.contains("MISSING_NONIUS_KEY"), "{error}");
         assert!(!dir.global().exists());
 
-        let environment = Environment::from([("MISSING_LOOM_KEY".into(), "value".into())]);
+        let environment = Environment::from([("MISSING_NONIUS_KEY".into(), "value".into())]);
         let outcome = install_provider(
             &dir.paths(),
             &environment,
@@ -1278,11 +1278,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             outcome.key_source,
-            KeySource::Environment("MISSING_LOOM_KEY".into())
+            KeySource::Environment("MISSING_NONIUS_KEY".into())
         );
         let written = fs::read_to_string(dir.global()).unwrap();
         assert!(
-            written.contains("api_key_env = \"MISSING_LOOM_KEY\""),
+            written.contains("api_key_env = \"MISSING_NONIUS_KEY\""),
             "{written}"
         );
     }
@@ -1360,7 +1360,7 @@ mod tests {
             "version = 1\n[providers.openai]\napi_key_keyring = true\n[models.\"other\"]\nprovider = \"openai\"\n",
         )
         .unwrap();
-        let environment = Environment::from([("LOOM_MODEL".into(), "other".into())]);
+        let environment = Environment::from([("NONIUS_MODEL".into(), "other".into())]);
         let outcome = install_provider(
             &dir.paths(),
             &environment,

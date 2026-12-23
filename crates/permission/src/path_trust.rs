@@ -28,7 +28,7 @@ impl PathTrust {
                 "path cannot be represented as UTF-8",
             )
         })?;
-        loom_config::update::write_atomic(&self.record(path), path)
+        nonius_config::update::write_atomic(&self.record(path), path)
     }
 
     fn record(&self, path: &str) -> PathBuf {

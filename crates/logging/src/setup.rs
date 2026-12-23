@@ -1,6 +1,6 @@
 //! Optional tracing with stderr output and redaction.
 use crate::redact::RedactedEvent;
-use loom_security::secrets::SecretScanner;
+use nonius_security::secrets::SecretScanner;
 use std::sync::Arc;
 use tracing_subscriber::{fmt::MakeWriter, EnvFilter};
 
@@ -18,7 +18,7 @@ impl<'a> MakeWriter<'a> for RedactedStderr {
 }
 
 pub fn init(scanner: Arc<SecretScanner>) {
-    if let Ok(filter) = std::env::var("LOOM_LOG") {
+    if let Ok(filter) = std::env::var("NONIUS_LOG") {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(EnvFilter::builder().with_regex(false).parse_lossy(filter))
             .with_ansi(false)

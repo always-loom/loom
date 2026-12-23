@@ -1,10 +1,10 @@
 //! Execute a validated custom tool as a sandboxed process.
 
 use async_trait::async_trait;
-use loom_permission::PermissionRequest;
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxLaunch;
-use loom_tools::{run_process, Tool, ToolContext, ToolDefinition, ToolOutput};
+use nonius_permission::PermissionRequest;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxLaunch;
+use nonius_tools::{run_process, Tool, ToolContext, ToolDefinition, ToolOutput};
 use serde_json::Value;
 use std::path::Path;
 
@@ -53,13 +53,13 @@ impl Tool for CustomTool {
         let display = display_command(&argv);
 
         if context.cancellation().is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
         context
             .authorize_permission(PermissionRequest::command(self.spec.name(), &display))
             .await?;
         if context.cancellation().is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
 
         let workspace = context.workspace_root().to_path_buf();
@@ -131,8 +131,8 @@ fn quote_argument(value: &str) -> String {
     }
 }
 
-fn tool_error(tool: &str, message: impl Into<String>) -> LoomError {
-    LoomError::Tool {
+fn tool_error(tool: &str, message: impl Into<String>) -> NoniusError {
+    NoniusError::Tool {
         name: tool.into(),
         message: message.into(),
     }
@@ -141,8 +141,8 @@ fn tool_error(tool: &str, message: impl Into<String>) -> LoomError {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use loom_permission::PermissionOutcome;
-    use loom_protocol::op::Approval;
+    use nonius_permission::PermissionOutcome;
+    use nonius_protocol::op::Approval;
     use serde_json::json;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -157,7 +157,7 @@ mod tests {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "loom-custom-tools-test-{}-{id}",
+                "nonius-custom-tools-test-{}-{id}",
                 std::process::id()
             ));
             std::fs::create_dir_all(&path).unwrap();
@@ -187,10 +187,10 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     fn has_required_landlock(workspace: &Path) -> bool {
-        match loom_sandbox::linux::run_in_restricted_thread(
-            loom_sandbox::SandboxPolicy::WorkspaceWrite,
+        match nonius_sandbox::linux::run_in_restricted_thread(
+            nonius_sandbox::SandboxPolicy::WorkspaceWrite,
             workspace,
-            || Ok::<_, LoomError>(()),
+            || Ok::<_, NoniusError>(()),
         ) {
             Ok(()) => true,
             Err(error)
@@ -235,7 +235,7 @@ mod tests {
         )
         .unwrap();
         let context =
-            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+            context(workspace.path()).with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full);
         let arguments = json!({"value": "hello world"});
         approve(&context, "echo_arg", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -258,7 +258,7 @@ mod tests {
         )
         .unwrap();
         let context =
-            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+            context(workspace.path()).with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full);
         let arguments = json!({"value": "relative works"});
         approve(&context, "print_arg", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -294,7 +294,7 @@ mod tests {
         )
         .unwrap();
         let context =
-            context(workspace.path()).with_sandbox_policy(loom_sandbox::SandboxPolicy::Full);
+            context(workspace.path()).with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full);
         let arguments = json!({});
         approve(&context, "fail", &display_for(&tool, &arguments));
         let output = tool.execute(arguments, &context).await.unwrap();
@@ -327,7 +327,7 @@ mod tests {
         )
         .unwrap();
         let context = context(workspace.path())
-            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full)
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
             .with_limits(1024, std::time::Duration::from_millis(100));
         let arguments = json!({});
         approve(&context, "slow", &display_for(&tool, &arguments));
@@ -348,7 +348,7 @@ mod tests {
         let token = CancellationToken::new();
         let context = ToolContext::new(workspace.path(), token.clone())
             .unwrap()
-            .with_sandbox_policy(loom_sandbox::SandboxPolicy::Full)
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
             .with_limits(1024, std::time::Duration::from_secs(10));
         let arguments = json!({});
         approve(&context, "slow_cancel", &display_for(&tool, &arguments));
@@ -357,7 +357,7 @@ mod tests {
             let token = token.clone();
             async move {
                 if token.is_cancelled() {
-                    return Err(LoomError::Cancelled);
+                    return Err(NoniusError::Cancelled);
                 }
                 tool.execute(json!({}), &context).await
             }
@@ -369,7 +369,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 
     #[cfg(target_os = "linux")]

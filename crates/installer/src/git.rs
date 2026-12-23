@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use loom_marketplace::{Source, SourceKind};
-use loom_protocol::{LoomError, Result};
+use nonius_marketplace::{Source, SourceKind};
+use nonius_protocol::{NoniusError, Result};
 use url::Url;
 
 const GIT_SAFETY_ARGS: &[&str] = &[
@@ -48,7 +48,7 @@ fn install_impl(
         eprintln!("warning: installing unpinned git ref '{label}' from {url}");
     }
     if dest.exists() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "destination already exists: {}",
             dest.display()
         )));
@@ -70,7 +70,7 @@ fn install_impl(
     if let Some(req) = requested_rev {
         let commit = resolve_commit(dest, req)?;
         if is_pinned && commit != req {
-            return Err(LoomError::Config(
+            return Err(NoniusError::Config(
                 "resolved git commit differs from the requested pin".into(),
             ));
         }
@@ -91,14 +91,14 @@ fn install_impl(
     }
     let resolved = revision(dest)?;
     if is_pinned && Some(resolved.as_str()) != requested_rev {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "checked-out git commit differs from the requested pin".into(),
         ));
     }
     let git_dir = dest.join(".git");
     if git_dir.exists() {
         std::fs::remove_dir_all(&git_dir).map_err(|source| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not remove .git directory {}: {source}",
                 git_dir.display()
             ))
@@ -113,7 +113,7 @@ fn is_commit_sha(rev: &str) -> bool {
 
 fn validate_source(source: &Source) -> Result<Option<String>> {
     if source.kind != SourceKind::Git {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "git::install requires a git source".into(),
         ));
     }
@@ -124,14 +124,14 @@ fn validate_source(source: &Source) -> Result<Option<String>> {
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         || url_str.contains('\\')
     {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "git source must use an https:// URL: {url_str}"
         )));
     }
     let parsed = Url::parse(url_str)
-        .map_err(|_| LoomError::Config(format!("invalid git repository URL: {url_str}")))?;
+        .map_err(|_| NoniusError::Config(format!("invalid git repository URL: {url_str}")))?;
     if parsed.scheme() != "https" || parsed.host_str().is_none() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "git source must use an https:// URL with a host: {url_str}"
         )));
     }
@@ -144,7 +144,7 @@ fn validate_source(source: &Source) -> Result<Option<String>> {
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
     {
-        return Err(LoomError::Config(format!("invalid git ref '{rev}'")));
+        return Err(NoniusError::Config(format!("invalid git ref '{rev}'")));
     }
     if is_commit_sha(rev) {
         return Ok(Some(rev.to_ascii_lowercase()));
@@ -160,9 +160,9 @@ pub fn revision(dest: &Path) -> Result<String> {
         .arg(dest)
         .args(["rev-parse", "HEAD"])
         .output()
-        .map_err(|source| LoomError::Config(format!("could not run git: {source}")))?;
+        .map_err(|source| NoniusError::Config(format!("could not run git: {source}")))?;
     if !output.status.success() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "could not resolve git revision in {}: {}",
             dest.display(),
             String::from_utf8_lossy(&output.stderr).trim()
@@ -188,12 +188,12 @@ fn resolve_commit(dest: &Path, rev: &str) -> Result<String> {
             .args(["rev-parse", "--verify", "--end-of-options"])
             .arg(&candidate)
             .output()
-            .map_err(|error| LoomError::Config(format!("could not run git: {error}")))?;
+            .map_err(|error| NoniusError::Config(format!("could not run git: {error}")))?;
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
         }
     }
-    Err(LoomError::Config(format!(
+    Err(NoniusError::Config(format!(
         "could not resolve git revision '{rev}'"
     )))
 }
@@ -203,10 +203,10 @@ fn ensure_git() -> Result<()> {
         .arg("--version")
         .output()
         .map_err(|source| {
-            LoomError::Config(format!("git is not available; install Git first: {source}"))
+            NoniusError::Config(format!("git is not available; install Git first: {source}"))
         })?;
     if !output.status.success() {
-        return Err(LoomError::Config("git is not available".into()));
+        return Err(NoniusError::Config("git is not available".into()));
     }
     Ok(())
 }
@@ -216,9 +216,9 @@ fn run_git(safety_args: &[&str], args: &[&str], what: &str) -> Result<()> {
         .args(safety_args)
         .args(args)
         .output()
-        .map_err(|source| LoomError::Config(format!("could not run git: {source}")))?;
+        .map_err(|source| NoniusError::Config(format!("could not run git: {source}")))?;
     if !output.status.success() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "git {what} failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )));

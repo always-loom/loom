@@ -4,9 +4,9 @@ use crate::{
     anthropic::AnthropicProvider, fallback::FallbackChain, openai::OpenAiProvider, LlmProvider,
     ProviderCapabilities, ProviderRegistry,
 };
-use loom_config::{Config, ProviderConfig};
-use loom_models::{Catalog, ModelInfo};
-use loom_protocol::{LoomError, Result};
+use nonius_config::{Config, ProviderConfig};
+use nonius_models::{Catalog, ModelInfo};
+use nonius_protocol::{NoniusError, Result};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -50,11 +50,11 @@ impl ModelRouter {
         let model_id = config
             .active_model
             .as_deref()
-            .ok_or_else(|| LoomError::Config("no model selected; run `loom config`".into()))?;
+            .ok_or_else(|| NoniusError::Config("no model selected; run `nonius config`".into()))?;
         let model = resolve_model(&catalog, model_id)?;
         if let Some(provider_id) = &config.active_provider {
             if provider_id != &model.provider {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "active provider '{provider_id}' does not match model '{}'",
                     model.id
                 )));
@@ -102,7 +102,7 @@ impl ModelRouter {
         let mut registry = self
             .registry
             .lock()
-            .map_err(|_| LoomError::Internal("provider registry is unavailable".into()))?;
+            .map_err(|_| NoniusError::Internal("provider registry is unavailable".into()))?;
         let provider = match registry.get(&model.provider) {
             Some(provider) => provider,
             None => {
@@ -133,7 +133,7 @@ fn resolve_model(catalog: &Catalog, id: &str) -> Result<ModelInfo> {
     let mut model = catalog
         .get(id)
         .cloned()
-        .ok_or_else(|| LoomError::Config(format!("model '{id}' is not registered")))?;
+        .ok_or_else(|| NoniusError::Config(format!("model '{id}' is not registered")))?;
     // Use metadata from the longest matching prefix and send the selected ID to the provider.
     if model.id != id {
         model.id = id.to_owned();
@@ -146,14 +146,14 @@ fn build_provider(
     provider_id: &str,
 ) -> Result<Arc<dyn LlmProvider>> {
     let config = providers.get(provider_id).ok_or_else(|| {
-        LoomError::Config(format!(
+        NoniusError::Config(format!(
             "provider '{provider_id}' was not found in the [providers] table"
         ))
     })?;
     let api_key = config.api_key().map(str::to_owned);
     if provider_id == "anthropic" || config.protocol.as_deref() == Some("anthropic") {
         let api_key = api_key.ok_or_else(|| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "Anthropic API key is unavailable; set {}",
                 config.api_key_env.as_deref().unwrap_or("ANTHROPIC_API_KEY")
             ))
@@ -170,7 +170,7 @@ fn build_provider(
         "ollama" => return Ok(Arc::new(crate::ollama::from_config(config)?)),
         "openai" => config.base_url.as_deref(),
         _ => Some(config.base_url.as_deref().ok_or_else(|| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "OpenAI-compatible provider '{provider_id}' must have base_url"
             ))
         })?),
@@ -197,7 +197,7 @@ fn anthropic_endpoint(base_url: &str) -> String {
 mod tests {
     use super::*;
     use crate::mock::MockProvider;
-    use loom_config::ModelConfig;
+    use nonius_config::ModelConfig;
 
     fn config() -> Config {
         Config {
@@ -274,16 +274,16 @@ mod tests {
             ModelRouter::from_config(&config, Some(Arc::new(MockProvider::new()))).unwrap();
         assert!(router.registry.lock().unwrap().get("ollama").is_none());
         assert!(
-            matches!(router.route("unknown"), Err(LoomError::Config(message)) if message.contains("unknown"))
+            matches!(router.route("unknown"), Err(NoniusError::Config(message)) if message.contains("unknown"))
         );
         assert!(
-            matches!(router.route("remote"), Err(LoomError::Config(message)) if message.contains("Anthropic API key is unavailable"))
+            matches!(router.route("remote"), Err(NoniusError::Config(message)) if message.contains("Anthropic API key is unavailable"))
         );
         assert!(router.route("model").is_ok());
 
         config.active_provider = Some("ollama".into());
         assert!(
-            matches!(ModelRouter::from_config(&config, None), Err(LoomError::Config(message)) if message.contains("does not match"))
+            matches!(ModelRouter::from_config(&config, None), Err(NoniusError::Config(message)) if message.contains("does not match"))
         );
     }
 
@@ -317,7 +317,7 @@ mod tests {
         let mut provider = ProviderConfig::default();
         config.providers.insert("gemini".into(), provider.clone());
         assert!(
-            matches!(ModelRouter::from_config(&config, None), Err(LoomError::Config(message)) if message.contains("GEMINI_API_KEY"))
+            matches!(ModelRouter::from_config(&config, None), Err(NoniusError::Config(message)) if message.contains("GEMINI_API_KEY"))
         );
         provider.set_resolved_keyring_key(Some("synthetic-gemini-key".into()));
         config.providers.insert("gemini".into(), provider);

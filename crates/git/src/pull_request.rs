@@ -1,11 +1,11 @@
 //! Create pull requests through the GitHub CLI.
 use crate::run;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use std::path::Path;
 
 pub async fn create(root: &Path, head: &str, title: &str, body: &str) -> Result<String> {
     if head.trim().is_empty() || title.trim().is_empty() {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "pull request head and title are required".into(),
         ));
     }

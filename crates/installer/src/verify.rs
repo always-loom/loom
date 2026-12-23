@@ -1,7 +1,7 @@
-//! Verify installed plugins against `loom.lock`.
+//! Verify installed plugins against `nonius.lock`.
 
 use crate::lockfile::Lockfile;
-use loom_protocol::Result;
+use nonius_protocol::Result;
 use std::{
     fs,
     path::{Component, Path},
@@ -113,7 +113,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let path = std::env::temp_dir().join(format!(
-                "loom-verify-test-{}-{}",
+                "nonius-verify-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

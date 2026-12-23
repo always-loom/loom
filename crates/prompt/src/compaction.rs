@@ -1,8 +1,8 @@
 //! Context estimation and history selection for compaction.
 
-pub use loom_models::estimate_prompt_tokens;
-use loom_models::{should_compact, ModelInfo};
-use loom_protocol::{ContentBlock, LoomError, Message, Role, ToolDefinition};
+pub use nonius_models::estimate_prompt_tokens;
+use nonius_models::{should_compact, ModelInfo};
+use nonius_protocol::{ContentBlock, NoniusError, Message, Role, ToolDefinition};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompactionPlan {
@@ -13,7 +13,7 @@ pub struct CompactionPlan {
 
 impl CompactionPlan {
     /// Prepare input for model summarization without sending binary image payloads.
-    pub fn summary_request(&self) -> loom_protocol::Result<Vec<Message>> {
+    pub fn summary_request(&self) -> nonius_protocol::Result<Vec<Message>> {
         let history = self
             .messages_to_summarize
             .iter()
@@ -55,7 +55,7 @@ impl CompactionPlan {
             })
             .collect::<Vec<_>>();
         let history = serde_json::to_string_pretty(&history).map_err(|error| {
-            LoomError::Internal(format!("failed to prepare history for compaction: {error}"))
+            NoniusError::Internal(format!("failed to prepare history for compaction: {error}"))
         })?;
 
         Ok(vec![
@@ -124,9 +124,9 @@ mod tests {
     #[test]
     fn compaction_is_triggered_by_model_threshold_and_preserves_recent_messages() {
         let messages = vec![
-            Message::new(loom_protocol::Role::User, "a".repeat(3_000)),
-            Message::new(loom_protocol::Role::Assistant, "b".repeat(3_000)),
-            Message::new(loom_protocol::Role::User, "latest request"),
+            Message::new(nonius_protocol::Role::User, "a".repeat(3_000)),
+            Message::new(nonius_protocol::Role::Assistant, "b".repeat(3_000)),
+            Message::new(nonius_protocol::Role::User, "latest request"),
         ];
 
         let plan = plan_compaction("", &[], &messages, &model(), 0.8, 1).unwrap();
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn does_not_compact_below_threshold_or_without_older_messages() {
-        let recent = [Message::new(loom_protocol::Role::User, "a".repeat(4_000))];
+        let recent = [Message::new(nonius_protocol::Role::User, "a".repeat(4_000))];
         assert!(plan_compaction("", &[], &recent, &model(), 0.8, 1).is_none());
     }
 
@@ -149,7 +149,7 @@ mod tests {
             input_schema: json!({"type": "object"}),
         };
         let messages = [Message::with_content(
-            loom_protocol::Role::Assistant,
+            nonius_protocol::Role::Assistant,
             vec![ContentBlock::ToolUse {
                 id: "call-1".into(),
                 name: "lookup".into(),

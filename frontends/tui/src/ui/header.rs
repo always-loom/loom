@@ -210,7 +210,7 @@ pub fn render_header(frame: &mut Frame, area: Rect, info: &HeaderInfo, theme: &T
 }
 
 fn build_brand_spans(include_version: bool, theme: &Theme, version_text: &str) -> Vec<Span<'static>> {
-    let mut spans = vec![Span::styled("Loom".to_owned(), theme.title)];
+    let mut spans = vec![Span::styled("Nonius".to_owned(), theme.title)];
     if include_version {
         spans.push(Span::styled(version_text.to_owned(), theme.muted));
     }
@@ -397,7 +397,7 @@ mod tests {
     fn wide_layout_shows_all_fields() {
         let info = sample_info(true);
         let rendered = render_to_string(&info, 120);
-        assert!(rendered.contains("Loom"));
+        assert!(rendered.contains("Nonius"));
         assert!(rendered.contains(&format!("v{APP_VERSION}")));
         assert!(rendered.contains("my-repo"));
         assert!(rendered.contains("(main)"));
@@ -425,7 +425,7 @@ mod tests {
             );
             let rendered = render_to_string(&info, width);
             assert_eq!(UnicodeWidthStr::width(rendered.as_str()), width as usize);
-            assert!(rendered.contains("Loom"));
+            assert!(rendered.contains("Nonius"));
         }
     }
 
@@ -497,14 +497,14 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("loom-header-test-{nanos}"));
+        let root = std::env::temp_dir().join(format!("nonius-header-test-{nanos}"));
         let git_dir = root.join(".git");
         fs::create_dir_all(&git_dir).expect("create .git");
         fs::write(git_dir.join("HEAD"), "ref: refs/heads/develop\n").expect("write HEAD");
 
         assert_eq!(
             workspace_display_name(&root),
-            format!("loom-header-test-{nanos}")
+            format!("nonius-header-test-{nanos}")
         );
         assert_eq!(read_git_branch(&root).as_deref(), Some("develop"));
 

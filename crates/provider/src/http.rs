@@ -1,7 +1,7 @@
 //! Map HTTP responses and transport errors to protocol errors.
 
 use futures_util::StreamExt;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use reqwest::{header::RETRY_AFTER, Response, StatusCode};
 use tokio_util::sync::CancellationToken;
 
@@ -26,7 +26,7 @@ pub(super) async fn require_success(
     let mut response_stream = response.bytes_stream();
     while body.len() < MAX_ERROR_BODY_BYTES {
         let next = tokio::select! {
-            _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
             next = response_stream.next() => next,
         };
         match next {
@@ -49,7 +49,7 @@ pub(super) async fn require_success(
     Err(map_http_status(status, retry_after.as_deref(), &body))
 }
 
-fn map_http_status(status: StatusCode, retry_after: Option<&str>, body: &[u8]) -> LoomError {
+fn map_http_status(status: StatusCode, retry_after: Option<&str>, body: &[u8]) -> NoniusError {
     let message = if body.is_empty() {
         status
             .canonical_reason()
@@ -58,7 +58,7 @@ fn map_http_status(status: StatusCode, retry_after: Option<&str>, body: &[u8]) -
     } else {
         String::from_utf8_lossy(body).trim().to_owned()
     };
-    LoomError::Http {
+    NoniusError::Http {
         status: status.as_u16(),
         message,
         retry_after_secs: retry_after
@@ -79,7 +79,7 @@ mod tests {
                 Some("3"),
                 br#"{"error":"rate limited"}"#
             ),
-            LoomError::Http {
+            NoniusError::Http {
                 status: 429,
                 message: r#"{"error":"rate limited"}"#.into(),
                 retry_after_secs: Some(3),
@@ -87,7 +87,7 @@ mod tests {
         );
         assert_eq!(
             map_http_status(StatusCode::UNAUTHORIZED, None, b""),
-            LoomError::Http {
+            NoniusError::Http {
                 status: 401,
                 message: "Unauthorized".into(),
                 retry_after_secs: None,

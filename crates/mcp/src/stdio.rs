@@ -3,10 +3,10 @@
 use crate::{client::McpClient, manager::McpConnector};
 use async_trait::async_trait;
 use command_group::{CommandGroup, GroupChild};
-use loom_config::McpServerConfig;
-use loom_platform::{exec::resolve_executable, os::Os};
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::{SandboxLaunch, SandboxPolicy};
+use nonius_config::McpServerConfig;
+use nonius_platform::{exec::resolve_executable, os::Os};
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::{SandboxLaunch, SandboxPolicy};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -43,7 +43,7 @@ impl StdioConnector {
 impl McpConnector for StdioConnector {
     fn describe(&self, name: &str, config: &McpServerConfig, workspace: &Path) -> Result<String> {
         describe_server(config, workspace, self.os)
-            .map_err(|error| LoomError::Config(format!("[mcp.servers.{name}] {error}")))
+            .map_err(|error| NoniusError::Config(format!("[mcp.servers.{name}] {error}")))
     }
 
     async fn connect(
@@ -55,18 +55,18 @@ impl McpConnector for StdioConnector {
         cancel: &CancellationToken,
     ) -> Result<McpClient> {
         if cancel.is_cancelled() {
-            return Err(LoomError::Cancelled);
+            return Err(NoniusError::Cancelled);
         }
 
         let launched = tokio::select! {
-            _ = cancel.cancelled() => return Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => return Err(NoniusError::Cancelled),
             result = tokio::time::timeout(
                 START_TIMEOUT,
                 launch_process(config, workspace, policy, self.os),
             ) => result,
         };
         let mut child = launched.map_err(|_| {
-            LoomError::Network(format!(
+            NoniusError::Network(format!(
                 "MCP server '{name}' did not start within {} seconds",
                 START_TIMEOUT.as_secs()
             ))
@@ -77,7 +77,7 @@ impl McpConnector for StdioConnector {
         let stdout = child.take_stdout()?;
 
         let result = tokio::select! {
-            _ = cancel.cancelled() => Err(LoomError::Cancelled),
+            _ = cancel.cancelled() => Err(NoniusError::Cancelled),
             result = McpClient::connect_io(name, stdout, stdin) => result,
         };
 
@@ -90,14 +90,14 @@ impl McpConnector for StdioConnector {
                 let _ = child.start_kill();
                 let _ = tokio::time::timeout(STOP_TIMEOUT, child.wait_until_exit()).await;
                 child.finish_stderr().await;
-                if matches!(error, LoomError::Cancelled) {
+                if matches!(error, NoniusError::Cancelled) {
                     return Err(error);
                 }
                 let tail = child.stderr_tail();
                 if tail.is_empty() {
                     Err(error)
                 } else {
-                    Err(LoomError::Network(format!("{error} (stderr: {tail})")))
+                    Err(NoniusError::Network(format!("{error} (stderr: {tail})")))
                 }
             }
         }
@@ -126,7 +126,7 @@ fn resolve_command(config: &McpServerConfig, workspace: &Path, os: Os) -> Result
         .command
         .as_deref()
         .filter(|command| !command.trim().is_empty())
-        .ok_or_else(|| LoomError::Config("MCP server requires a command".into()))?;
+        .ok_or_else(|| NoniusError::Config("MCP server requires a command".into()))?;
     if is_unpinned_package_runner(command, &config.args) {
         eprintln!(
             "warning: MCP server command '{command}' runs an unpinned package; pin an explicit version (@x.y.z or ==x.y.z)"
@@ -141,7 +141,7 @@ fn resolve_command(config: &McpServerConfig, workspace: &Path, os: Os) -> Result
         command,
         workspace,
     )
-    .ok_or_else(|| LoomError::Config(format!("MCP server command '{command}' was not found")))
+    .ok_or_else(|| NoniusError::Config(format!("MCP server command '{command}' was not found")))
 }
 
 fn is_blocked_env_key(key: &str) -> bool {
@@ -231,7 +231,7 @@ fn resolve_cwd(config: &McpServerConfig, workspace: &Path, os: Os) -> Result<Pat
         workspace.join(path)
     };
     if !candidate.is_dir() {
-        return Err(LoomError::Config(format!(
+        return Err(NoniusError::Config(format!(
             "MCP server cwd '{cwd}' does not exist or is not a directory"
         )));
     }
@@ -268,7 +268,7 @@ pub(crate) async fn launch_process(
 
     tokio::task::spawn_blocking(move || launch.run(move || spawn_group(program, args, cwd, env)))
         .await
-        .map_err(|error| LoomError::Internal(format!("MCP launcher thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("MCP launcher thread failed: {error}")))?
 }
 
 fn spawn_group(
@@ -282,7 +282,7 @@ fn spawn_group(
         .args(args)
         .current_dir(cwd)
         .env_clear()
-        .envs(loom_platform::process::safe_child_environment(
+        .envs(nonius_platform::process::safe_child_environment(
             Os::current().unwrap_or(Os::Linux),
             std::env::vars_os(),
         ))
@@ -292,7 +292,7 @@ fn spawn_group(
         .stderr(Stdio::piped());
     let child = command
         .group_spawn()
-        .map_err(|error| LoomError::Network(format!("MCP server could not be started: {error}")))?;
+        .map_err(|error| NoniusError::Network(format!("MCP server could not be started: {error}")))?;
     Ok(ChildProcess::new(child))
 }
 
@@ -318,9 +318,9 @@ impl ChildProcess {
             .inner()
             .stdin
             .take()
-            .ok_or_else(|| LoomError::Internal("MCP server stdin is unavailable".into()))?;
+            .ok_or_else(|| NoniusError::Internal("MCP server stdin is unavailable".into()))?;
         ChildStdin::from_std(stdin)
-            .map_err(|error| LoomError::Internal(format!("MCP server stdin failed: {error}")))
+            .map_err(|error| NoniusError::Internal(format!("MCP server stdin failed: {error}")))
     }
 
     pub(crate) fn take_stdout(&mut self) -> Result<ChildStdout> {
@@ -329,9 +329,9 @@ impl ChildProcess {
             .inner()
             .stdout
             .take()
-            .ok_or_else(|| LoomError::Internal("MCP server stdout is unavailable".into()))?;
+            .ok_or_else(|| NoniusError::Internal("MCP server stdout is unavailable".into()))?;
         ChildStdout::from_std(stdout)
-            .map_err(|error| LoomError::Internal(format!("MCP server stdout failed: {error}")))
+            .map_err(|error| NoniusError::Internal(format!("MCP server stdout failed: {error}")))
     }
 
     pub(crate) fn spawn_stderr_reader(&mut self) -> Result<()> {
@@ -340,9 +340,9 @@ impl ChildProcess {
             .inner()
             .stderr
             .take()
-            .ok_or_else(|| LoomError::Internal("MCP server stderr is unavailable".into()))?;
+            .ok_or_else(|| NoniusError::Internal("MCP server stderr is unavailable".into()))?;
         let stderr = ChildStderr::from_std(stderr)
-            .map_err(|error| LoomError::Internal(format!("MCP server stderr failed: {error}")))?;
+            .map_err(|error| NoniusError::Internal(format!("MCP server stderr failed: {error}")))?;
         let buffer = Arc::clone(&self.stderr);
         self.stderr_task = Some(tokio::spawn(async move {
             let mut reader = stderr;
@@ -371,7 +371,7 @@ impl ChildProcess {
                 Ok(Some(_)) => return Ok(()),
                 Ok(None) => tokio::time::sleep(Duration::from_millis(10)).await,
                 Err(error) => {
-                    return Err(LoomError::Network(format!(
+                    return Err(NoniusError::Network(format!(
                         "MCP server could not be reaped: {error}"
                     )));
                 }
@@ -405,10 +405,10 @@ impl Drop for ChildProcess {
 mod tests {
     use super::*;
     use crate::manager::McpConnector;
-    use loom_config::McpServerConfig;
-    use loom_platform::os::Os;
-    use loom_protocol::LoomError;
-    use loom_sandbox::SandboxPolicy;
+    use nonius_config::McpServerConfig;
+    use nonius_platform::os::Os;
+    use nonius_protocol::NoniusError;
+    use nonius_sandbox::SandboxPolicy;
     use std::{
         fs,
         path::PathBuf,
@@ -424,7 +424,7 @@ mod tests {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("loom-mcp-test-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("nonius-mcp-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -467,9 +467,9 @@ mod tests {
     fn describe_reports_a_missing_command() {
         let temp = temp_dir();
         let mut config = McpServerConfig::default();
-        config.command = Some("loom-no-such-binary".into());
+        config.command = Some("nonius-no-such-binary".into());
         let error = describe_server(&config, &temp.0, Os::Linux).unwrap_err();
-        assert!(error.to_string().contains("loom-no-such-binary"), "{error}");
+        assert!(error.to_string().contains("nonius-no-such-binary"), "{error}");
     }
 
     #[test]
@@ -509,7 +509,7 @@ mod tests {
         let temp = temp_dir();
         let mut config = McpServerConfig::default();
         config.command = Some("sh".into());
-        config.args = vec!["-c".into(), "echo loom-startup-failed >&2; exit 1".into()];
+        config.args = vec!["-c".into(), "echo nonius-startup-failed >&2; exit 1".into()];
         let connector = StdioConnector::new(Os::Linux);
         let error = connector
             .connect(
@@ -521,7 +521,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("loom-startup-failed"), "{error}");
+        assert!(error.to_string().contains("nonius-startup-failed"), "{error}");
     }
 
     #[test]
@@ -592,6 +592,6 @@ mod tests {
             .connect("test", &config, &temp.0, SandboxPolicy::Full, &cancel)
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 }

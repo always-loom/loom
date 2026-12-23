@@ -2,7 +2,7 @@
 
 use crate::{Tool, ToolApprovalHandler, ToolContext, ToolDefinition, ToolOutput};
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -29,7 +29,7 @@ impl TaskSpec {
     }
 
     fn from_value(value: &Value, index: usize) -> Result<Self> {
-        let object = value.as_object().ok_or_else(|| LoomError::Tool {
+        let object = value.as_object().ok_or_else(|| NoniusError::Tool {
             name: "task".into(),
             message: format!("task #{index} must be a JSON object"),
         })?;
@@ -37,7 +37,7 @@ impl TaskSpec {
             .get("prompt")
             .and_then(Value::as_str)
             .filter(|prompt| !prompt.trim().is_empty())
-            .ok_or_else(|| LoomError::Tool {
+            .ok_or_else(|| NoniusError::Tool {
                 name: "task".into(),
                 message: format!("task #{index} is missing a non-empty 'prompt'"),
             })?;
@@ -54,7 +54,7 @@ impl TaskSpec {
         if let Some(mode) = &mode {
             let mode = mode.trim().to_ascii_lowercase();
             if mode != "build" && mode != "plan" {
-                return Err(LoomError::Tool {
+                return Err(NoniusError::Tool {
                     name: "task".into(),
                     message: format!(
                         "task #{index} has unknown mode '{mode}'; expected build or plan"
@@ -82,7 +82,7 @@ pub struct TaskRequest {
 
 impl TaskRequest {
     pub fn from_value(value: Value) -> Result<Self> {
-        let object = value.as_object().ok_or_else(|| LoomError::Tool {
+        let object = value.as_object().ok_or_else(|| NoniusError::Tool {
             name: "task".into(),
             message: "task arguments must be a JSON object".into(),
         })?;
@@ -91,12 +91,12 @@ impl TaskRequest {
             .or_else(|| object.get("subagents"))
             .or_else(|| object.get("parallel"))
             .and_then(Value::as_array)
-            .ok_or_else(|| LoomError::Tool {
+            .ok_or_else(|| NoniusError::Tool {
                 name: "task".into(),
                 message: "task requires a non-empty 'tasks' array".into(),
             })?;
         if tasks.is_empty() {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "task".into(),
                 message: "task 'tasks' must not be empty".into(),
             });
@@ -115,18 +115,18 @@ impl TaskRequest {
             }
         }
         if specs.iter().any(|spec| spec.prompt.trim().is_empty()) {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "task".into(),
                 message: "task prompts must not be empty".into(),
             });
         }
         let max_concurrency = match object.get("max_concurrency") {
             Some(value) => {
-                let value = value.as_u64().ok_or_else(|| LoomError::Tool {
+                let value = value.as_u64().ok_or_else(|| NoniusError::Tool {
                     name: "task".into(),
                     message: "'max_concurrency' must be a positive integer".into(),
                 })?;
-                Some(usize::try_from(value).map_err(|_| LoomError::Tool {
+                Some(usize::try_from(value).map_err(|_| NoniusError::Tool {
                     name: "task".into(),
                     message: "'max_concurrency' is too large".into(),
                 })?)
@@ -134,7 +134,7 @@ impl TaskRequest {
             None => None,
         };
         if max_concurrency == Some(0) {
-            return Err(LoomError::Tool {
+            return Err(NoniusError::Tool {
                 name: "task".into(),
                 message: "'max_concurrency' must be greater than zero".into(),
             });
@@ -282,7 +282,7 @@ impl Tool for TaskTool {
             "failed": failed,
             "results": results,
         }))
-        .map_err(|error| LoomError::Internal(format!("serialize task results: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("serialize task results: {error}")))?;
         Ok(ToolOutput::new(text))
     }
 }

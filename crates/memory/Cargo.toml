@@ -1,5 +1,5 @@
 [package]
-name = "loom-memory"
+name = "nonius-memory"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,10 +10,10 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-loom-permission = { workspace = true }
-loom-protocol = { workspace = true }
-loom-security = { workspace = true }
-loom-tools = { workspace = true }
+nonius-permission = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-security = { workspace = true }
+nonius-tools = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

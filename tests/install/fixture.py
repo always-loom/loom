@@ -14,21 +14,21 @@ import zipfile
 
 def fixture(root, target, version, scenario):
     windows = target.endswith("windows-msvc")
-    name = f"loom-{version}-{target}.{'zip' if windows else 'tar.gz'}"
+    name = f"nonius-{version}-{target}.{'zip' if windows else 'tar.gz'}"
     path = root / name
     if scenario == "archive":
         path.write_bytes(b"invalid archive")
     elif windows:
-        binary = root / "loom-fixture.exe"
-        source = root / "loom-fixture.rs"
-        source.write_text(f'fn main() {{ if std::env::args().nth(1).as_deref() == Some("--version") {{ println!("loom {version}"); }} }}')
+        binary = root / "nonius-fixture.exe"
+        source = root / "nonius-fixture.rs"
+        source.write_text(f'fn main() {{ if std::env::args().nth(1).as_deref() == Some("--version") {{ println!("nonius {version}"); }} }}')
         subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(binary, "loom.exe")
+            archive.write(binary, "nonius.exe")
     else:
-        program = f'#!/bin/sh\ncase "$1" in --version) echo "loom {version}" ;; setup) exit 0 ;; esac\n'.encode()
+        program = f'#!/bin/sh\ncase "$1" in --version) echo "nonius {version}" ;; setup) exit 0 ;; esac\n'.encode()
         with tarfile.open(path, "w:gz") as archive:
-            member = tarfile.TarInfo("loom")
+            member = tarfile.TarInfo("nonius")
             member.mode, member.size = 0o755, len(program)
             archive.addfile(member, io.BytesIO(program))
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -109,5 +109,5 @@ if __name__ == "__main__":
     root = Path(directory)
     root.mkdir(parents=True, exist_ok=True)
     name = fixture(root, triple, version, scenario)
-    if os.environ.get("LOOM_FIXTURE_LOCAL") != "1":
+    if os.environ.get("NONIUS_FIXTURE_LOCAL") != "1":
         serve(root, name, version, scenario)

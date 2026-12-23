@@ -1,7 +1,7 @@
 //! Approval prompt model shared by the runtime and frontends.
 
 use crate::rules::PermissionRequest;
-use loom_protocol::op::Approval;
+use nonius_protocol::op::Approval;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApprovalPrompt {

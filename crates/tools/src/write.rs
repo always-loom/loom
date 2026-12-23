@@ -5,7 +5,7 @@ use crate::{
     ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::Result;
+use nonius_protocol::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
@@ -100,8 +100,8 @@ impl Tool for WriteTool {
 mod tests {
     use super::*;
     use crate::test_support::{context, TempDir};
-    use loom_permission::{PermissionAction, PermissionRequest};
-    use loom_protocol::{op::Approval, LoomError};
+    use nonius_permission::{PermissionAction, PermissionRequest};
+    use nonius_protocol::{op::Approval, NoniusError};
     use serde_json::json;
     use std::{fs, time::Duration};
     use tokio_util::sync::CancellationToken;
@@ -158,7 +158,7 @@ mod tests {
                 &PermissionRequest::file("write", PermissionAction::Write, &target),
                 Approval::Allow
             ),
-            loom_permission::PermissionOutcome::Allowed
+            nonius_permission::PermissionOutcome::Allowed
         ));
         WriteTool.execute(request, &context).await.unwrap();
 
@@ -302,7 +302,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
         assert!(!temp.path().join("cancelled.txt").exists());
     }
 }

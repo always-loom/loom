@@ -1,4 +1,4 @@
-# Loom Live Evals
+# Nonius Live Evals
 
 Suite regresi untuk model sungguhan (`crates/core/tests/live_evals.rs`):
 
@@ -10,8 +10,8 @@ Suite regresi untuk model sungguhan (`crates/core/tests/live_evals.rs`):
 ## Menjalankan
 
 ```bash
-export LOOM_EVAL_ENDPOINT="http://127.0.0.1:20128/v1"
-export LOOM_EVAL_API_KEY="..."
-export LOOM_EVAL_MODEL="nous/upstage/solar-mini4:free"
+export NONIUS_EVAL_ENDPOINT="http://127.0.0.1:20128/v1"
+export NONIUS_EVAL_API_KEY="..."
+export NONIUS_EVAL_MODEL="nous/upstage/solar-mini4:free"
 ./evals/run.sh
 ```

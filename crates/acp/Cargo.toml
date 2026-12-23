@@ -1,5 +1,5 @@
 [package]
-name = "loom-acp"
+name = "nonius-acp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
 agent-client-protocol = { version = "5.6", features = ["stdio"] }
 async-trait = { workspace = true }
 serde_json = { workspace = true }

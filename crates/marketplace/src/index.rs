@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// One plugin advertised by a marketplace.
@@ -73,7 +73,7 @@ where
 }
 
 impl std::str::FromStr for MarketplaceIndex {
-    type Err = LoomError;
+    type Err = NoniusError;
 
     fn from_str(text: &str) -> Result<Self> {
         Self::parse(text)
@@ -84,17 +84,17 @@ impl MarketplaceIndex {
     /// Read and parse a marketplace index.
     pub fn load(path: &Path) -> Result<Self> {
         let text = fs::read_to_string(path).map_err(|source| {
-            LoomError::Config(format!("could not read {}: {source}", path.display()))
+            NoniusError::Config(format!("could not read {}: {source}", path.display()))
         })?;
         Self::parse(&text).map_err(|error| {
-            LoomError::Config(format!("invalid marketplace {}: {error}", path.display()))
+            NoniusError::Config(format!("invalid marketplace {}: {error}", path.display()))
         })
     }
 
     /// Parse marketplace JSON. Both an array of plugins and an object keyed by name are accepted.
     pub fn parse(text: &str) -> Result<Self> {
         serde_json::from_str(text)
-            .map_err(|source| LoomError::Config(format!("invalid marketplace: {source}")))
+            .map_err(|source| NoniusError::Config(format!("invalid marketplace: {source}")))
     }
 
     /// Look up a plugin by exact name.

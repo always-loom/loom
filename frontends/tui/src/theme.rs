@@ -381,7 +381,7 @@ mod tests {
             .expect("time went backwards")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "loom-theme-{label}-{}-{nanos}",
+            "nonius-theme-{label}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create temp dir");

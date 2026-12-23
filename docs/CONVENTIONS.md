@@ -8,7 +8,7 @@
 - Satu stub = satu modul. Ganti isi stub `//! TODO: ...`; sisakan doc-comment `//!` yang menjelaskan modul.
 
 ## Error
-- Batas antar-crate memakai `loom_protocol::LoomError`/`Result`. Di dalam crate boleh memakai tipe error
+- Batas antar-crate memakai `nonius_protocol::NoniusError`/`Result`. Di dalam crate boleh memakai tipe error
   sendiri (`thiserror`), lalu dikonversi di batas. Jangan `unwrap()/expect()` di kode non-tes
   kecuali invarian yang jelas (beri komentar).
 - Pesan error untuk pengguna: ringkas, bisa ditindaklanjuti, tanpa membocorkan secret.

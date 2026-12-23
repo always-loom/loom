@@ -1,5 +1,5 @@
 [package]
-name = "loom-hooks"
+name = "nonius-hooks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
-loom-config = { workspace = true }
-loom-platform = { workspace = true }
-loom-sandbox = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-config = { workspace = true }
+nonius-platform = { workspace = true }
+nonius-sandbox = { workspace = true }
 command-group = { workspace = true, features = ["with-tokio"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

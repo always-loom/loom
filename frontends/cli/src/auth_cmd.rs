@@ -1,12 +1,12 @@
 //! Show provider authentication status without displaying credential values.
 
-use loom_core::CoreBuilder;
+use nonius_core::CoreBuilder;
 
 pub fn run(builder: &CoreBuilder) {
     let statuses = builder.auth_status();
     if statuses.is_empty() {
         println!("No providers are configured.");
-        println!("Set a provider and api_key_env in loom.toml or ~/.loom/config.toml.");
+        println!("Set a provider and api_key_env in nonius.toml or ~/.nonius/config.toml.");
         return;
     }
 
@@ -25,7 +25,7 @@ pub fn run(builder: &CoreBuilder) {
                 println!("  Set {variable} in the environment or a .env file.");
             }
             if status.keyring {
-                println!("  Check the OS keyring or store credentials with loom auth store/login.");
+                println!("  Check the OS keyring or store credentials with nonius auth store/login.");
             } else if status.api_key_env.is_none() {
                 println!("  Set api_key_env or enable api_key_keyring for this provider.");
             }
@@ -53,15 +53,15 @@ pub enum AuthCommand {
     },
 }
 
-pub async fn change(command: AuthCommand) -> loom_protocol::Result<()> {
-    use loom_core::{credentials, device_oauth};
-    use loom_protocol::LoomError;
+pub async fn change(command: AuthCommand) -> nonius_protocol::Result<()> {
+    use nonius_core::{credentials, device_oauth};
+    use nonius_protocol::NoniusError;
     use std::io::{self, IsTerminal, Read};
 
     match command {
         AuthCommand::Store { provider } => {
             if io::stdin().is_terminal() {
-                return Err(LoomError::Config(
+                return Err(NoniusError::Config(
                     "pipe the API key from your credential source into stdin".into(),
                 ));
             }
@@ -69,9 +69,9 @@ pub async fn change(command: AuthCommand) -> loom_protocol::Result<()> {
             io::stdin()
                 .take(16385)
                 .read_to_string(&mut key)
-                .map_err(|_| LoomError::Config("failed to read credentials from stdin".into()))?;
+                .map_err(|_| NoniusError::Config("failed to read credentials from stdin".into()))?;
             if key.len() > 16384 {
-                return Err(LoomError::Config("the credential is too long".into()));
+                return Err(NoniusError::Config("the credential is too long".into()));
             }
             credentials::store(
                 &provider,
@@ -98,8 +98,8 @@ pub async fn change(command: AuthCommand) -> loom_protocol::Result<()> {
                     println!("Open {uri} and enter code {code}.");
                 }) => result?,
                 signal = tokio::signal::ctrl_c() => {
-                    signal.map_err(|_| LoomError::Internal("failed to handle Ctrl+C".into()))?;
-                    return Err(LoomError::Cancelled);
+                    signal.map_err(|_| NoniusError::Internal("failed to handle Ctrl+C".into()))?;
+                    return Err(NoniusError::Cancelled);
                 }
             }
         }

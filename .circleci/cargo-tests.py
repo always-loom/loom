@@ -16,7 +16,7 @@ DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)$")
 TEST = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 
 
-# The Docker runner kernel may predate the Landlock ABI 10 required by Loom's sandbox.
+# The Docker runner kernel may predate the Landlock ABI 10 required by Nonius's sandbox.
 LANDLOCK_TESTS = {
     "crates/core/tests/core_agent.rs": ("assembled_core_runs_custom_tool_after_approval",),
     "crates/custom_tools/src/lib.rs": (
@@ -165,7 +165,7 @@ def run(targets, destination):
         suite = xml.SubElement(report, "testsuite", name=source, file=source)
         for name in cases:
             case = xml.SubElement(suite, "testcase", name=name, classname=source, file=source)
-            xml.SubElement(case, "skipped", message="The Loom sandbox requires Landlock ABI 10.")
+            xml.SubElement(case, "skipped", message="The Nonius sandbox requires Landlock ABI 10.")
     for suite in list(report):
         if len(suite) == 0:
             report.remove(suite)

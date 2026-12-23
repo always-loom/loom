@@ -12,7 +12,7 @@ untuk endpoint kustom yang kompatibel OpenAI.
 
 Dua pintu masuk, satu logika inti:
 
-- **A. Di luar sesi** — `loom setup` untuk instalasi baru dan `loom provider add`
+- **A. Di luar sesi** — `nonius setup` untuk instalasi baru dan `nonius provider add`
   untuk menambah/mengganti provider pada konfigurasi yang sudah ada.
 - **B. Di dalam sesi** — perintah TUI `/provider` yang melakukan alur yang sama,
   menyimpan hasilnya, lalu mengganti model sesi yang sedang berjalan tanpa restart.
@@ -23,7 +23,7 @@ sudah ada. Model lain dari provider tersimpan bisa ditambahkan lewat
 
 ## Non-goals
 
-- Tidak ada penyimpanan API key di dalam `loom.toml`; key tetap di OS keyring atau
+- Tidak ada penyimpanan API key di dalam `nonius.toml`; key tetap di OS keyring atau
   variabel environment.
 - Tidak ada pengambilan daftar model lewat model/agent (tool call); ini alur pengguna.
 - Tidak menambah transport server/ACP/gateway.
@@ -44,9 +44,9 @@ sudah ada. Model lain dari provider tersimpan bisa ditambahkan lewat
 - `openai-compatible` sudah didukung dan wajib punya `base_url`; OpenAI bawaan
   menambahkan `/chat/completions`, Anthropic menormalkan ke `/v1/messages`, Gemini
   memakai endpoint kompatibel OpenAI Google, Ollama memakai `/v1` lokal.
-- `loom setup` menawarkan 4 provider tetap, meminta model ID manual, dan menolak
+- `nonius setup` menawarkan 4 provider tetap, meminta model ID manual, dan menolak
   berjalan bila config global sudah ada.
-- Key disimpan lewat `loom auth store <id>` (keyring) atau `api_key_env`.
+- Key disimpan lewat `nonius auth store <id>` (keyring) atau `api_key_env`.
 - `available_models()` hanya membaca `[models]` dari config; tidak ada HTTP list model.
 - Config global dan proyek digabung deep-merge; proyek menimpa global.
 
@@ -138,7 +138,7 @@ sumber aturan ini dan diuji terpisah.
 - **Preflight memakai config gabungan efektif** (global + proyek + `.env` +
   environment), bukan hanya file tujuan. Sebelum menulis, `plan` menerapkan
   perubahan ke nilai global di memori, menggabungkannya dengan proyek, lalu
-  memvalidasi hasilnya. Bila `LOOM_MODEL`, `LOOM_PROVIDER`, `active_profile`,
+  memvalidasi hasilnya. Bila `NONIUS_MODEL`, `NONIUS_PROVIDER`, `active_profile`,
   atau config proyek membuat provider aktif tidak cocok dengan model baru,
   perintah gagal **sebelum** key disimpan dan sebelum file disentuh.
 - Entri yang ditulis: `[providers.<id>]` (`base_url` bila bukan default,
@@ -163,7 +163,7 @@ sumber aturan ini dan diuji terpisah.
   Endpoint berbeda dengan slug yang sama **gagal** dan menyarankan `--id`; tidak
   ada sufiks otomatis.
 - Keyring disimpan dengan id provider tersebut, konsisten dengan
-  `loom auth store <id>`.
+  `nonius auth store <id>`.
 
 ### API key
 
@@ -182,9 +182,9 @@ sumber aturan ini dan diuji terpisah.
 
 ### Alur A — CLI
 
-`loom setup` (instalasi baru) dan `loom provider add` berbagi alur:
+`nonius setup` (instalasi baru) dan `nonius provider add` berbagi alur:
 
-1. Pilih preset (OpenAI/Anthropic/Gemini/Ollama/Custom) — `loom provider add`
+1. Pilih preset (OpenAI/Anthropic/Gemini/Ollama/Custom) — `nonius provider add`
    menerima `--provider <preset>`, wajib bila tidak ada TTY.
 2. Untuk Custom: masukkan endpoint lewat `--endpoint <url>` atau prompt. Untuk
    preset: endpoint opsional (Enter = default).
@@ -196,10 +196,10 @@ sumber aturan ini dan diuji terpisah.
 Bila pengambilan daftar gagal, alur interaktif menampilkan error dan meminta model
 ID manual. Mode non-interaktif tanpa `--model` berhenti dengan error.
 
-Kompatibilitas: `loom setup --model <id>` **tetap** berarti setup proyek Ollama
+Kompatibilitas: `nonius setup --model <id>` **tetap** berarti setup proyek Ollama
 tanpa prompt seperti sekarang; perilaku itu tidak dipakai ulang untuk alur baru.
-Opsi `--model` untuk melewati picker hanya ada di `loom provider add`.
-`loom setup` interaktif tetap menulis `.env.example` seperti sekarang.
+Opsi `--model` untuk melewati picker hanya ada di `nonius provider add`.
+`nonius setup` interaktif tetap menulis `.env.example` seperti sekarang.
 
 ### Alur B — TUI `/provider`
 
@@ -233,7 +233,7 @@ Picker `/model` mendapat entri khusus "Add model…" di akhir daftar:
 Aturan konflik tetap: model yang sudah terdaftar untuk provider lain tidak
 ditimpa; muncul error. Bila key tidak tersedia (keyring terkunci atau env var
 tidak diset), alur berhenti dengan pesan dan tidak menulis apa pun. CLI tidak
-mendapat subperintah baru untuk ini; `loom provider add` dengan `--model` sudah
+mendapat subperintah baru untuk ini; `nonius provider add` dengan `--model` sudah
 cukup untuk kasus non-interaktif.
 
 ### Perubahan `Core`
@@ -258,31 +258,31 @@ cukup untuk kasus non-interaktif.
 - `crates/core/src/provider_setup.rs`: preset, normalisasi endpoint, slug/dedupe
   id, orkestrasi discover → simpan key → preflight → tulis config, dengan
   penyimpan key yang bisa diinjeksi untuk pengujian.
-- `frontends/cli/src/provider_cmd.rs`: subcommand `loom provider add`.
+- `frontends/cli/src/provider_cmd.rs`: subcommand `nonius provider add`.
 - `frontends/cli/src/setup_cmd.rs`: memakai orkestrasi yang sama.
 - `frontends/tui/src/provider_dialog.rs`: state machine dialog.
 - `frontends/tui/src/app.rs`, `lib.rs`: render, aksi, dispatch async.
 
 ## Pengujian
 
-- `loom-provider`: normalisasi `chat_root`/`models_url` per flavor (termasuk
+- `nonius-provider`: normalisasi `chat_root`/`models_url` per flavor (termasuk
   `…/v1/messages`, `…/chat/completions`, Ollama tanpa `/v1`), URL+header per
   flavor, parser fixture OpenAI/Anthropic/Gemini/Ollama, filter
   `generateContent`, filter non-chat OpenAI, JSON rusak.
-- `loom-config`: update mempertahankan komentar, membuat file baru, idempoten,
+- `nonius-config`: update mempertahankan komentar, membuat file baru, idempoten,
   konflik model/provider, `default_model` diperbarui, preflight config gabungan.
-- `loom-core`: preset, slug/dedupe endpoint sama, konflik endpoint berbeda,
+- `nonius-core`: preset, slug/dedupe endpoint sama, konflik endpoint berbeda,
   `--id` eksplisit, orkestrasi dengan key store injeksi, config tanpa default,
   penolakan sebelum tulis saat environment memaku provider lain.
-- `loom-cli`: render ringkasan, parsing flag (`--endpoint`, `--key-env`,
+- `nonius-cli`: render ringkasan, parsing flag (`--endpoint`, `--key-env`,
   `--model`), fallback model manual, dan `setup --model` lama tetap proyek Ollama.
-- `loom-tui`: urutan dialog preset → endpoint → key → model, masking, Esc
+- `nonius-tui`: urutan dialog preset → endpoint → key → model, masking, Esc
   membatalkan, deteksi kosong/gagal beralih ke input model ID, error kembali ke
   langkah yang benar, entri "Add model…" memakai provider tersimpan dan
   menambahkan model tanpa menimpa default.
-- `loom-core`: `add_model_from_provider` memakai key/env tersimpan, menolak
+- `nonius-core`: `add_model_from_provider` memakai key/env tersimpan, menolak
   model yang sudah dimiliki provider lain, dan tidak mengubah provider/default.
-- Manual: `loom provider add` terhadap OpenAI/Anthropic/Gemini (key asli tidak
+- Manual: `nonius provider add` terhadap OpenAI/Anthropic/Gemini (key asli tidak
   tersedia di CI) dan `/provider` di TUI dengan endpoint mock lokal.
 
 ## Dokumentasi

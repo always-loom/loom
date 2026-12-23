@@ -2,10 +2,10 @@
 
 use crate::{client::McpClient, http::HttpConnector, manager::McpConnector, stdio::StdioConnector};
 use async_trait::async_trait;
-use loom_config::McpServerConfig;
-use loom_platform::os::Os;
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::SandboxPolicy;
+use nonius_config::McpServerConfig;
+use nonius_platform::os::Os;
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::SandboxPolicy;
 use std::{path::Path, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 
@@ -34,7 +34,7 @@ impl McpConnector for DefaultConnector {
         }
         match &self.stdio {
             Some(stdio) => stdio.describe(name, config, workspace),
-            None => Err(LoomError::Config(UNSUPPORTED.into())),
+            None => Err(NoniusError::Config(UNSUPPORTED.into())),
         }
     }
 
@@ -54,12 +54,12 @@ impl McpConnector for DefaultConnector {
         }
         match &self.stdio {
             Some(stdio) => stdio.connect(name, config, workspace, policy, cancel).await,
-            None => Err(LoomError::Config(UNSUPPORTED.into())),
+            None => Err(NoniusError::Config(UNSUPPORTED.into())),
         }
     }
 }
 
-/// Summarize a server for `loom doctor` without initializing a connector.
+/// Summarize a server for `nonius doctor` without initializing a connector.
 pub fn describe_server(
     config: &McpServerConfig,
     workspace: &Path,
@@ -70,7 +70,7 @@ pub fn describe_server(
     } else if let Some(os) = os {
         crate::stdio::describe_server(config, workspace, os)
     } else {
-        Err(LoomError::Config(UNSUPPORTED.into()))
+        Err(NoniusError::Config(UNSUPPORTED.into()))
     }
 }
 
@@ -78,8 +78,8 @@ pub fn describe_server(
 mod tests {
     use super::*;
     use crate::manager::McpConnector;
-    use loom_config::McpServerConfig;
-    use loom_platform::os::Os;
+    use nonius_config::McpServerConfig;
+    use nonius_platform::os::Os;
     use std::path::Path;
 
     #[test]

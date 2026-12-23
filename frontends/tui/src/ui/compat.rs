@@ -16,10 +16,10 @@ pub fn is_no_color() -> bool {
     std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
 }
 
-/// Returns `true` when running in a dumb terminal (`TERM=dumb`) or with `LOOM_ASCII=1`.
+/// Returns `true` when running in a dumb terminal (`TERM=dumb`) or with `NONIUS_ASCII=1`.
 pub fn is_ascii_term() -> bool {
     std::env::var_os("TERM").is_some_and(|v| v == "dumb")
-        || std::env::var_os("LOOM_ASCII").is_some_and(|v| v == "1")
+        || std::env::var_os("NONIUS_ASCII").is_some_and(|v| v == "1")
 }
 
 fn strip_style(style: Style) -> Style {

@@ -5,7 +5,7 @@ use crate::{
     ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
-use loom_protocol::{LoomError, Result};
+use nonius_protocol::{NoniusError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -69,7 +69,7 @@ impl Tool for TailLogTool {
             .map_err(|error| crate::io_error(NAME, "failed to seek log file", error))?;
         let mut bytes = Vec::with_capacity((length - start) as usize);
         tokio::select! {
-            _ = context.cancellation().cancelled() => return Err(LoomError::Cancelled),
+            _ = context.cancellation().cancelled() => return Err(NoniusError::Cancelled),
             result = file.read_to_end(&mut bytes) => {
                 result.map_err(|error| crate::io_error(NAME, "failed to read log file", error))?;
             }
@@ -142,6 +142,6 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(matches!(error, LoomError::Cancelled));
+        assert!(matches!(error, NoniusError::Cancelled));
     }
 }

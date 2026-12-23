@@ -1,5 +1,5 @@
 [package]
-name = "loom-git"
+name = "nonius-git"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,5 +9,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-protocol = { workspace = true }
+nonius-protocol = { workspace = true }
 tokio = { workspace = true, features = ["process"] }

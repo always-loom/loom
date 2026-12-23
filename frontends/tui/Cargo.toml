@@ -1,5 +1,5 @@
 [package]
-name = "loom-tui"
+name = "nonius-tui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-loom-core = { workspace = true }
-loom-protocol = { workspace = true }
-loom-runtime = { workspace = true }
+nonius-core = { workspace = true }
+nonius-protocol = { workspace = true }
+nonius-runtime = { workspace = true }
 crossterm = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }

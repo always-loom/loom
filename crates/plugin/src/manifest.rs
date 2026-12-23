@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use loom_config::HookEvent;
-use loom_protocol::{LoomError, Result};
+use nonius_config::HookEvent;
+use nonius_protocol::{NoniusError, Result};
 use serde::{Deserialize, Serialize};
 
 /// A hook declared by a plugin.
@@ -30,7 +30,7 @@ fn default_hook_timeout() -> u64 {
     10_000
 }
 
-/// A plugin bundle manifest (`plugin.json` or `.loom-plugin/plugin.json`).
+/// A plugin bundle manifest (`plugin.json` or `.nonius-plugin/plugin.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub name: String,
@@ -54,13 +54,13 @@ impl PluginManifest {
     /// Read and parse a manifest file.
     pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(|source| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "could not read plugin manifest {}: {source}",
                 path.display()
             ))
         })?;
         Self::parse(&text).map_err(|error| {
-            LoomError::Config(format!(
+            NoniusError::Config(format!(
                 "invalid plugin manifest {}: {error}",
                 path.display()
             ))
@@ -70,7 +70,7 @@ impl PluginManifest {
     /// Parse and validate manifest JSON.
     pub fn parse(text: &str) -> Result<Self> {
         let manifest: Self = serde_json::from_str(text)
-            .map_err(|source| LoomError::Config(format!("invalid plugin manifest: {source}")))?;
+            .map_err(|source| NoniusError::Config(format!("invalid plugin manifest: {source}")))?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -78,33 +78,33 @@ impl PluginManifest {
     /// Validate names, versions, and hook events.
     pub fn validate(&self) -> Result<()> {
         if self.name.is_empty() {
-            return Err(LoomError::Config("plugin name must not be empty".into()));
+            return Err(NoniusError::Config("plugin name must not be empty".into()));
         }
         if self.name == "."
             || self.name == ".."
             || self.name.contains('/')
             || self.name.contains('\\')
         {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "invalid plugin name '{}'; use letters, digits, '.', '_' or '-'",
                 self.name
             )));
         }
         if self.version.is_empty() || self.version.chars().any(char::is_whitespace) {
-            return Err(LoomError::Config(format!(
+            return Err(NoniusError::Config(format!(
                 "invalid plugin version '{}'; expected a non-empty semver-like string",
                 self.version
             )));
         }
         for hook in &self.hooks {
             if HookEvent::parse(&hook.event).is_none() {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "plugin '{}' has an unknown hook event '{}'",
                     self.name, hook.event
                 )));
             }
             if hook.command.trim().is_empty() {
-                return Err(LoomError::Config(format!(
+                return Err(NoniusError::Config(format!(
                     "plugin '{}' has an empty command for event '{}'",
                     self.name, hook.event
                 )));
@@ -115,7 +115,7 @@ impl PluginManifest {
 }
 
 impl std::str::FromStr for PluginManifest {
-    type Err = LoomError;
+    type Err = NoniusError;
 
     fn from_str(text: &str) -> Result<Self> {
         Self::parse(text)

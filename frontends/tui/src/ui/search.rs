@@ -469,7 +469,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("loom-draft-test-{nanos}.txt"));
+        let path = std::env::temp_dir().join(format!("nonius-draft-test-{nanos}.txt"));
 
         store.save_to_file(&path, "session-2").unwrap();
         assert_eq!(DraftStore::load_from_file(&path).as_deref(), Some("hello draft"));

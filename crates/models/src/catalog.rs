@@ -1,4 +1,4 @@
-use loom_protocol::event::TokenUsage;
+use nonius_protocol::event::TokenUsage;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +74,7 @@ impl Catalog {
     }
 
     /// Build a catalog from models and prices loaded from configuration.
-    pub fn from_config(config: &loom_config::Config) -> Self {
+    pub fn from_config(config: &nonius_config::Config) -> Self {
         let mut catalog = Self::new();
         for (id, model) in &config.models {
             catalog.register(ModelInfo {
@@ -129,14 +129,14 @@ mod tests {
 
     #[test]
     fn loads_model_prices_from_configuration_into_catalog() {
-        let mut config = loom_config::Config::default();
+        let mut config = nonius_config::Config::default();
         config.models.insert(
             "model-x".into(),
-            loom_config::ModelConfig {
+            nonius_config::ModelConfig {
                 provider: "openai".into(),
                 input_usd_per_mtok: Some(2.5),
                 output_usd_per_mtok: Some(10.0),
-                ..loom_config::ModelConfig::default()
+                ..nonius_config::ModelConfig::default()
             },
         );
 

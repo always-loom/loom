@@ -1,6 +1,6 @@
 //! Resolve paths explicitly supplied as attachments.
 
-use loom_workspace::mentions::file_mentions;
+use nonius_workspace::mentions::file_mentions;
 use std::path::{Path, PathBuf};
 
 use crate::{AttachmentError, Result};
@@ -83,7 +83,7 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("loom-attachments-paths-{id}"));
+        let path = std::env::temp_dir().join(format!("nonius-attachments-paths-{id}"));
         fs::create_dir_all(&path).unwrap();
         path
     }
@@ -93,7 +93,7 @@ mod tests {
         let root = temp_dir();
         fs::write(root.join("inside.txt"), "hello").unwrap();
         let outside = root.parent().unwrap().join(format!(
-            "loom-attachments-outside-{}",
+            "nonius-attachments-outside-{}",
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         fs::write(&outside, "secret").unwrap();

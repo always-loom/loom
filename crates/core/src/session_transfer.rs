@@ -1,8 +1,8 @@
 //! Fork and import conversation history into a new local session.
 
 use super::{next_session_id, session_error, Core, ResumedCoreSession};
-use loom_protocol::{ContentBlock, LoomError, Result, Role};
-use loom_session::{NewSession, Session, SessionExport, SessionStore};
+use nonius_protocol::{ContentBlock, NoniusError, Result, Role};
+use nonius_session::{NewSession, Session, SessionExport, SessionStore};
 use std::{fs::File, io::Read, path::Path};
 
 const MAX_SESSION_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
@@ -28,7 +28,7 @@ impl Core {
                     let role = if stored.message.role == Role::User {
                         "You"
                     } else {
-                        "Loom"
+                        "Nonius"
                     };
                     let snippet = stored
                         .message
@@ -71,7 +71,7 @@ impl Core {
                 .iter()
                 .position(|message| message.id == message_id && message.can_fork_after())
                 .ok_or_else(|| {
-                    LoomError::Config("That message is no longer an available fork point.".into())
+                    NoniusError::Config("That message is no longer an available fork point.".into())
                 })?;
             messages.truncate(index + 1);
             store
@@ -96,7 +96,7 @@ impl Core {
         let export = tokio::task::spawn_blocking(move || read_export(&path))
             .await
             .map_err(|error| {
-                LoomError::Internal(format!("session import thread failed: {error}"))
+                NoniusError::Internal(format!("session import thread failed: {error}"))
             })??;
         let model = export
             .session
@@ -132,11 +132,11 @@ impl Core {
         tokio::task::spawn_blocking(move || {
             let mut store = store
                 .lock()
-                .map_err(|_| LoomError::Internal("session store lock is poisoned".into()))?;
+                .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
             f(&mut store, &workspace)
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("session store thread failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 }
 
@@ -146,15 +146,15 @@ fn workspace_session(store: &SessionStore, workspace: &Path, id: &str) -> Result
         .map_err(session_error)?
         .filter(|session| Path::new(&session.cwd) == workspace)
         .ok_or_else(|| {
-            LoomError::Config(format!("Session '{id}' was not found in this workspace."))
+            NoniusError::Config(format!("Session '{id}' was not found in this workspace."))
         })
 }
 
 fn read_export(path: &Path) -> Result<SessionExport> {
-    let read_error = |error| LoomError::Config(format!("Cannot read {}: {error}", path.display()));
+    let read_error = |error| NoniusError::Config(format!("Cannot read {}: {error}", path.display()));
     let metadata = std::fs::metadata(path).map_err(read_error)?;
     if !metadata.is_file() || metadata.len() > MAX_SESSION_IMPORT_BYTES {
-        return Err(LoomError::Config(
+        return Err(NoniusError::Config(
             "Session import requires a JSON file of at most 32 MiB.".into(),
         ));
     }
@@ -165,7 +165,7 @@ fn read_export(path: &Path) -> Result<SessionExport> {
         .read_to_end(&mut bytes)
         .map_err(read_error)?;
     if bytes.len() as u64 > MAX_SESSION_IMPORT_BYTES {
-        return Err(LoomError::Config("Session import exceeds 32 MiB.".into()));
+        return Err(NoniusError::Config("Session import exceeds 32 MiB.".into()));
     }
     SessionExport::from_json(&bytes).map_err(session_error)
 }

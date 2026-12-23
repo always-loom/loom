@@ -1,10 +1,10 @@
 //! Safely display a summary of the effective configuration.
 
-use loom_core::{ConfigSummary, CoreBuilder};
+use nonius_core::{ConfigSummary, CoreBuilder};
 
 pub fn run(builder: &CoreBuilder) {
     let summary = builder.config_summary();
-    println!("Loom configuration v{}", summary.version);
+    println!("Nonius configuration v{}", summary.version);
     print_value("Active profile", summary.active_profile.as_deref());
     print_value("Active provider", summary.active_provider.as_deref());
     print_value("Active model", summary.active_model.as_deref());
@@ -14,7 +14,7 @@ pub fn run(builder: &CoreBuilder) {
     print_list("Model", &summary.models);
     print_list("MCP server", &summary.mcp_servers);
     print_list("Custom tool", &summary.custom_tools);
-    println!("Secrets are not displayed; run `loom auth` to check credential status.");
+    println!("Secrets are not displayed; run `nonius auth` to check credential status.");
 }
 
 fn print_value(label: &str, value: Option<&str>) {

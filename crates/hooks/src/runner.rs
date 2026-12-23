@@ -5,15 +5,15 @@ use crate::{
     matcher,
 };
 use command_group::{CommandGroup, GroupChild};
-use loom_config::{HookConfig, HookEvent};
-use loom_platform::{
+use nonius_config::{HookConfig, HookEvent};
+use nonius_platform::{
     exec::resolve_executable,
     os::Os,
     process::safe_child_environment,
     shell::{select_shell, ShellSelection},
 };
-use loom_protocol::{LoomError, Result};
-use loom_sandbox::{SandboxLaunch, SandboxPolicy};
+use nonius_protocol::{NoniusError, Result};
+use nonius_sandbox::{SandboxLaunch, SandboxPolicy};
 use std::{
     collections::BTreeMap,
     io,
@@ -72,7 +72,7 @@ impl HookRunner {
         policy: SandboxPolicy,
     ) -> Result<Self> {
         let os = Os::current().ok_or_else(|| {
-            LoomError::Internal("this operating system is not supported by loom-hooks".into())
+            NoniusError::Internal("this operating system is not supported by nonius-hooks".into())
         })?;
         Ok(Self {
             hooks,
@@ -110,7 +110,7 @@ impl HookRunner {
                 continue;
             }
             let event = HookEvent::parse(&hook.event).ok_or_else(|| {
-                LoomError::Config(format!(
+                NoniusError::Config(format!(
                     "hook '{}' has unknown event '{}'",
                     hook.command.trim(),
                     hook.event
@@ -172,15 +172,15 @@ impl HookRunner {
         cancel: &CancellationToken,
     ) -> Result<HookRun> {
         if !self.trusted {
-            return Err(LoomError::Config(
-                "refusing to execute untrusted hook; add workspace to trusted_workspaces.json or set LOOM_TRUST_PROJECT_CONFIG=1 to trust project config".into(),
+            return Err(NoniusError::Config(
+                "refusing to execute untrusted hook; add workspace to trusted_workspaces.json or set NONIUS_TRUST_PROJECT_CONFIG=1 to trust project config".into(),
             ));
         }
         let payload = serde_json::to_vec(input).map_err(|error| {
-            LoomError::Internal(format!("could not serialize hook payload: {error}"))
+            NoniusError::Internal(format!("could not serialize hook payload: {error}"))
         })?;
         if payload.len() > MAX_PAYLOAD_BYTES {
-            return Err(LoomError::Internal(
+            return Err(NoniusError::Internal(
                 "hook payload exceeds the 1 MiB limit".into(),
             ));
         }
@@ -207,36 +207,36 @@ impl HookRunner {
                     .stderr(Stdio::piped());
                 command
                     .group_spawn()
-                    .map_err(|error| LoomError::Internal(format!("failed to start hook: {error}")))
+                    .map_err(|error| NoniusError::Internal(format!("failed to start hook: {error}")))
             })
         })
         .await
-        .map_err(|error| LoomError::Internal(format!("hook launcher task failed: {error}")))??;
+        .map_err(|error| NoniusError::Internal(format!("hook launcher task failed: {error}")))??;
         let mut child = child;
         let mut stdin = ChildStdin::from_std(
             child
                 .inner()
                 .stdin
                 .take()
-                .ok_or_else(|| LoomError::Internal("hook stdin is unavailable".to_string()))?,
+                .ok_or_else(|| NoniusError::Internal("hook stdin is unavailable".to_string()))?,
         )
-        .map_err(|error| LoomError::Internal(format!("hook stdin failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("hook stdin failed: {error}")))?;
         let stdout = ChildStdout::from_std(
             child
                 .inner()
                 .stdout
                 .take()
-                .ok_or_else(|| LoomError::Internal("hook stdout is unavailable".to_string()))?,
+                .ok_or_else(|| NoniusError::Internal("hook stdout is unavailable".to_string()))?,
         )
-        .map_err(|error| LoomError::Internal(format!("hook stdout failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("hook stdout failed: {error}")))?;
         let stderr = ChildStderr::from_std(
             child
                 .inner()
                 .stderr
                 .take()
-                .ok_or_else(|| LoomError::Internal("hook stderr is unavailable".to_string()))?,
+                .ok_or_else(|| NoniusError::Internal("hook stderr is unavailable".to_string()))?,
         )
-        .map_err(|error| LoomError::Internal(format!("hook stderr failed: {error}")))?;
+        .map_err(|error| NoniusError::Internal(format!("hook stderr failed: {error}")))?;
 
         let stdout_task = tokio::spawn(read_capped(stdout, OUTPUT_LIMIT));
         let stderr_task = tokio::spawn(read_capped(stderr, OUTPUT_LIMIT));
@@ -260,7 +260,7 @@ impl HookRunner {
                 wait_for_hook(&mut child).await
             } => match result {
                 Ok(status) => Completion::Exited(status),
-                Err(error) => return Err(LoomError::Internal(format!(
+                Err(error) => return Err(NoniusError::Internal(format!(
                     "hook process failed: {error}"
                 ))),
             },
@@ -277,7 +277,7 @@ impl HookRunner {
             }
             Completion::Cancelled => {
                 terminate(&mut child).await?;
-                return Err(LoomError::Cancelled);
+                return Err(NoniusError::Cancelled);
             }
         };
 
@@ -328,7 +328,7 @@ impl HookRunner {
             environment.get("SHELL").map(String::as_str),
             &available,
         )
-        .ok_or_else(|| LoomError::Internal("no shell available to run a hook".to_string()))
+        .ok_or_else(|| NoniusError::Internal("no shell available to run a hook".to_string()))
     }
 }
 
@@ -344,17 +344,17 @@ async fn wait_for_hook(child: &mut GroupChild) -> io::Result<ExitStatus> {
 async fn terminate(child: &mut GroupChild) -> Result<()> {
     if child
         .try_wait()
-        .map_err(|error| LoomError::Internal(format!("failed to inspect hook process: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("failed to inspect hook process: {error}")))?
         .is_some()
     {
         return Ok(());
     }
     match child.kill() {
         Ok(()) => wait_for_hook(child).await.map(|_| ()).map_err(|error| {
-            LoomError::Internal(format!("failed to wait for the stopped hook: {error}"))
+            NoniusError::Internal(format!("failed to wait for the stopped hook: {error}"))
         }),
         Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
-        Err(error) => Err(LoomError::Internal(format!(
+        Err(error) => Err(NoniusError::Internal(format!(
             "failed to stop hook process tree: {error}"
         ))),
     }
@@ -392,9 +392,9 @@ async fn join_output(
 ) -> Result<(Vec<u8>, bool)> {
     let captured = timeout(Duration::from_secs(2), task)
         .await
-        .map_err(|_| LoomError::Internal("hook did not finish writing output".into()))?
-        .map_err(|error| LoomError::Internal(format!("hook output task failed: {error}")))?
-        .map_err(|error| LoomError::Internal(format!("failed to read hook output: {error}")))?;
+        .map_err(|_| NoniusError::Internal("hook did not finish writing output".into()))?
+        .map_err(|error| NoniusError::Internal(format!("hook output task failed: {error}")))?
+        .map_err(|error| NoniusError::Internal(format!("failed to read hook output: {error}")))?;
     Ok((captured.bytes, captured.truncated))
 }
 
@@ -413,8 +413,8 @@ fn summarize(text: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loom_config::HookEvent;
-    use loom_platform::os::ShellKind;
+    use nonius_config::HookEvent;
+    use nonius_platform::os::ShellKind;
     use serde_json::json;
 
     fn hook(event: &str, matcher: Option<&str>, command: &str) -> HookConfig {
@@ -440,10 +440,10 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     fn has_required_landlock(workspace: &Path) -> bool {
-        match loom_sandbox::linux::run_in_restricted_thread(
+        match nonius_sandbox::linux::run_in_restricted_thread(
             SandboxPolicy::WorkspaceWrite,
             workspace,
-            || Ok::<_, LoomError>(()),
+            || Ok::<_, NoniusError>(()),
         ) {
             Ok(()) => true,
             Err(error)

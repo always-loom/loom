@@ -1,15 +1,15 @@
 //! Telegram and Discord gateway with allowlists and a Plan session per request.
 mod transport;
 
-use loom_core::{Core, CoreBuilder};
-use loom_protocol::{
+use nonius_core::{Core, CoreBuilder};
+use nonius_protocol::{
     event::{Event, FinishReason},
     op::{Op, UserInput},
 };
 use std::{collections::VecDeque, error::Error, time::Duration};
 use transport::Transport;
 
-const FAILED: &str = "Loom could not complete the request.";
+const FAILED: &str = "Nonius could not complete the request.";
 const MAX_REPLY: usize = 16_000;
 const MAX_PENDING_MESSAGES: usize = 32;
 
@@ -23,12 +23,12 @@ fn push_bounded(queued: &mut VecDeque<String>, message: String, limit: usize) ->
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    if let Some(code) = loom_core::run_sandbox_worker() {
+    if let Some(code) = nonius_core::run_sandbox_worker() {
         std::process::exit(code);
     }
     let mode = std::env::args()
         .nth(1)
-        .ok_or("Usage: loom-gateway telegram|discord")?;
+        .ok_or("Usage: nonius-gateway telegram|discord")?;
     let transport = Transport::from_env(&mode)?;
     let mut core = CoreBuilder::discover()?.build()?;
     tokio::select! {
