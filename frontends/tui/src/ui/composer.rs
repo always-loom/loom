@@ -55,10 +55,7 @@ pub fn composer_block(tone: BorderTone, theme: &Theme) -> Block<'static> {
 /// Framed block for inline pickers with rounded borders, horizontal padding, and focused accent.
 pub fn picker_block(title: &str, theme: &Theme) -> Block<'static> {
     Block::default()
-        .title(Line::from(Span::styled(
-            format!(" {title} "),
-            theme.title,
-        )))
+        .title(Line::from(Span::styled(format!(" {title} "), theme.title)))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .padding(Padding::horizontal(1))

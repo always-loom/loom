@@ -347,10 +347,18 @@ mod tests {
     fn push_bounded_rejects_excess_pending_messages() {
         let mut queued = VecDeque::new();
         for i in 0..MAX_PENDING_MESSAGES {
-            assert!(push_bounded(&mut queued, format!("msg-{i}"), MAX_PENDING_MESSAGES));
+            assert!(push_bounded(
+                &mut queued,
+                format!("msg-{i}"),
+                MAX_PENDING_MESSAGES
+            ));
         }
         assert_eq!(queued.len(), MAX_PENDING_MESSAGES);
-        assert!(!push_bounded(&mut queued, "overflow".into(), MAX_PENDING_MESSAGES));
+        assert!(!push_bounded(
+            &mut queued,
+            "overflow".into(),
+            MAX_PENDING_MESSAGES
+        ));
         assert_eq!(queued.len(), MAX_PENDING_MESSAGES);
         assert_eq!(queued.front().map(String::as_str), Some("msg-0"));
     }

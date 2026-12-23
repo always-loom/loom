@@ -207,7 +207,12 @@ impl PermissionManager {
         if let Ok(mut approvals) = self.session.lock() {
             approvals.retain(|request| {
                 request.action != PermissionAction::Execute
-                    || !command_references_path(&request.resource, path, &self.workspace, ignore_case)
+                    || !command_references_path(
+                        &request.resource,
+                        path,
+                        &self.workspace,
+                        ignore_case,
+                    )
             });
         }
     }
@@ -373,7 +378,12 @@ fn canonical_or_normalized(path: &Path) -> Option<PathBuf> {
     Some(normalized)
 }
 
-fn command_references_path(command: &str, path: &Path, workspace: &Path, ignore_case: bool) -> bool {
+fn command_references_path(
+    command: &str,
+    path: &Path,
+    workspace: &Path,
+    ignore_case: bool,
+) -> bool {
     let normalize = |value: &str| {
         let value = value.replace('\\', "/");
         if ignore_case {
@@ -394,7 +404,11 @@ fn command_references_path(command: &str, path: &Path, workspace: &Path, ignore_
 
     command
         .split(|ch: char| {
-            ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '\'' | '"' | '=')
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    ';' | '|' | '&' | '(' | ')' | '{' | '}' | '<' | '>' | '\'' | '"' | '='
+                )
         })
         .filter(|token| !token.is_empty())
         .any(|raw_token| {
@@ -403,7 +417,10 @@ fn command_references_path(command: &str, path: &Path, workspace: &Path, ignore_
             if token == full || stripped == full {
                 return true;
             }
-            if relative.as_deref().is_some_and(|rel| !rel.is_empty() && stripped == rel) {
+            if relative
+                .as_deref()
+                .is_some_and(|rel| !rel.is_empty() && stripped == rel)
+            {
                 return true;
             }
             !stripped.contains('/')
@@ -649,11 +666,8 @@ mod tests {
             let link = workspace.join("escape.txt");
             std::os::unix::fs::symlink(&secret, &link).unwrap();
 
-            let real_manager = PermissionManager::new(
-                SandboxPolicy::WorkspaceWrite,
-                &workspace,
-                Os::Linux,
-            );
+            let real_manager =
+                PermissionManager::new(SandboxPolicy::WorkspaceWrite, &workspace, Os::Linux);
             let outcome = real_manager.check(&PermissionRequest::file(
                 "read",
                 PermissionAction::Read,

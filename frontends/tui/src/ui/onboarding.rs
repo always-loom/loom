@@ -136,12 +136,7 @@ pub fn write_onboarding_config(
     Ok(())
 }
 
-pub fn render_onboarding(
-    frame: &mut Frame,
-    area: Rect,
-    state: &OnboardingState,
-    theme: &Theme,
-) {
+pub fn render_onboarding(frame: &mut Frame, area: Rect, state: &OnboardingState, theme: &Theme) {
     let width = area.width.clamp(24, 64).min(area.width);
     let height = area.height.clamp(8, 14).min(area.height);
     let modal = Rect {
@@ -173,26 +168,39 @@ pub fn render_onboarding(
     lines.push(Line::from(Span::styled(divider.clone(), theme.muted)));
     match state.step {
         OnboardingStep::Provider => {
-            lines.push(Line::from(Span::styled("Step 1/4: Select provider", theme.heading)));
+            lines.push(Line::from(Span::styled(
+                "Step 1/4: Select provider",
+                theme.heading,
+            )));
             for (i, p) in PROVIDERS.iter().enumerate() {
                 let style = if i == state.provider_idx {
                     theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
                 } else {
                     theme.assistant
                 };
-                let prefix = if i == state.provider_idx { "› " } else { "  " };
+                let prefix = if i == state.provider_idx {
+                    "› "
+                } else {
+                    "  "
+                };
                 lines.push(Line::from(Span::styled(format!("{prefix}{p}"), style)));
             }
         }
         OnboardingStep::Model => {
-            lines.push(Line::from(Span::styled("Step 2/4: Default model ID", theme.heading)));
+            lines.push(Line::from(Span::styled(
+                "Step 2/4: Default model ID",
+                theme.heading,
+            )));
             lines.push(Line::from(Span::styled(
                 format!("› {}▌", state.model),
                 theme.assistant,
             )));
         }
         OnboardingStep::Theme => {
-            lines.push(Line::from(Span::styled("Step 3/4: Select theme", theme.heading)));
+            lines.push(Line::from(Span::styled(
+                "Step 3/4: Select theme",
+                theme.heading,
+            )));
             for (i, preset) in ThemePreset::ALL.iter().enumerate() {
                 let style = if i == state.theme_idx {
                     theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
@@ -207,7 +215,10 @@ pub fn render_onboarding(
             }
         }
         OnboardingStep::Confirm => {
-            lines.push(Line::from(Span::styled("Step 4/4: Confirm setup", theme.heading)));
+            lines.push(Line::from(Span::styled(
+                "Step 4/4: Confirm setup",
+                theme.heading,
+            )));
             lines.push(Line::from(Span::styled(
                 format!("Provider: {}", state.selected_provider()),
                 theme.assistant,
@@ -229,7 +240,9 @@ pub fn render_onboarding(
     )));
 
     frame.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         modal,
     );
 }

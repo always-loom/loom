@@ -1,6 +1,6 @@
 //! Detect common credential patterns in content sent to a provider.
 
-use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Message, Result};
+use nonius_protocol::{ChatRequest, ContentBlock, Message, NoniusError, Result};
 use regex::{Regex, RegexSet};
 use serde_json::Value;
 
@@ -192,7 +192,9 @@ fn is_high_entropy_token(token: &str) -> bool {
         return false;
     }
     // Skip path-like segments containing multiple slashes when not obviously dense secrets.
-    if token.bytes().filter(|&b| b == b'/').count() > 2 && !token.contains('+') && !token.contains('=')
+    if token.bytes().filter(|&b| b == b'/').count() > 2
+        && !token.contains('+')
+        && !token.contains('=')
     {
         return false;
     }
@@ -335,8 +337,18 @@ mod tests {
         request.tools[0].input_schema =
             json!({"nested":[{"refresh_token":"sample-value with spaces"}]});
         assert!(scanner.request_contains_secret(&request));
-        for field in ["token", "bearer", "cookie", "session_id", "dsn", "connection_string"] {
-            assert!(is_credential_field(field), "expected credential field: {field}");
+        for field in [
+            "token",
+            "bearer",
+            "cookie",
+            "session_id",
+            "dsn",
+            "connection_string",
+        ] {
+            assert!(
+                is_credential_field(field),
+                "expected credential field: {field}"
+            );
         }
         request.tools.clear();
         request.messages.push(Message::with_content(

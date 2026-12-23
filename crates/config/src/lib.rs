@@ -1118,8 +1118,9 @@ fn read_optional_file(path: Option<&Path>) -> Result<Option<String>> {
 }
 
 fn parse_config(source: &str, description: &str) -> Result<toml::Value> {
-    let mut value: toml::Value = toml::from_str(source)
-        .map_err(|error| NoniusError::Config(format!("{description} is not valid TOML: {error}")))?;
+    let mut value: toml::Value = toml::from_str(source).map_err(|error| {
+        NoniusError::Config(format!("{description} is not valid TOML: {error}"))
+    })?;
     migrate::migrate(&mut value)
         .map_err(|error| NoniusError::Config(format!("{description}: {error}")))?;
     Ok(value)
@@ -1156,8 +1157,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("nonius-config-test-{}-{id}", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("nonius-config-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }

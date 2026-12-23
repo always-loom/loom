@@ -115,6 +115,11 @@ enum Command {
         #[arg(long)]
         schema: bool,
     },
+    /// Generate shell completion scripts to stdout.
+    Completions {
+        /// Shell to generate completions for.
+        shell: clap_complete::Shell,
+    },
     /// Check configuration and runtime capabilities.
     Doctor,
     /// Sign in to or out of a remote MCP server with OAuth.
@@ -207,7 +212,10 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<ExitCode> {
     let command = Cli::parse().command;
-    if !matches!(command, None | Some(Command::Config { schema: true })) {
+    if !matches!(
+        command,
+        None | Some(Command::Config { schema: true } | Command::Completions { .. })
+    ) {
         if let Some(notice) = nonius_core::ensure_default_global_config_with_notice() {
             eprintln!("{notice}");
         }
@@ -338,8 +346,9 @@ async fn run() -> Result<ExitCode> {
             };
             println!(
                 "{}",
-                serde_json::to_string_pretty(&result)
-                    .map_err(|_| NoniusError::Internal("failed to encode the LSP results".into()))?
+                serde_json::to_string_pretty(&result).map_err(|_| NoniusError::Internal(
+                    "failed to encode the LSP results".into()
+                ))?
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -352,6 +361,12 @@ async fn run() -> Result<ExitCode> {
                 let builder = CoreBuilder::discover()?;
                 config_cmd::run(&builder);
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Completions { shell }) => {
+            use clap::CommandFactory;
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "nonius", &mut io::stdout());
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Doctor) => {
@@ -646,7 +661,10 @@ fn format_exec_json_summary(
 
 #[allow(dead_code)]
 fn new_watch_guard(debounce_ms: u64, max_iterations: usize) -> exec_watch::WatchGuard {
-    exec_watch::WatchGuard::new(std::time::Duration::from_millis(debounce_ms), max_iterations)
+    exec_watch::WatchGuard::new(
+        std::time::Duration::from_millis(debounce_ms),
+        max_iterations,
+    )
 }
 
 #[cfg(test)]
@@ -735,8 +753,13 @@ mod tests {
         assert!(Cli::try_parse_from(["nonius", "model", "default", "gpt-4o"]).is_ok());
         assert!(Cli::try_parse_from(["nonius", "model", "remove", "gpt-4o"]).is_ok());
         assert!(Cli::try_parse_from(["nonius", "config", "--schema"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "completions", "bash"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "completions", "zsh"]).is_ok());
+        assert!(Cli::try_parse_from(["nonius", "completions", "fish"]).is_ok());
         assert!(Cli::try_parse_from(["nonius", "export", "sess-1"]).is_ok());
-        assert!(Cli::try_parse_from(["nonius", "export", "sess-1", "--output", "out.json"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["nonius", "export", "sess-1", "--output", "out.json"]).is_ok()
+        );
         assert!(Cli::try_parse_from(["nonius", "resume", "--search", "login"]).is_ok());
         assert!(Cli::try_parse_from(["nonius", "diff"]).is_ok());
         assert!(Cli::try_parse_from(["nonius", "usage"]).is_ok());

@@ -75,7 +75,9 @@ fn is_loopback_authority(authority: &str) -> bool {
         } else if !tail.is_empty() {
             return false;
         }
-        return ipv6.parse::<Ipv6Addr>().is_ok_and(|addr| addr.is_loopback());
+        return ipv6
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|addr| addr.is_loopback());
     } else if let Some((host, port)) = authority.split_once(':') {
         if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
             return false;
@@ -85,7 +87,9 @@ fn is_loopback_authority(authority: &str) -> bool {
         authority
     };
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<Ipv4Addr>().is_ok_and(|addr| addr.is_loopback())
+        || host
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|addr| addr.is_loopback())
 }
 
 fn origin_allowed(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
@@ -174,7 +178,8 @@ mod tests {
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError, Message};
 
     fn test_core(label: &str) -> (Core, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("nonius-server-{label}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("nonius-server-{label}-{}", std::process::id()));
         let home = dir.join("home");
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&home).unwrap();
@@ -245,9 +250,12 @@ mod tests {
             Vec::new(),
         );
         let server = tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-                .await
-                .unwrap();
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
         });
 
         let mut evil = format!("ws://{addr}/ws").into_client_request().unwrap();
@@ -306,9 +314,12 @@ mod tests {
             stop.clone(),
         );
         let server = tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-                .await
-                .unwrap();
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
         });
 
         let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();

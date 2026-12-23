@@ -277,10 +277,7 @@ impl StatusBar {
                     } else {
                         Style::default().fg(Color::Yellow)
                     };
-                    spans.push(Span::styled(
-                        format!("  ⚠ ctx {pct}% /compact"),
-                        warn_style,
-                    ));
+                    spans.push(Span::styled(format!("  ⚠ ctx {pct}% /compact"), warn_style));
                 }
             }
         }
@@ -481,7 +478,10 @@ mod tests {
             history: 80,
             ..ContextMeter::default()
         }));
-        assert!(!status.line(&theme, &spinner).to_string().contains("/compact"));
+        assert!(!status
+            .line(&theme, &spinner)
+            .to_string()
+            .contains("/compact"));
 
         status.set_context_meter(Some(ContextMeter {
             capacity: 100,
@@ -640,7 +640,10 @@ mod tests {
 
         status.set_activity(Activity::Completed);
         assert_eq!(status.retry_label(), None);
-        assert!(status.line(&theme, &spinner).to_string().contains("Completed"));
+        assert!(status
+            .line(&theme, &spinner)
+            .to_string()
+            .contains("Completed"));
 
         for terminal in [Activity::Failed, Activity::Interrupted] {
             status.set_retry(Some(RetryState {

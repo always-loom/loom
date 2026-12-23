@@ -61,7 +61,9 @@ pub async fn login(
         .map_err(|_| network())?;
     let verification = secure_url(&code.verification_uri)?;
     if code.user_code.is_empty() || code.user_code.contains(char::is_control) {
-        return Err(NoniusError::Config("invalid OAuth verification code".into()));
+        return Err(NoniusError::Config(
+            "invalid OAuth verification code".into(),
+        ));
     }
     display_code(&verification, &code.user_code);
     let token = timeout(

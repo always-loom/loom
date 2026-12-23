@@ -16,7 +16,9 @@ use async_trait::async_trait;
 use nonius_permission::PermissionRequest;
 use nonius_protocol::{NoniusError, Result};
 use nonius_sandbox::SandboxLaunch;
-use nonius_tools::{resolve_workspace_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput};
+use nonius_tools::{
+    resolve_workspace_existing_path, Tool, ToolContext, ToolDefinition, ToolOutput,
+};
 use serde::Deserialize;
 use serde_json::json;
 

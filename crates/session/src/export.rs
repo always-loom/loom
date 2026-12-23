@@ -64,7 +64,11 @@ impl SessionStore {
         self.export_json_redacted(session_id, &scanner)
     }
 
-    pub fn export_json_redacted(&self, session_id: &str, scanner: &SecretScanner) -> Result<String> {
+    pub fn export_json_redacted(
+        &self,
+        session_id: &str,
+        scanner: &SecretScanner,
+    ) -> Result<String> {
         let resumed = self
             .resume(session_id)?
             .ok_or_else(|| SessionError::SessionNotFound(session_id.into()))?;

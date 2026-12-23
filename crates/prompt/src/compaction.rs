@@ -2,7 +2,7 @@
 
 pub use nonius_models::estimate_prompt_tokens;
 use nonius_models::{should_compact, ModelInfo};
-use nonius_protocol::{ContentBlock, NoniusError, Message, Role, ToolDefinition};
+use nonius_protocol::{ContentBlock, Message, NoniusError, Role, ToolDefinition};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompactionPlan {

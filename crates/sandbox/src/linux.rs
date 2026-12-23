@@ -61,7 +61,8 @@ fn read_allowlist(home: Option<&Path>, env_dirs: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         }
         let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
-        let resolved_home = home.map(|h| std::fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf()));
+        let resolved_home =
+            home.map(|h| std::fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf()));
         if is_sensitive_path(&resolved, resolved_home.as_deref()) {
             continue;
         }

@@ -3,14 +3,14 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crossterm::event::KeyCode;
-use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
+use ratatui::Frame;
 
 use crate::theme::Theme;
-use crate::ui::diff_view::{InlineDiffState, render_inline_diff};
+use crate::ui::diff_view::{render_inline_diff, InlineDiffState};
 
 /// Summary of a single pending subagent worktree ready for review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,10 +180,7 @@ pub fn render_worktree_modal(
             ]));
             lines.push(Line::from(""));
             if entry.diff.trim().is_empty() {
-                lines.push(Line::from(Span::styled(
-                    "No diff available.",
-                    theme.muted,
-                )));
+                lines.push(Line::from(Span::styled("No diff available.", theme.muted)));
             } else {
                 let diff_state = InlineDiffState::parse(&entry.diff);
                 lines.extend(render_inline_diff(&diff_state, theme));
@@ -198,7 +195,10 @@ pub fn render_worktree_modal(
         if state.confirm_discard {
             if let Some(entry) = state.selected_entry() {
                 lines.push(Line::from(Span::styled(
-                    format!("Discard worktree '{}'? Press d/y to confirm, n to cancel.", entry.label),
+                    format!(
+                        "Discard worktree '{}'? Press d/y to confirm, n to cancel.",
+                        entry.label
+                    ),
                     theme.border_plan.add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(""));
@@ -241,8 +241,8 @@ pub fn render_worktree_modal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
 
     fn sample_entries() -> Vec<WorktreeEntry> {
         vec![

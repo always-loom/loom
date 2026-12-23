@@ -8,11 +8,11 @@ use std::io;
 #[cfg(test)]
 use std::path::Path;
 
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Paragraph;
+use ratatui::Frame;
 
 use crate::theme::Theme;
 
@@ -472,7 +472,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!("nonius-draft-test-{nanos}.txt"));
 
         store.save_to_file(&path, "session-2").unwrap();
-        assert_eq!(DraftStore::load_from_file(&path).as_deref(), Some("hello draft"));
+        assert_eq!(
+            DraftStore::load_from_file(&path).as_deref(),
+            Some("hello draft")
+        );
 
         assert_eq!(store.take("session-2").as_deref(), Some("hello draft"));
         assert_eq!(store.get("session-2"), None);

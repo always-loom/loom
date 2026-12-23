@@ -87,7 +87,10 @@ pub async fn run() -> Result<()> {
     }
     if let Some(data_home) = core.data_home() {
         let mut keybindings_path = data_home.join("keybindings.toml");
-        if !data_home.exists() && std::env::var_os("NONIUS_HOME").filter(|v| !v.is_empty()).is_none()
+        if !data_home.exists()
+            && std::env::var_os("NONIUS_HOME")
+                .filter(|v| !v.is_empty())
+                .is_none()
         {
             if let Some(legacy) = data_home
                 .parent()
@@ -108,6 +111,7 @@ pub async fn run() -> Result<()> {
         trust_dialog::should_prompt_workspace_trust(core.data_home(), &workspace);
     app.set_workspace_info(&workspace, !needs_trust_prompt);
     app.set_model_name(session.model_id());
+    app.set_agent_mode(session.mode());
     app.set_mcp_count(
         core.mcp_servers()
             .into_iter()
@@ -621,6 +625,12 @@ async fn dispatch_action(
         AppAction::SwitchModel(model) => {
             switch_model(core, app, session, events, &model).await?;
         }
+        AppAction::SetAgentMode(mode) => {
+            if let Err(error) = core.set_session_mode(session, mode) {
+                app.input_error(error.to_string());
+            }
+            app.set_agent_mode(session.mode());
+        }
         AppAction::SetDecisionMode(mode) => session.set_decision_mode(mode),
         AppAction::BrowseDirectory { path, workspace } => {
             match core.browse_directories(&path, workspace) {
@@ -655,9 +665,10 @@ async fn dispatch_action(
                     Ok(target) => {
                         let sender = provider_results.clone();
                         tokio::spawn(async move {
-                            let result = nonius_core::provider_setup::discover_target_details(target)
-                                .await
-                                .map_err(|error| error.to_string());
+                            let result =
+                                nonius_core::provider_setup::discover_target_details(target)
+                                    .await
+                                    .map_err(|error| error.to_string());
                             let _ = sender.send(ProviderTaskResult { request_id, result });
                         });
                     }
@@ -672,9 +683,10 @@ async fn dispatch_action(
                         let request_id = app.provider_detection_started();
                         let sender = provider_results.clone();
                         tokio::spawn(async move {
-                            let result = nonius_core::provider_setup::discover_target_details(target)
-                                .await
-                                .map_err(|error| error.to_string());
+                            let result =
+                                nonius_core::provider_setup::discover_target_details(target)
+                                    .await
+                                    .map_err(|error| error.to_string());
                             let _ = sender.send(ProviderTaskResult { request_id, result });
                         });
                     }
@@ -777,6 +789,7 @@ async fn activate_session(
     *session = resumed.session;
     *events = session.handle().subscribe();
     app.session_resumed(&resumed.model, resumed.messages);
+    app.set_agent_mode(session.mode());
 }
 
 /// Run a TUI-only command. The caller ensures the name exists in
@@ -813,7 +826,12 @@ async fn run_tui_command(
                 app.open_mode_picker();
             } else {
                 match app.apply_mode_command(argument) {
-                    Ok(_) => session.set_mode(app.mode()),
+                    Ok(_) => {
+                        if let Err(error) = core.set_session_mode(session, app.mode()) {
+                            app.input_error(error.to_string());
+                        }
+                        app.set_agent_mode(session.mode());
+                    }
                     Err(error) => app.input_error(error),
                 }
             }
@@ -1028,16 +1046,15 @@ async fn run_tui_command(
         "worktrees" => app.open_worktree_modal(),
         "init" => app.open_onboarding_wizard(),
         "export" => {
-            let args: Vec<&str> = input
-                .split_whitespace()
-                .skip(1)
-                .collect();
+            let args: Vec<&str> = input.split_whitespace().skip(1).collect();
             if args.is_empty() {
                 app.open_export_picker();
                 return Ok(());
             }
             let (format, custom_path) = match args.first().copied() {
-                Some("md") | Some("markdown") => (ui::export::ExportFormat::Markdown, args.get(1).copied()),
+                Some("md") | Some("markdown") => {
+                    (ui::export::ExportFormat::Markdown, args.get(1).copied())
+                }
                 Some("json") => (ui::export::ExportFormat::Json, args.get(1).copied()),
                 Some(p) => (ui::export::ExportFormat::Markdown, Some(p)),
                 None => (ui::export::ExportFormat::Markdown, None),
@@ -1190,6 +1207,7 @@ async fn switch_workspace(
     *events = next_events;
     app.set_workspace_info(core.workspace_root(), true);
     app.set_model_name(session.model_id());
+    app.set_agent_mode(session.mode());
     app.set_mcp_count(
         core.mcp_servers()
             .into_iter()
@@ -1231,8 +1249,9 @@ struct TerminalGuard {
 
 impl TerminalGuard {
     fn enter(bracketed_paste: bool) -> Result<Self> {
-        enable_raw_mode()
-            .map_err(|error| NoniusError::Internal(format!("failed to enable raw mode: {error}")))?;
+        enable_raw_mode().map_err(|error| {
+            NoniusError::Internal(format!("failed to enable raw mode: {error}"))
+        })?;
         let mut stdout = io::stdout();
         if let Err(error) = execute!(stdout, EnterAlternateScreen) {
             let _ = disable_raw_mode();

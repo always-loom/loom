@@ -290,9 +290,9 @@ fn spawn_group(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = command
-        .group_spawn()
-        .map_err(|error| NoniusError::Network(format!("MCP server could not be started: {error}")))?;
+    let child = command.group_spawn().map_err(|error| {
+        NoniusError::Network(format!("MCP server could not be started: {error}"))
+    })?;
     Ok(ChildProcess::new(child))
 }
 
@@ -469,7 +469,10 @@ mod tests {
         let mut config = McpServerConfig::default();
         config.command = Some("nonius-no-such-binary".into());
         let error = describe_server(&config, &temp.0, Os::Linux).unwrap_err();
-        assert!(error.to_string().contains("nonius-no-such-binary"), "{error}");
+        assert!(
+            error.to_string().contains("nonius-no-such-binary"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -521,7 +524,10 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("nonius-startup-failed"), "{error}");
+        assert!(
+            error.to_string().contains("nonius-startup-failed"),
+            "{error}"
+        );
     }
 
     #[test]

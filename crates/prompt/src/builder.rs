@@ -1,7 +1,7 @@
 //! Build a system prompt and tool schemas for a model request.
 
 use crate::{output_styles::OutputStyle, project_context::ProjectContext};
-use nonius_protocol::{NoniusError, Message, Role, ToolDefinition};
+use nonius_protocol::{Message, NoniusError, Role, ToolDefinition};
 use nonius_skills::SkillIndex;
 
 const BASE_INSTRUCTIONS: &str = "You are Nonius, a coding assistant that works through the CLI.

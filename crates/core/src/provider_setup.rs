@@ -392,10 +392,9 @@ pub fn target_for_request(request: &AddProviderRequest, key: Option<String>) -> 
 
 /// Discovery target for a provider already in the configuration.
 pub fn target_for_saved(config: &Config, provider_id: &str) -> Result<DiscoveryTarget> {
-    let provider = config
-        .providers
-        .get(provider_id)
-        .ok_or_else(|| NoniusError::Config(format!("provider '{provider_id}' is not configured")))?;
+    let provider = config.providers.get(provider_id).ok_or_else(|| {
+        NoniusError::Config(format!("provider '{provider_id}' is not configured"))
+    })?;
     let flavor = flavor_for_config(config, provider_id);
     let key = provider.api_key().map(str::to_owned);
     if key.is_none() && flavor != Flavor::Ollama {
@@ -567,7 +566,9 @@ pub fn install_provider_batch_with_metadata(
     // Preflight credentials before saving the key or touching files.
     match &request.credential {
         Credential::Key(key) if key.trim().is_empty() || key.contains(char::is_control) => {
-            return Err(NoniusError::Config("the API key is empty or invalid".into()));
+            return Err(NoniusError::Config(
+                "the API key is empty or invalid".into(),
+            ));
         }
         Credential::Key(_) => {}
         Credential::Env(variable) => {
@@ -753,8 +754,9 @@ pub fn install_model_batch_with_metadata(
     };
     validated?;
     let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
-    update::write_atomic(path, &proposed)
-        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
+    update::write_atomic(path, &proposed).map_err(|error| {
+        NoniusError::Config(format!("could not write {}: {error}", path.display()))
+    })
 }
 
 /// Remove a provider and its models from the configuration layer that defines it.
@@ -800,8 +802,9 @@ pub fn remove_provider(
     };
     validated?;
     let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
-    update::write_atomic(path, &proposed)
-        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
+    update::write_atomic(path, &proposed).map_err(|error| {
+        NoniusError::Config(format!("could not write {}: {error}", path.display()))
+    })
 }
 
 pub fn remove_provider_here(provider_id: &str) -> Result<()> {
@@ -852,8 +855,9 @@ pub fn remove_model(paths: &ConfigPaths, environment: &Environment, model: &str)
     };
     validated?;
     let path = path.ok_or_else(|| NoniusError::Internal("config path disappeared".into()))?;
-    update::write_atomic(path, &proposed)
-        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
+    update::write_atomic(path, &proposed).map_err(|error| {
+        NoniusError::Config(format!("could not write {}: {error}", path.display()))
+    })
 }
 
 pub fn remove_model_here(model: &str) -> Result<()> {
@@ -898,8 +902,9 @@ pub fn set_default_model(
     };
     validated?;
     let path = path.ok_or_else(|| NoniusError::Config("no configuration path available".into()))?;
-    update::write_atomic(path, &proposed)
-        .map_err(|error| NoniusError::Config(format!("could not write {}: {error}", path.display())))
+    update::write_atomic(path, &proposed).map_err(|error| {
+        NoniusError::Config(format!("could not write {}: {error}", path.display()))
+    })
 }
 
 pub fn set_default_model_here(model: &str) -> Result<()> {

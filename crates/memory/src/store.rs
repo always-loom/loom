@@ -114,8 +114,9 @@ impl MemoryStore {
         {
             #[cfg(unix)]
             let parent_existed = parent.exists();
-            fs::create_dir_all(parent)
-                .map_err(|error| NoniusError::Internal(format!("memory data directory: {error}")))?;
+            fs::create_dir_all(parent).map_err(|error| {
+                NoniusError::Internal(format!("memory data directory: {error}"))
+            })?;
             #[cfg(unix)]
             if !parent_existed {
                 set_private_mode(parent, 0o700)?;

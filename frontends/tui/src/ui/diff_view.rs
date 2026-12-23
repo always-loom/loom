@@ -309,7 +309,10 @@ mod tests {
     #[test]
     fn parse_tracks_headers_and_line_numbers_across_hunks() {
         let state = InlineDiffState::parse(SAMPLE_DIFF);
-        assert_eq!(state.file_headers, vec!["--- a/src/lib.rs", "+++ b/src/lib.rs"]);
+        assert_eq!(
+            state.file_headers,
+            vec!["--- a/src/lib.rs", "+++ b/src/lib.rs"]
+        );
         assert_eq!(state.hunks.len(), 2);
         assert_eq!(state.selected, 0);
 
@@ -419,20 +422,36 @@ mod tests {
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();
 
-        assert!(rendered_text.iter().any(|l| l.contains("› [✓] @@ -1,4 +1,5 @@")));
-        assert!(rendered_text.iter().any(|l| l.contains("  [✗] @@ -10,3 +11,2 @@")));
-        assert!(rendered_text.iter().any(|l| l.contains("│ -    let x = 1;")));
-        assert!(rendered_text.iter().any(|l| l.contains("│ +    let x = 2;")));
+        assert!(rendered_text
+            .iter()
+            .any(|l| l.contains("› [✓] @@ -1,4 +1,5 @@")));
+        assert!(rendered_text
+            .iter()
+            .any(|l| l.contains("  [✗] @@ -10,3 +11,2 @@")));
+        assert!(rendered_text
+            .iter()
+            .any(|l| l.contains("│ -    let x = 1;")));
+        assert!(rendered_text
+            .iter()
+            .any(|l| l.contains("│ +    let x = 2;")));
 
         let removed_line = lines
             .iter()
-            .find(|l| l.spans.iter().any(|s| s.content.contains("-    let x = 1;")))
+            .find(|l| {
+                l.spans
+                    .iter()
+                    .any(|s| s.content.contains("-    let x = 1;"))
+            })
             .unwrap();
         assert_eq!(removed_line.spans[1].style, theme.diff_remove);
 
         let added_line = lines
             .iter()
-            .find(|l| l.spans.iter().any(|s| s.content.contains("+    let x = 2;")))
+            .find(|l| {
+                l.spans
+                    .iter()
+                    .any(|s| s.content.contains("+    let x = 2;"))
+            })
             .unwrap();
         assert_eq!(added_line.spans[1].style, theme.diff_add);
 

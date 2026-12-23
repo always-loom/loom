@@ -42,7 +42,8 @@ impl Default for HttpConnector {
 #[async_trait]
 impl McpConnector for HttpConnector {
     fn describe(&self, name: &str, config: &McpServerConfig, _workspace: &Path) -> Result<String> {
-        describe(config).map_err(|error| NoniusError::Config(format!("[mcp.servers.{name}] {error}")))
+        describe(config)
+            .map_err(|error| NoniusError::Config(format!("[mcp.servers.{name}] {error}")))
     }
 
     async fn connect(
@@ -364,7 +365,10 @@ mod tests {
         config.url = Some("https://mcp.example.com/mcp".into());
         config.bearer_token_env = Some("NONIUS_TEST_MCP_TOKEN".into());
         let error = describe(&config).unwrap_err();
-        assert!(error.to_string().contains("NONIUS_TEST_MCP_TOKEN"), "{error}");
+        assert!(
+            error.to_string().contains("NONIUS_TEST_MCP_TOKEN"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -427,7 +431,10 @@ mod tests {
         ] {
             let mut config = McpServerConfig::default();
             config.url = Some(bad.into());
-            assert!(transport_config(&config).is_err(), "expected rejection for {bad}");
+            assert!(
+                transport_config(&config).is_err(),
+                "expected rejection for {bad}"
+            );
         }
 
         for ok in [
@@ -438,7 +445,10 @@ mod tests {
         ] {
             let mut config = McpServerConfig::default();
             config.url = Some(ok.into());
-            assert!(transport_config(&config).is_ok(), "expected allowed URL {ok}");
+            assert!(
+                transport_config(&config).is_ok(),
+                "expected allowed URL {ok}"
+            );
         }
     }
 

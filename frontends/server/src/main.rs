@@ -36,10 +36,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            stop.cancel();
-        })
-        .await?;
+    .with_graceful_shutdown(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        stop.cancel();
+    })
+    .await?;
     Ok(())
 }

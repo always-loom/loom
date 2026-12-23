@@ -256,9 +256,7 @@ fn parse_commands(command: &str) -> std::result::Result<Vec<Vec<String>>, String
                 push_command(&mut commands, &mut tokens);
                 let target = consume_redirect_target(&mut characters)?;
                 if redirect_target_requires_approval(&target) {
-                    return Err(
-                        "shell redirection outside the workspace requires approval".into(),
-                    );
+                    return Err("shell redirection outside the workspace requires approval".into());
                 }
             }
             ';' | '|' | '&' | '\n' | '(' | ')' | '{' | '}' | '<' => {
@@ -387,9 +385,7 @@ fn redirect_target_requires_approval(target: &str) -> bool {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return true;
     }
-    target
-        .split(['/', '\\'])
-        .any(|component| component == "..")
+    target.split(['/', '\\']).any(|component| component == "..")
 }
 
 #[cfg(test)]
@@ -522,7 +518,10 @@ mod tests {
             "strace true",
         ] {
             assert!(
-                matches!(policy.evaluate(command), CommandDecision::RequiresApproval(_)),
+                matches!(
+                    policy.evaluate(command),
+                    CommandDecision::RequiresApproval(_)
+                ),
                 "expected RequiresApproval for: {command}"
             );
         }
@@ -563,7 +562,10 @@ mod tests {
             "echo hi >&file",
         ] {
             assert!(
-                matches!(policy.evaluate(command), CommandDecision::RequiresApproval(_)),
+                matches!(
+                    policy.evaluate(command),
+                    CommandDecision::RequiresApproval(_)
+                ),
                 "expected RequiresApproval for: {command}"
             );
         }

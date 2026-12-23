@@ -69,7 +69,9 @@ fn validate_plugin_name(name: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err(NoniusError::Config(format!("invalid plugin name: {name:?}")));
+        return Err(NoniusError::Config(format!(
+            "invalid plugin name: {name:?}"
+        )));
     }
     Ok(())
 }

@@ -36,10 +36,13 @@ fn context() -> Result<(PathBuf, PathBuf)> {
     let builder = CoreBuilder::discover()?;
     let data_home = builder
         .data_home()
-        .ok_or_else(|| NoniusError::Config("data directory not found; set NONIUS_HOME or HOME".into()))?
+        .ok_or_else(|| {
+            NoniusError::Config("data directory not found; set NONIUS_HOME or HOME".into())
+        })?
         .to_path_buf();
-    let workspace = std::env::current_dir()
-        .map_err(|error| NoniusError::Config(format!("working directory is unavailable: {error}")))?;
+    let workspace = std::env::current_dir().map_err(|error| {
+        NoniusError::Config(format!("working directory is unavailable: {error}"))
+    })?;
     Ok((data_home, workspace))
 }
 

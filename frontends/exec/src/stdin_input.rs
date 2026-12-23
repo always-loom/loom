@@ -25,7 +25,8 @@ fn read_task(reader: impl Read) -> Result<String> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err(NoniusError::Config("the stdin prompt exceeds 1 MiB".into()));
     }
-    String::from_utf8(bytes).map_err(|_| NoniusError::Config("stdin must contain UTF-8 text".into()))
+    String::from_utf8(bytes)
+        .map_err(|_| NoniusError::Config("stdin must contain UTF-8 text".into()))
 }
 
 #[cfg(test)]

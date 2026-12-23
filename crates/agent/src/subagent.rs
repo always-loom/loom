@@ -1,8 +1,8 @@
 //! Parallel subagent execution with isolated sessions and optional worktrees.
 
 use crate::{
-    parallel::{run_parallel_values, ParallelConfig},
     definitions::{AgentConfig, DecisionMode, OutboundRequestGuard, SharedSessionStore},
+    parallel::{run_parallel_values, ParallelConfig},
     AgentRunner, HookObserver,
 };
 use async_trait::async_trait;
@@ -302,7 +302,9 @@ pub fn inspect_worktree(path: &Path) -> Result<Option<WorktreeReview>> {
         )));
     }
     let untracked = list_untracked_files(path)?;
-    let status = String::from_utf8_lossy(&status_out.stdout).trim().to_owned();
+    let status = String::from_utf8_lossy(&status_out.stdout)
+        .trim()
+        .to_owned();
     let diff = String::from_utf8_lossy(&diff_out.stdout).into_owned();
     if status.is_empty() && diff.trim().is_empty() && untracked.is_empty() {
         return Ok(None);
@@ -1125,7 +1127,9 @@ mod tests {
             std::path::Path::new("."),
             nonius_models::ModelInfo::fallback("m"),
         );
-        parent.decision_mode.send_replace(DecisionMode::AutoApproveEdits);
+        parent
+            .decision_mode
+            .send_replace(DecisionMode::AutoApproveEdits);
 
         let child = subagent_config(
             &parent,
@@ -1134,7 +1138,10 @@ mod tests {
             crate::modes::AgentMode::Build,
         );
         assert_eq!(*child.decision_mode.borrow(), DecisionMode::Ask);
-        assert_eq!(*parent.decision_mode.borrow(), DecisionMode::AutoApproveEdits);
+        assert_eq!(
+            *parent.decision_mode.borrow(),
+            DecisionMode::AutoApproveEdits
+        );
     }
 
     #[test]
@@ -1170,7 +1177,9 @@ mod tests {
         let nested_rel = Path::new("nested").join("new_file.txt");
         std::fs::create_dir_all(wt.path.join("nested")).unwrap();
         std::fs::write(wt.path.join(&nested_rel), "fresh\n").unwrap();
-        let review = inspect_worktree(&wt.path).unwrap().expect("expected dirty worktree");
+        let review = inspect_worktree(&wt.path)
+            .unwrap()
+            .expect("expected dirty worktree");
         assert!(review.status.contains("file.txt"));
         assert!(review.diff.contains("+world"));
         assert_eq!(review.untracked, vec![nested_rel.clone()]);

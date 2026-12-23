@@ -201,10 +201,9 @@ mod tests {
         assert!(
             serde_json::from_str::<ClientOp>(r#"{"type":"switch_model","model":"gpt-4o"}"#).is_ok()
         );
-        let add: ClientOp = serde_json::from_str(
-            r#"{"type":"add_provider","preset":"ollama","model":"llama3.2"}"#,
-        )
-        .unwrap();
+        let add: ClientOp =
+            serde_json::from_str(r#"{"type":"add_provider","preset":"ollama","model":"llama3.2"}"#)
+                .unwrap();
         assert_eq!(rejected_client_op(&add), Some(ADD_PROVIDER_DISABLED));
     }
 }

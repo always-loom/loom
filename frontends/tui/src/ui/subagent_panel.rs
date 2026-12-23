@@ -1,10 +1,10 @@
 #![cfg_attr(not(test), allow(dead_code))]
 //! Compact subagent activity strip widget.
 
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use ratatui::Frame;
 
 use crate::theme::Theme;
 
@@ -38,7 +38,11 @@ pub fn format_elapsed(secs: u64) -> String {
 
 /// Returns the height required for the subagent panel.
 pub fn panel_height(entries: &[SubagentEntry]) -> u16 {
-    if entries.is_empty() { 0 } else { 1 }
+    if entries.is_empty() {
+        0
+    } else {
+        1
+    }
 }
 
 /// Renders a compact one-line strip of active subagents.
@@ -87,8 +91,8 @@ pub fn render_subagent_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
 
     fn render_to_string(
         width: u16,

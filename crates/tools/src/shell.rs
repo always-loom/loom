@@ -42,8 +42,9 @@ pub struct ShellTool {
 
 impl ShellTool {
     pub fn detect() -> Result<Self> {
-        let os = Os::current()
-            .ok_or_else(|| NoniusError::Internal("this operating system is not supported".into()))?;
+        let os = Os::current().ok_or_else(|| {
+            NoniusError::Internal("this operating system is not supported".into())
+        })?;
         let selection = match os {
             Os::Linux | Os::Macos => {
                 let env_shell = std::env::var("SHELL").ok();
@@ -337,7 +338,10 @@ mod tests {
     fn detect_ignores_non_posix_shell_env() {
         assert_eq!(select_unix_shell(Some("/bin/bash")), Some("/bin/bash"));
         assert_eq!(select_unix_shell(Some("/bin/sh")), Some("/bin/sh"));
-        assert_eq!(select_unix_shell(Some("/usr/bin/dash")), Some("/usr/bin/dash"));
+        assert_eq!(
+            select_unix_shell(Some("/usr/bin/dash")),
+            Some("/usr/bin/dash")
+        );
         assert_eq!(select_unix_shell(Some("/bin/ash")), Some("/bin/ash"));
         assert_eq!(select_unix_shell(Some("/usr/bin/fish")), None);
         assert_eq!(select_unix_shell(Some("/usr/bin/zsh")), None);

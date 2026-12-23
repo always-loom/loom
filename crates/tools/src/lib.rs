@@ -31,7 +31,9 @@ pub use process::run_process;
 pub use skill::SkillTool;
 
 use async_trait::async_trait;
-use nonius_permission::{PermissionAction, PermissionManager, PermissionOutcome, PermissionRequest};
+use nonius_permission::{
+    PermissionAction, PermissionManager, PermissionOutcome, PermissionRequest,
+};
 use nonius_platform::os::{Os, PathStyle};
 use nonius_protocol::{op::Approval, NoniusError, Result};
 use nonius_sandbox::SandboxPolicy;
@@ -376,6 +378,7 @@ impl ToolContext {
         path: &Path,
         display_path: &str,
         before: Option<&str>,
+        before_raw: Option<&[u8]>,
         after: Option<&str>,
     ) -> Result<Option<String>> {
         let diff = before.and_then(|before| {
@@ -399,7 +402,8 @@ impl ToolContext {
         let contents = diff
             .ok_or_else(|| tool_error(tool, "no diff preview is available"))?
             .apply_hunks(&selected)?;
-        verify_preview_source(self, tool, path, before.unwrap_or_default()).await?;
+        let expected_raw = before_raw.unwrap_or_else(|| before.unwrap_or_default().as_bytes());
+        verify_preview_source_bytes(self, tool, path, expected_raw).await?;
         Ok(Some(contents))
     }
 
@@ -483,6 +487,15 @@ pub(crate) async fn verify_preview_source(
     path: &Path,
     before: &str,
 ) -> Result<()> {
+    verify_preview_source_bytes(context, tool, path, before.as_bytes()).await
+}
+
+pub(crate) async fn verify_preview_source_bytes(
+    context: &ToolContext,
+    tool: &str,
+    path: &Path,
+    expected_raw: &[u8],
+) -> Result<()> {
     use tokio::io::AsyncReadExt;
     let changed = || tool_error(tool, "file changed during diff approval");
     let file = context
@@ -490,12 +503,12 @@ pub(crate) async fn verify_preview_source(
         .await
         .map_err(|_| changed())?;
     let file = tokio::fs::File::from_std(file);
-    let mut contents = Vec::with_capacity(before.len());
-    file.take(before.len() as u64 + 1)
+    let mut contents = Vec::with_capacity(expected_raw.len());
+    file.take(expected_raw.len() as u64 + 1)
         .read_to_end(&mut contents)
         .await
         .map_err(|_| changed())?;
-    if contents != before.as_bytes() {
+    if contents != expected_raw {
         return Err(changed());
     }
     Ok(())
@@ -754,11 +767,18 @@ fn path_is_within(root: &Path, candidate: &Path, os: Os) -> bool {
     }
 }
 
-pub(crate) async fn read_text_file(
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+pub(crate) struct TextFile {
+    pub raw: Vec<u8>,
+    pub text: String,
+}
+
+pub(crate) async fn read_text_file_with_raw(
     context: &ToolContext,
     path: &Path,
     tool: &str,
-) -> Result<String> {
+) -> Result<TextFile> {
     const MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
     ensure_not_cancelled(context)?;
     let file = context.open_resolved_file(path, tool).await?;
@@ -777,11 +797,22 @@ pub(crate) async fn read_text_file(
             "file is too large for text operations (maximum 8 MiB)",
         ));
     }
-    decode_text(bytes, tool)
+    let text = decode_text(bytes.clone(), tool)?;
+    Ok(TextFile { raw: bytes, text })
+}
+
+pub(crate) async fn read_text_file(
+    context: &ToolContext,
+    path: &Path,
+    tool: &str,
+) -> Result<String> {
+    read_text_file_with_raw(context, path, tool)
+        .await
+        .map(|file| file.text)
 }
 
 pub(crate) fn decode_text(mut bytes: Vec<u8>, tool: &str) -> Result<String> {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+    if bytes.starts_with(&UTF8_BOM) {
         bytes.drain(..3);
     }
     String::from_utf8(bytes).map_err(|_| tool_error(tool, "file is not valid UTF-8"))

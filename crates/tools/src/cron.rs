@@ -437,10 +437,8 @@ mod tests {
 
     #[test]
     fn background_cron_does_not_auto_approve_shell_commands() {
-        let workspace = std::env::temp_dir().join(format!(
-            "nonius-cron-test-{}",
-            std::process::id()
-        ));
+        let workspace =
+            std::env::temp_dir().join(format!("nonius-cron-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&workspace);
         let os = nonius_platform::os::Os::current().unwrap();
         let permissions = PermissionManager::new(

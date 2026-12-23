@@ -422,7 +422,8 @@ mod tests {
         for i in 0..themes.len() {
             for j in (i + 1)..themes.len() {
                 assert_ne!(
-                    themes[i].border_focused.fg, themes[j].border_focused.fg,
+                    themes[i].border_focused.fg,
+                    themes[j].border_focused.fg,
                     "presets {} and {} share border_focused color",
                     ThemePreset::ALL[i].name(),
                     ThemePreset::ALL[j].name()

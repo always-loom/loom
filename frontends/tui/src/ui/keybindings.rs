@@ -130,7 +130,9 @@ pub fn load_keybindings_with_override(path: &Path) -> (KeyBindingMap, Vec<String
         }
 
         let Some(unquoted) = val.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
-            warnings.push(format!("line {line_no}: value for '{key}' must be a quoted string"));
+            warnings.push(format!(
+                "line {line_no}: value for '{key}' must be a quoted string"
+            ));
             continue;
         };
 
@@ -178,12 +180,30 @@ mod tests {
         let default_map = preset_bindings(KeymapPreset::Default);
         assert_eq!(default_map.preset, KeymapPreset::Default);
         assert_eq!(default_map.preset.name(), "default");
-        assert_eq!(KeymapPreset::from_name("DEFAULT"), Some(KeymapPreset::Default));
-        assert_eq!(default_map.bindings.get("scroll_down").map(String::as_str), Some("Down"));
-        assert_eq!(default_map.bindings.get("search").map(String::as_str), Some("Ctrl+F"));
-        assert_eq!(default_map.bindings.get("palette").map(String::as_str), Some("Ctrl+P"));
-        assert_eq!(default_map.bindings.get("submit").map(String::as_str), Some("Enter"));
-        assert_eq!(default_map.bindings.get("quit").map(String::as_str), Some("Ctrl+Q"));
+        assert_eq!(
+            KeymapPreset::from_name("DEFAULT"),
+            Some(KeymapPreset::Default)
+        );
+        assert_eq!(
+            default_map.bindings.get("scroll_down").map(String::as_str),
+            Some("Down")
+        );
+        assert_eq!(
+            default_map.bindings.get("search").map(String::as_str),
+            Some("Ctrl+F")
+        );
+        assert_eq!(
+            default_map.bindings.get("palette").map(String::as_str),
+            Some("Ctrl+P")
+        );
+        assert_eq!(
+            default_map.bindings.get("submit").map(String::as_str),
+            Some("Enter")
+        );
+        assert_eq!(
+            default_map.bindings.get("quit").map(String::as_str),
+            Some("Ctrl+Q")
+        );
         assert!(detect_binding_conflicts(&default_map).is_empty());
 
         let vim_map = preset_bindings(KeymapPreset::Vim);
@@ -191,9 +211,18 @@ mod tests {
         assert_eq!(vim_map.preset.name(), "vim");
         assert_eq!(KeymapPreset::from_name("vim"), Some(KeymapPreset::Vim));
         assert_eq!(KeymapPreset::from_name("emacs"), None);
-        assert_eq!(vim_map.bindings.get("scroll_up").map(String::as_str), Some("k"));
-        assert_eq!(vim_map.bindings.get("scroll_down").map(String::as_str), Some("j"));
-        assert_eq!(vim_map.bindings.get("search").map(String::as_str), Some("/"));
+        assert_eq!(
+            vim_map.bindings.get("scroll_up").map(String::as_str),
+            Some("k")
+        );
+        assert_eq!(
+            vim_map.bindings.get("scroll_down").map(String::as_str),
+            Some("j")
+        );
+        assert_eq!(
+            vim_map.bindings.get("search").map(String::as_str),
+            Some("/")
+        );
         assert_eq!(vim_map.bindings.get("quit").map(String::as_str), Some("q"));
         assert!(detect_binding_conflicts(&vim_map).is_empty());
     }
@@ -201,7 +230,8 @@ mod tests {
     #[test]
     fn detects_conflicting_key_combos() {
         let mut map = preset_bindings(KeymapPreset::Default);
-        map.bindings.insert("quit".to_string(), "ctrl+p".to_string());
+        map.bindings
+            .insert("quit".to_string(), "ctrl+p".to_string());
 
         let conflicts = detect_binding_conflicts(&map);
         assert_eq!(conflicts.len(), 1);

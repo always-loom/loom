@@ -205,38 +205,35 @@ impl HookRunner {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
-                command
-                    .group_spawn()
-                    .map_err(|error| NoniusError::Internal(format!("failed to start hook: {error}")))
+                command.group_spawn().map_err(|error| {
+                    NoniusError::Internal(format!("failed to start hook: {error}"))
+                })
             })
         })
         .await
         .map_err(|error| NoniusError::Internal(format!("hook launcher task failed: {error}")))??;
         let mut child = child;
-        let mut stdin = ChildStdin::from_std(
-            child
-                .inner()
-                .stdin
-                .take()
-                .ok_or_else(|| NoniusError::Internal("hook stdin is unavailable".to_string()))?,
-        )
-        .map_err(|error| NoniusError::Internal(format!("hook stdin failed: {error}")))?;
-        let stdout = ChildStdout::from_std(
-            child
-                .inner()
-                .stdout
-                .take()
-                .ok_or_else(|| NoniusError::Internal("hook stdout is unavailable".to_string()))?,
-        )
-        .map_err(|error| NoniusError::Internal(format!("hook stdout failed: {error}")))?;
-        let stderr = ChildStderr::from_std(
-            child
-                .inner()
-                .stderr
-                .take()
-                .ok_or_else(|| NoniusError::Internal("hook stderr is unavailable".to_string()))?,
-        )
-        .map_err(|error| NoniusError::Internal(format!("hook stderr failed: {error}")))?;
+        let mut stdin =
+            ChildStdin::from_std(
+                child.inner().stdin.take().ok_or_else(|| {
+                    NoniusError::Internal("hook stdin is unavailable".to_string())
+                })?,
+            )
+            .map_err(|error| NoniusError::Internal(format!("hook stdin failed: {error}")))?;
+        let stdout =
+            ChildStdout::from_std(
+                child.inner().stdout.take().ok_or_else(|| {
+                    NoniusError::Internal("hook stdout is unavailable".to_string())
+                })?,
+            )
+            .map_err(|error| NoniusError::Internal(format!("hook stdout failed: {error}")))?;
+        let stderr =
+            ChildStderr::from_std(
+                child.inner().stderr.take().ok_or_else(|| {
+                    NoniusError::Internal("hook stderr is unavailable".to_string())
+                })?,
+            )
+            .map_err(|error| NoniusError::Internal(format!("hook stderr failed: {error}")))?;
 
         let stdout_task = tokio::spawn(read_capped(stdout, OUTPUT_LIMIT));
         let stderr_task = tokio::spawn(read_capped(stderr, OUTPUT_LIMIT));
@@ -602,8 +599,8 @@ mod tests {
 
     #[tokio::test]
     async fn untrusted_runner_refuses_to_execute_hook() {
-        let runner = test_runner(vec![hook("before_tool", Some("write"), "exit 0")])
-            .with_trust(false);
+        let runner =
+            test_runner(vec![hook("before_tool", Some("write"), "exit 0")]).with_trust(false);
         let report = runner
             .dispatch(&before_tool("write"), &CancellationToken::new())
             .await

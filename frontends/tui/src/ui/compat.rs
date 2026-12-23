@@ -125,7 +125,10 @@ mod tests {
         }
         assert!(stripped.title.add_modifier.contains(Modifier::BOLD));
         assert!(stripped.attachment.add_modifier.contains(Modifier::BOLD));
-        assert!(stripped.path_file.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(stripped
+            .path_file
+            .add_modifier
+            .contains(Modifier::UNDERLINED));
     }
 
     #[test]

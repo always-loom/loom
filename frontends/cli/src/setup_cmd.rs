@@ -77,7 +77,10 @@ mod tests {
         let config = fs::read_to_string(root.join("nonius.toml")).unwrap();
         assert!(project_ollama(root, "another-model").is_err());
 
-        assert_eq!(fs::read_to_string(root.join("nonius.toml")).unwrap(), config);
+        assert_eq!(
+            fs::read_to_string(root.join("nonius.toml")).unwrap(),
+            config
+        );
         assert_eq!(
             fs::read_to_string(root.join(".env")).unwrap(),
             "# Project configuration"

@@ -26,8 +26,10 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new() -> Self {
         let sequence = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("nonius-core-test-{}-{sequence}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "nonius-core-test-{}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

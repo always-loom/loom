@@ -19,7 +19,8 @@ fn workspace_trust_line(data_home: Option<&Path>, workspace: &Path) -> String {
         std::env::var("NONIUS_TRUST_PROJECT_CONFIG").ok().as_deref(),
         Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES")
     );
-    let file_trusted = data_home.is_some_and(|home| nonius_core::is_workspace_trusted(home, workspace));
+    let file_trusted =
+        data_home.is_some_and(|home| nonius_core::is_workspace_trusted(home, workspace));
     if file_trusted || env_trusted {
         let source = match (file_trusted, env_trusted) {
             (true, true) => "trusted_workspaces.json + NONIUS_TRUST_PROJECT_CONFIG",
@@ -27,7 +28,10 @@ fn workspace_trust_line(data_home: Option<&Path>, workspace: &Path) -> String {
             (false, true) => "NONIUS_TRUST_PROJECT_CONFIG",
             (false, false) => unreachable!(),
         };
-        format!("[ok] workspace trust: trusted ({source}) — {}", workspace.display())
+        format!(
+            "[ok] workspace trust: trusted ({source}) — {}",
+            workspace.display()
+        )
     } else {
         format!(
             "[warn] workspace trust: untrusted — {} (project config/hooks stay gated)",

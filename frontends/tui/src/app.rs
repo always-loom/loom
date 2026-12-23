@@ -136,6 +136,7 @@ pub enum AppAction {
     ManageAttachments,
     RemoveAttachment(DraftAttachment),
     SwitchModel(String),
+    SetAgentMode(nonius_core::AgentMode),
     SetDecisionMode(DecisionMode),
     AddModel,
     AddProvider,
@@ -181,7 +182,10 @@ pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("import", "Open a session from a Nonius JSON export"),
     ("export", "Export the current session to JSON"),
     ("mode", "Cycle or set mode (build, plan, plan-only)"),
-    ("theme", "Switch theme preset (dark, light, catppuccin, gruvbox, tokyo-night)"),
+    (
+        "theme",
+        "Switch theme preset (dark, light, catppuccin, gruvbox, tokyo-night)",
+    ),
     ("model", "Choose the active model"),
     ("models", "List available models"),
     ("mcp", "List configured MCP servers and tools"),
@@ -492,9 +496,13 @@ impl App {
                 ChoiceAction::Cancel => self.choice_picker = None,
                 ChoiceAction::Select(ChoiceKind::Mode, value) => {
                     self.choice_picker = None;
-                    if let Err(err) = self.apply_mode_command(&value) {
-                        self.input_error(err);
-                    }
+                    return match self.apply_mode_command(&value) {
+                        Ok(_) => AppAction::SetAgentMode(self.mode()),
+                        Err(err) => {
+                            self.input_error(err);
+                            AppAction::None
+                        }
+                    };
                 }
                 ChoiceAction::Select(ChoiceKind::Theme, value) => {
                     self.choice_picker = None;
@@ -1094,7 +1102,9 @@ impl App {
                 AppAction::None
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                let single_click = self.selection_anchor.is_some_and(|anchor| anchor == position);
+                let single_click = self
+                    .selection_anchor
+                    .is_some_and(|anchor| anchor == position);
                 if let Some(anchor) = self.selection_anchor.take() {
                     self.selection = Some(Selection {
                         anchor,
@@ -1102,7 +1112,8 @@ impl App {
                     });
                 }
                 if single_click {
-                    if let Some(target) = links::hit_test(&self.clickable_regions, position).cloned()
+                    if let Some(target) =
+                        links::hit_test(&self.clickable_regions, position).cloned()
                     {
                         self.selection = None;
                         return self.activate_link(target);
@@ -1508,10 +1519,13 @@ impl App {
                         PaletteKind::Session => AppAction::ResumeSession(item.payload),
                         PaletteKind::Action => match item.payload.as_str() {
                             "cycle_mode" => {
-                                if let Err(err) = self.apply_mode_command("") {
-                                    self.input_error(err);
-                                }
-                                AppAction::None
+                                return match self.apply_mode_command("") {
+                                    Ok(_) => AppAction::SetAgentMode(self.mode()),
+                                    Err(err) => {
+                                        self.input_error(err);
+                                        AppAction::None
+                                    }
+                                };
                             }
                             "toggle_search" => {
                                 self.search.open();
@@ -1620,6 +1634,15 @@ impl App {
         self.mode_label = label.into();
     }
 
+    pub fn set_agent_mode(&mut self, mode: nonius_core::AgentMode) {
+        self.mode_label = match mode {
+            nonius_core::AgentMode::Build => "Build",
+            nonius_core::AgentMode::Plan => "Plan",
+            nonius_core::AgentMode::PlanOnly => "Plan-only",
+        }
+        .to_owned();
+    }
+
     pub fn mode(&self) -> nonius_core::AgentMode {
         if self.mode_label.eq_ignore_ascii_case("plan-only") {
             nonius_core::AgentMode::PlanOnly
@@ -1667,7 +1690,9 @@ impl App {
             return Ok(list);
         }
         let Some(preset) = crate::theme::ThemePreset::from_name(trimmed) else {
-            return Err("Unknown theme. Options: dark, light, catppuccin, gruvbox, tokyo-night".into());
+            return Err(
+                "Unknown theme. Options: dark, light, catppuccin, gruvbox, tokyo-night".into(),
+            );
         };
         self.theme = Theme::from_preset(preset);
         let name = preset.name().to_owned();
@@ -2345,10 +2370,9 @@ impl App {
                 })
                 .collect::<Vec<_>>();
             let scroll_start = usize::from(self.scroll.offset()).saturating_sub(20);
-            let scroll_end = (usize::from(self.scroll.offset())
-                + usize::from(transcript_inner.height)
-                + 20)
-                .min(transcript_lines.len());
+            let scroll_end =
+                (usize::from(self.scroll.offset()) + usize::from(transcript_inner.height) + 20)
+                    .min(transcript_lines.len());
             let mut regions = if scroll_start < scroll_end {
                 links::extract_regions_from_lines(&transcript_lines[scroll_start..scroll_end])
             } else {
@@ -2387,7 +2411,8 @@ impl App {
                 usize::from(transcript_inner.height),
                 &theme,
             );
-            let at_bottom = usize::from(self.scroll.offset()) + usize::from(transcript_inner.height)
+            let at_bottom = usize::from(self.scroll.offset())
+                + usize::from(transcript_inner.height)
                 >= self.transcript_lines.len();
             scroll_indicator::render_new_messages_pill(
                 frame,
@@ -2803,7 +2828,9 @@ impl App {
             if matches!(message.role, MessageRole::Activity) {
                 activity_lines.insert(lines.len(), index);
                 let detail = message.detail.as_deref().unwrap_or("Tool is running…");
-                let status = if message.content.contains("failed") || message.content.contains("error") {
+                let status = if message.content.contains("failed")
+                    || message.content.contains("error")
+                {
                     ToolStatus::Err
                 } else if message.content.contains("running") || message.content.ends_with('…') {
                     ToolStatus::Running
@@ -2827,12 +2854,7 @@ impl App {
             if matches!(message.role, MessageRole::Notice) {
                 activity_lines.insert(lines.len(), index);
                 let marker = if message.expanded { "▾" } else { "▸" };
-                let first_line = message
-                    .content
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .trim();
+                let first_line = message.content.lines().next().unwrap_or_default().trim();
                 let is_multiline = message.content.lines().count() > 1 || first_line.len() > 80;
                 if !message.expanded && is_multiline {
                     let preview: String = first_line.chars().take(77).collect();
@@ -2846,7 +2868,8 @@ impl App {
                         theme.muted,
                     )));
                 } else {
-                    let mut body = render_markdown(&message.content, theme.muted, theme).into_iter();
+                    let mut body =
+                        render_markdown(&message.content, theme.muted, theme).into_iter();
                     let mut head = vec![Span::styled(format!("{marker} Info  "), theme.muted)];
                     if let Some(line) = body.next() {
                         head.extend(line.spans);
@@ -4080,12 +4103,12 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         let header_text =
             |app: &mut App, terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
-            terminal.draw(|frame| app.render(frame)).unwrap();
-            let buf = terminal.backend().buffer();
-            (0..buf.area.width)
-                .map(|x| buf[(x, 0)].symbol())
-                .collect::<String>()
-        };
+                terminal.draw(|frame| app.render(frame)).unwrap();
+                let buf = terminal.backend().buffer();
+                (0..buf.area.width)
+                    .map(|x| buf[(x, 0)].symbol())
+                    .collect::<String>()
+            };
 
         assert!(header_text(&mut app, &mut terminal).contains("Build"));
         assert_eq!(app.apply_mode_command("plan"), Ok("Plan".into()));
@@ -4143,5 +4166,42 @@ mod tests {
         assert!(activity_lines.contains_key(&info_idx));
         assert!(!texts.iter().any(|l| l.contains("Line two")));
         assert_eq!(transcript.lines[info_idx].spans[0].style, theme.muted);
+    }
+
+    #[test]
+    fn mode_picker_and_palette_emit_set_agent_mode_action() {
+        let mut app = App::new();
+        assert_eq!(app.mode(), nonius_core::AgentMode::Build);
+
+        // Mode picker -> Plan-only emits AppAction::SetAgentMode(PlanOnly).
+        app.open_mode_picker();
+        app.handle_key(key(KeyCode::Down));
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::SetAgentMode(nonius_core::AgentMode::PlanOnly)
+        );
+        assert_eq!(app.mode(), nonius_core::AgentMode::PlanOnly);
+
+        // Syncing from runtime derives exact label.
+        app.set_agent_mode(nonius_core::AgentMode::Plan);
+        assert_eq!(app.mode_label, "Plan");
+        app.set_agent_mode(nonius_core::AgentMode::Build);
+        assert_eq!(app.mode_label, "Build");
+
+        // Command palette cycle_mode emits AppAction::SetAgentMode(Plan).
+        app.command_palette = Some(CommandPaletteState::new(vec![
+            crate::ui::palette::PaletteItem {
+                label: "Cycle Mode".into(),
+                detail: String::new(),
+                kind: PaletteKind::Action,
+                payload: "cycle_mode".into(),
+            },
+        ]));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            AppAction::SetAgentMode(nonius_core::AgentMode::Plan)
+        );
+        assert_eq!(app.mode(), nonius_core::AgentMode::Plan);
     }
 }

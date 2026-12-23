@@ -426,9 +426,9 @@ fn is_slash_command(token: &str) -> bool {
     !command.is_empty()
         && !command.contains('/')
         && !command.contains('\\')
-        && command
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        && command.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
 }
 
 fn is_path_prefix_punctuation(character: char) -> bool {
@@ -579,10 +579,7 @@ mod tests {
         assert_eq!(running.style.fg, Some(Color::LightCyan));
 
         assert_eq!(status_badge("You", &theme).style, theme.user);
-        assert_eq!(
-            status_badge("Nonius", &theme).style.fg,
-            Some(Color::Cyan)
-        );
+        assert_eq!(status_badge("Nonius", &theme).style.fg, Some(Color::Cyan));
         assert_eq!(status_badge("Other", &theme).style, theme.muted);
     }
 

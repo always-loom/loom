@@ -757,12 +757,13 @@ mod tests {
         });
 
         let endpoint = format!("http://127.0.0.1:{port}/v1");
-        let models = discover_model_details_inner(Flavor::OpenAi, Some(&endpoint), Some("test-key"), true)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|model| model.id)
-            .collect::<Vec<_>>();
+        let models =
+            discover_model_details_inner(Flavor::OpenAi, Some(&endpoint), Some("test-key"), true)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|model| model.id)
+                .collect::<Vec<_>>();
         let request = server.join().unwrap();
 
         assert_eq!(models, ["tiny-model"]);
@@ -846,12 +847,13 @@ mod tests {
         });
 
         let endpoint = format!("http://127.0.0.1:{port}");
-        let models = discover_model_details_inner(Flavor::Anthropic, Some(&endpoint), Some("ant-key"), true)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|model| model.id)
-            .collect::<Vec<_>>();
+        let models =
+            discover_model_details_inner(Flavor::Anthropic, Some(&endpoint), Some("ant-key"), true)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|model| model.id)
+                .collect::<Vec<_>>();
         let paths = server.join().unwrap();
 
         assert_eq!(models, ["claude-1", "claude-2"]);

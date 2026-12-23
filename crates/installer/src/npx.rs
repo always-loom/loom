@@ -48,9 +48,8 @@ pub fn install(package: &str, dest: &Path) -> Result<String> {
         )));
     }
     let tarball = find_tarball(work)?;
-    let tarball_bytes = std::fs::read(&tarball).map_err(|source| {
-        NoniusError::Config(format!("could not read npm tarball: {source}"))
-    })?;
+    let tarball_bytes = std::fs::read(&tarball)
+        .map_err(|source| NoniusError::Config(format!("could not read npm tarball: {source}")))?;
     let integrity = sha256_hex(&tarball_bytes);
     let extracted = work.join("extracted");
     std::fs::create_dir_all(&extracted).map_err(|source| {
@@ -113,10 +112,7 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
         )));
     }
     if let Some(version) = version {
-        if version.is_empty()
-            || version.starts_with('-')
-            || version.contains('/')
-        {
+        if version.is_empty() || version.starts_with('-') || version.contains('/') {
             return Err(NoniusError::Config(format!(
                 "invalid npm package version in '{package}'"
             )));
@@ -227,7 +223,9 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn find_tarball(dir: &Path) -> Result<PathBuf> {
     std::fs::read_dir(dir)
-        .map_err(|source| NoniusError::Config(format!("could not read {}: {source}", dir.display())))?
+        .map_err(|source| {
+            NoniusError::Config(format!("could not read {}: {source}", dir.display()))
+        })?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .find(|path| {

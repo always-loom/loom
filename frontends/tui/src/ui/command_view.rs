@@ -212,10 +212,7 @@ pub fn format_help(
 
             let left_cmd_w = max_command_width(left.entries);
             let right_cmd_w = right.map_or(0, |s| max_command_width(s.entries));
-            let row_count = left
-                .entries
-                .len()
-                .max(right.map_or(0, |s| s.entries.len()));
+            let row_count = left.entries.len().max(right.map_or(0, |s| s.entries.len()));
 
             for idx in 0..row_count {
                 let left_cell = left
@@ -314,10 +311,7 @@ pub fn render_help(
 
             let left_cmd_w = max_command_width(left.entries);
             let right_cmd_w = right.map_or(0, |s| max_command_width(s.entries));
-            let row_count = left
-                .entries
-                .len()
-                .max(right.map_or(0, |s| s.entries.len()));
+            let row_count = left.entries.len().max(right.map_or(0, |s| s.entries.len()));
 
             for idx in 0..row_count {
                 let mut spans = Vec::new();
@@ -467,17 +461,8 @@ pub fn categorize_tool(name: &str) -> &'static str {
     if contains_any(
         trimmed,
         &[
-            "agent",
-            "subagent",
-            "memory",
-            "remember",
-            "recall",
-            "todo",
-            "plan",
-            "handoff",
-            "skill",
-            "mcp",
-            "message",
+            "agent", "subagent", "memory", "remember", "recall", "todo", "plan", "handoff",
+            "skill", "mcp", "message",
         ],
     ) {
         return "Agent / Memory";
@@ -627,11 +612,7 @@ pub fn format_command_list(title: &str, items: &[(String, String)], empty_messag
         return format!("## {title}\n{empty_message}");
     }
 
-    let max_key_w = items
-        .iter()
-        .map(|(key, _)| key.width())
-        .max()
-        .unwrap_or(0);
+    let max_key_w = items.iter().map(|(key, _)| key.width()).max().unwrap_or(0);
 
     let mut lines = Vec::with_capacity(items.len() + 1);
     lines.push(format!("## {title}"));
@@ -668,7 +649,11 @@ fn max_command_width(entries: &[HelpEntry]) -> usize {
 }
 
 fn format_help_entry(entry: &HelpEntry, cmd_width: usize, max_width: usize) -> String {
-    let raw = format!("  {}  {}", pad_right(entry.command, cmd_width), entry.description);
+    let raw = format!(
+        "  {}  {}",
+        pad_right(entry.command, cmd_width),
+        entry.description
+    );
     truncate_display(&raw, max_width)
 }
 
@@ -920,7 +905,11 @@ mod tests {
     #[test]
     fn format_doctor_report_uses_clean_status_prefixes() {
         let checks = vec![
-            ("workspace".to_owned(), "ok".to_owned(), "writable".to_owned()),
+            (
+                "workspace".to_owned(),
+                "ok".to_owned(),
+                "writable".to_owned(),
+            ),
             (
                 "git".to_owned(),
                 "warning".to_owned(),

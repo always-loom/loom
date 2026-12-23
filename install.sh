@@ -68,11 +68,12 @@ valid_version() {
 
 select_archive() {
     LC_ALL=C awk -v suffix="-$2.$3" -v requested="$4" '
+        BEGIN { prefix = "nonius-" }
         {
             name = $2
             sub(/^\*/, "", name)
-            if (index(name, "nonius-") != 1 || substr(name, length(name) - length(suffix) + 1) != suffix) next
-            version = substr(name, 6, length(name) - length(suffix) - 5)
+            if (index(name, prefix) != 1 || substr(name, length(name) - length(suffix) + 1) != suffix) next
+            version = substr(name, length(prefix) + 1, length(name) - length(suffix) - length(prefix))
             if (requested != "latest" && version != requested) next
             count++
             if (NF == 2 && length($1) == 64 && $1 !~ /[^[:xdigit:]]/) result = tolower($1) " " version " " name

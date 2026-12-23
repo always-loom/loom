@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use nonius_agent::{
-    AgentConfig, AgentRunner, HookObserver, HookOutcome, HookRequest,
-    OutboundRequestGuard, SessionBudget, SharedSessionStore,
+    AgentConfig, AgentRunner, HookObserver, HookOutcome, HookRequest, OutboundRequestGuard,
+    SessionBudget, SharedSessionStore,
 };
 use nonius_attachments::{
     detect::{detect, AttachmentKind},
@@ -46,14 +46,14 @@ use nonius_workspace::file_index::FileIndex;
 
 mod context_meter;
 pub use context_meter::ContextMeter;
-mod input;
 pub mod auto_checkpoint;
+mod input;
+mod invocables;
 pub mod lsp_resilience;
 pub mod mcp_health;
+pub mod provider_setup;
 pub mod repo_map_cache;
 pub mod routing_stats;
-mod invocables;
-pub mod provider_setup;
 mod session_transfer;
 use provider_setup::{KeyStore, KeyringStore};
 pub use session_transfer::ForkPoint;
@@ -79,15 +79,35 @@ pub use nonius_commands::builtin::{BuiltinCommand, InputCommand};
 pub use nonius_config::schema::json_schema as config_json_schema;
 pub use nonius_config::{keybinds::SubmitKey, TuiConfig};
 
+/// Return a non-intrusive migration hint if `target` is missing and legacy `~/.loom/config.toml` exists.
+pub fn legacy_loom_config_notice(target: &Path, home: Option<&Path>) -> Option<String> {
+    if target.exists() {
+        return None;
+    }
+    let legacy = home?.join(".loom").join("config.toml");
+    if legacy.is_file() {
+        Some(format!(
+            "Found legacy config at {} — migrate settings manually to {} (legacy file is untouched).",
+            legacy.display(),
+            target.display()
+        ))
+    } else {
+        None
+    }
+}
+
 /// Ensure the global `~/.nonius/config.toml` (respecting `NONIUS_HOME`) exists.
 ///
-/// Returns an optional single-line status notice when the file was created or
-/// when creation failed (never panics or fails startup).
+/// Returns an optional single-line status notice when the file was created,
+/// when a legacy `~/.loom/config.toml` is detected, or when creation failed
+/// (never panics or fails startup).
 pub fn ensure_default_global_config_with_notice() -> Option<String> {
     let environment: Environment = std::env::vars().collect();
     let paths = ConfigPaths::discover(&environment, None).ok()?;
     let path = paths.global_config?;
-    match nonius_config::ensure_default_global_config(&path) {
+    let home = Os::current().and_then(|os| home_dir(os, &environment));
+    let legacy = legacy_loom_config_notice(&path, home.as_deref());
+    let created = match nonius_config::ensure_default_global_config(&path) {
         Ok(true) => Some(format!(
             "Created default config at {} — run /init or edit it to add a provider.",
             path.display()
@@ -97,6 +117,56 @@ pub fn ensure_default_global_config_with_notice() -> Option<String> {
             "warning: could not create default config at {}: {error}",
             path.display()
         )),
+    };
+    match (legacy, created) {
+        (Some(legacy), Some(created)) => Some(format!("{created}\n{legacy}")),
+        (Some(legacy), None) => Some(legacy),
+        (None, Some(created)) => Some(created),
+        (None, None) => None,
+    }
+}
+
+/// Validate a global `config.toml` file for `/doctor` reporting.
+pub fn validate_global_config_file(path: Option<&Path>) -> DoctorCheck {
+    let Some(path) = path else {
+        return DoctorCheck {
+            name: "config file".into(),
+            status: CheckStatus::Warning,
+            detail: "global config directory could not be determined".into(),
+        };
+    };
+    if !path.exists() {
+        return DoctorCheck {
+            name: "config file".into(),
+            status: CheckStatus::Warning,
+            detail: format!(
+                "{} not found — run /init or edit it to add a provider",
+                path.display()
+            ),
+        };
+    }
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return DoctorCheck {
+                name: "config file".into(),
+                status: CheckStatus::Fail,
+                detail: format!("could not read {}: {error}", path.display()),
+            };
+        }
+    };
+    let loader = ConfigLoader::new(ConfigPaths::from_roots(path.parent(), None));
+    match loader.load_with_overrides(Some(&raw), None, &Environment::new()) {
+        Ok(_) => DoctorCheck {
+            name: "config file".into(),
+            status: CheckStatus::Pass,
+            detail: format!("{} (valid TOML)", path.display()),
+        },
+        Err(error) => DoctorCheck {
+            name: "config file".into(),
+            status: CheckStatus::Fail,
+            detail: format!("invalid config in {}: {error}", path.display()),
+        },
     }
 }
 pub use nonius_git as git;
@@ -596,13 +666,15 @@ impl Core {
             .map_err(|_| NoniusError::Internal("clipboard lock is poisoned".into()))?;
         match paste_with_fallback(&mut *clipboard).map_err(NoniusError::Internal)? {
             ClipboardContent::Files(paths) => {
-                let paths =
-                    nonius_clipboard::paste::resolve_explicit_file_paths(paths, &self.workspace_root)
-                        .ok_or_else(|| {
-                            NoniusError::Internal(
-                                "clipboard file paths must refer to existing files".into(),
-                            )
-                        })?;
+                let paths = nonius_clipboard::paste::resolve_explicit_file_paths(
+                    paths,
+                    &self.workspace_root,
+                )
+                .ok_or_else(|| {
+                    NoniusError::Internal(
+                        "clipboard file paths must refer to existing files".into(),
+                    )
+                })?;
                 let text = self.format_path_mentions(&paths).ok_or_else(|| {
                     NoniusError::Config("clipboard file paths must be valid UTF-8".into())
                 })?;
@@ -835,7 +907,10 @@ impl Core {
         shell_cmd: Option<&str>,
     ) -> Option<auto_checkpoint::CheckpointTrigger> {
         let trigger = auto_checkpoint::should_auto_checkpoint(edited_files, shell_cmd)?;
-        tracing::info!(?trigger, "Auto-checkpoint triggered before edit/shell action");
+        tracing::info!(
+            ?trigger,
+            "Auto-checkpoint triggered before edit/shell action"
+        );
         Some(trigger)
     }
 
@@ -881,6 +956,21 @@ impl Core {
             .map_err(|error| {
                 NoniusError::Internal(format!("workspace file search thread failed: {error}"))
             })?
+    }
+
+    /// Update the runtime agent mode for `session` and persist it in the session store.
+    pub fn set_session_mode(&self, session: &mut CoreSession, mode: AgentMode) -> Result<()> {
+        session.set_mode(mode);
+        let cwd = self.workspace_root.to_string_lossy().into_owned();
+        let db_mode = nonius_session::SessionMode::from(mode);
+        let mut store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        let _ = store
+            .set_session_mode(&session.session_id, &cwd, db_mode)
+            .map_err(session_error)?;
+        Ok(())
     }
 
     /// Create a new session and store its metadata before accepting input.
@@ -941,7 +1031,9 @@ impl Core {
                 .map_err(session_error)
         })
         .await
-        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| {
+            NoniusError::Internal(format!("session store thread failed: {error}"))
+        })??;
 
         tracing::debug!(session_id = %session_id, "New runtime session");
         Ok(CoreSession {
@@ -1367,7 +1459,9 @@ impl Core {
             store.list_workspace_sessions(&cwd).map_err(session_error)
         })
         .await
-        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| {
+            NoniusError::Internal(format!("session store thread failed: {error}"))
+        })??;
         Ok(sessions
             .into_iter()
             .map(|session| SessionSummary {
@@ -1423,7 +1517,9 @@ impl Core {
             store.resume(&requested).map_err(session_error)
         })
         .await
-        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| {
+            NoniusError::Internal(format!("session store thread failed: {error}"))
+        })??;
         let resumed = resumed
             .ok_or_else(|| NoniusError::Config(format!("session '{session_id}' was not found")))?;
         self.require_workspace(&resumed.session)?;
@@ -1463,7 +1559,9 @@ impl Core {
                 .ok_or_else(|| NoniusError::Config(format!("session '{id}' was not found")))
         })
         .await
-        .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))??;
+        .map_err(|error| {
+            NoniusError::Internal(format!("session store thread failed: {error}"))
+        })??;
         self.require_workspace(&stored)?;
         let session = self.open_session(&stored, model_id)?;
         self.record_session_model(stored, session.model_id())
@@ -1507,7 +1605,11 @@ impl Core {
         .map_err(|error| NoniusError::Internal(format!("session store thread failed: {error}")))?
     }
 
-    fn open_session(&self, session: &nonius_session::Session, model_id: &str) -> Result<CoreSession> {
+    fn open_session(
+        &self,
+        session: &nonius_session::Session,
+        model_id: &str,
+    ) -> Result<CoreSession> {
         let route = self.router.route(model_id)?;
         let runner = self.session_runner(&session.id, &route, session.mode.into())?;
         Ok(CoreSession {
@@ -1708,6 +1810,10 @@ impl CoreBuilder {
         ConfigPaths::discover(&environment, None)?
             .global_config
             .ok_or_else(|| NoniusError::Config("cannot find Nonius home; set NONIUS_HOME".into()))
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     /// Import servers from an external MCP JSON file into the project config.
@@ -2141,6 +2247,9 @@ impl CoreBuilder {
         }];
 
         let summary = self.config_summary();
+        checks.push(validate_global_config_file(
+            self.config_paths.global_config.as_deref(),
+        ));
         checks.push(self.checkpoint_doctor_check());
         let model_value = summary.active_model.clone();
         let model_status = match model_value.as_deref() {
@@ -2163,8 +2272,9 @@ impl CoreBuilder {
         checks.push(DoctorCheck {
             name: "provider".into(),
             status: provider_status,
-            detail: provider_value
-                .unwrap_or_else(|| "not selected; set the model provider or NONIUS_PROVIDER".into()),
+            detail: provider_value.unwrap_or_else(|| {
+                "not selected; set the model provider or NONIUS_PROVIDER".into()
+            }),
         });
         checks.push(DoctorCheck {
             name: "secret scanner".into(),
@@ -2322,6 +2432,17 @@ impl CoreBuilder {
             None => (None, None),
         };
 
+        if self.config.active_model.is_none() && self.provider_override.is_none() {
+            let config_path = self
+                .config_paths
+                .global_config
+                .as_deref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "~/.nonius/config.toml".into());
+            return Err(NoniusError::Config(format!(
+                "no provider/model configured; run /init (or `nonius`) or edit {config_path}"
+            )));
+        }
         let router = ModelRouter::from_config(&self.config, self.provider_override.clone())?;
         let budget = self
             .config
@@ -3419,7 +3540,11 @@ provider = "ollama"
             "Shared agent skill.",
         );
         write_skill(&home.join(".nonius/skills"), "shared", "Nonius override.");
-        write_skill(&home.join(".nonius/skills"), "nonius-only", "User Nonius skill.");
+        write_skill(
+            &home.join(".nonius/skills"),
+            "nonius-only",
+            "User Nonius skill.",
+        );
         write_skill(
             &custom_home.join("skills"),
             "custom",
@@ -3783,8 +3908,7 @@ args = ["project"]
         )
         .unwrap();
 
-        let untrusted =
-            load_config_with_trust(&paths, &Environment::new(), None, None).unwrap();
+        let untrusted = load_config_with_trust(&paths, &Environment::new(), None, None).unwrap();
         assert_eq!(untrusted.hooks.len(), 1);
         assert_eq!(untrusted.hooks[0].command, "echo global");
         assert!(untrusted.custom_tools.tools.is_empty());
@@ -3833,8 +3957,7 @@ args = ["project"]
         assert!(is_workspace_trusted(&data_home, &workspace));
 
         let store_path = data_home.join(TRUSTED_WORKSPACES_FILE);
-        let stored: Vec<String> =
-            serde_json::from_slice(&fs::read(&store_path).unwrap()).unwrap();
+        let stored: Vec<String> = serde_json::from_slice(&fs::read(&store_path).unwrap()).unwrap();
         assert_eq!(stored.len(), 1);
         assert_eq!(
             stored[0],
@@ -4034,5 +4157,102 @@ args = ["project"]
         assert_eq!(session.mode(), AgentMode::PlanOnly);
         session.set_mode(AgentMode::Build);
         assert_eq!(session.mode(), AgentMode::Build);
+    }
+
+    #[test]
+    fn legacy_loom_config_notice_detects_missing_target_without_modifying_legacy() {
+        let temp = TestDir::new();
+        let home = temp.0.as_path();
+        let legacy_dir = home.join(".loom");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        let legacy_file = legacy_dir.join("config.toml");
+        let content = "version = 1\n# legacy\n";
+        fs::write(&legacy_file, content).unwrap();
+
+        let target = home.join(".nonius").join("config.toml");
+        let notice = legacy_loom_config_notice(&target, Some(home)).unwrap();
+        assert!(notice.contains(".loom/config.toml"));
+        assert!(notice.contains(".nonius/config.toml"));
+        assert_eq!(fs::read_to_string(&legacy_file).unwrap(), content);
+
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, "version = 1\n").unwrap();
+        assert!(legacy_loom_config_notice(&target, Some(home)).is_none());
+    }
+
+    #[test]
+    fn validate_global_config_file_handles_valid_missing_and_malformed() {
+        let temp = TestDir::new();
+        let path = temp.0.join("config.toml");
+
+        let missing = validate_global_config_file(Some(&path));
+        assert_eq!(missing.status, CheckStatus::Warning);
+        assert!(missing.detail.contains("/init"));
+
+        fs::write(&path, "version = 1\n").unwrap();
+        let valid = validate_global_config_file(Some(&path));
+        assert_eq!(valid.status, CheckStatus::Pass);
+
+        fs::write(&path, "version = [broken\n").unwrap();
+        let broken = validate_global_config_file(Some(&path));
+        assert_eq!(broken.status, CheckStatus::Fail);
+        assert!(broken.detail.contains("invalid config"));
+    }
+
+    #[test]
+    fn unconfigured_core_builder_returns_actionable_config_error() {
+        let temp = TestDir::new();
+        let workspace = temp.0.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        let config_path = temp.0.join("custom").join("config.toml");
+        let mut builder = CoreBuilder::from_config(Config::default(), &workspace);
+        builder.config_paths = ConfigPaths {
+            global_config: Some(config_path.clone()),
+            dotenv: None,
+            project_config: None,
+        };
+        let error = match builder.build() {
+            Ok(_) => panic!("expected unconfigured build to fail"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("/init"), "{error}");
+        assert!(
+            error.contains(&config_path.display().to_string()),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_session_mode_persists_and_survives_resume() {
+        let temp = TestDir::new();
+        let workspace = temp.0.join("ws");
+        let data_home = temp.0.join("home");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&data_home).unwrap();
+        let config = ConfigLoader::new(ConfigPaths::default())
+            .load_with_overrides(
+                Some("version = 1\ndefault_model = \"local\"\n[providers.ollama]\n[models.local]\nprovider = \"ollama\"\n"),
+                None,
+                &Environment::new(),
+            )
+            .unwrap();
+        let core = CoreBuilder::from_config(config, &workspace)
+            .with_provider(Arc::new(nonius_provider::mock::MockProvider::new()))
+            .with_environment(Environment::new())
+            .with_data_home(Some(data_home))
+            .with_session_store(SessionStore::in_memory().unwrap())
+            .build()
+            .unwrap();
+
+        let mut session = core.new_session(None).await.unwrap();
+        let session_id = session.session_id.clone();
+        assert_eq!(session.mode(), AgentMode::Build);
+
+        core.set_session_mode(&mut session, AgentMode::PlanOnly)
+            .unwrap();
+        assert_eq!(session.mode(), AgentMode::PlanOnly);
+
+        let resumed = core.resume_session(&session_id).await.unwrap();
+        assert_eq!(resumed.session.mode(), AgentMode::PlanOnly);
     }
 }

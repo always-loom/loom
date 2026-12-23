@@ -1,8 +1,9 @@
 //! Text-replacement edit tool that requires exactly one match.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, read_text_file, resolve_workspace_existing_path,
-    tool_error, write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+    ensure_not_cancelled, parse_arguments, read_text_file_with_raw,
+    resolve_workspace_existing_path, tool_error, verify_preview_source_bytes,
+    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use nonius_protocol::Result;
@@ -46,7 +47,8 @@ impl Tool for EditTool {
             return Err(tool_error(NAME, "old_text must not be empty"));
         }
         let path = resolve_workspace_existing_path(context, &arguments.path, NAME).await?;
-        let contents = read_text_file(context, &path, NAME).await?;
+        let source = read_text_file_with_raw(context, &path, NAME).await?;
+        let contents = source.text;
         let newline = if contents.contains("\r\n") {
             "\r\n"
         } else {
@@ -73,6 +75,7 @@ impl Tool for EditTool {
                 &path,
                 &arguments.path,
                 Some(&contents),
+                Some(&source.raw),
                 Some(&updated),
             )
             .await?;
@@ -82,6 +85,10 @@ impl Tool for EditTool {
             "updated"
         };
         let updated = selected.as_deref().unwrap_or(&updated);
+        // Revalidate raw preimage bytes (including any UTF-8 BOM) for BOTH full
+        // and partial-hunk approval before committing atomically (N-03 / N-06).
+        // Output follows repository policy: UTF-8 BOM is removed on write.
+        verify_preview_source_bytes(context, NAME, &path, &source.raw).await?;
         write_file_atomically(context, &path, updated.as_bytes(), NAME).await?;
         Ok(ToolOutput::new(format!(
             "File '{}' was {result} successfully.",
@@ -159,5 +166,99 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(missing, NoniusError::Tool { .. }));
+    }
+
+    #[tokio::test]
+    async fn full_approval_rejects_concurrent_edit_and_preserves_file() {
+        use nonius_permission::PermissionRequest;
+        use nonius_protocol::op::Approval;
+        use tokio_util::sync::CancellationToken;
+
+        struct MutateBeforeAllow(std::path::PathBuf);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for MutateBeforeAllow {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                fs::write(&self.0, "concurrent edit").unwrap();
+                Ok(Approval::Allow)
+            }
+        }
+
+        let temp = TempDir::new();
+        let target = temp.path().join("source.txt");
+        fs::write(&target, "original").unwrap();
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(MutateBeforeAllow(target.clone())));
+
+        let error = EditTool
+            .execute(
+                json!({"path": "source.txt", "old_text": "original", "new_text": "agent"}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("file changed during diff approval"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "concurrent edit");
+    }
+
+    #[tokio::test]
+    async fn selected_hunk_approval_succeeds_on_utf8_bom_file_and_preserves_bom() {
+        use nonius_permission::PermissionRequest;
+        use nonius_protocol::op::Approval;
+        use tokio_util::sync::CancellationToken;
+
+        struct AllowFirstHunkOnly;
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for AllowFirstHunkOnly {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                Ok(Approval::AllowHunks(vec![0]))
+            }
+        }
+
+        let temp = TempDir::new();
+        let target = temp.path().join("bom.txt");
+        let mut raw = vec![0xEF, 0xBB, 0xBF];
+        let body = "alpha\n1\n2\n3\n4\n5\n6\n7\n8\nomega\n";
+        raw.extend_from_slice(body.as_bytes());
+        fs::write(&target, &raw).unwrap();
+
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(AllowFirstHunkOnly));
+
+        EditTool
+            .execute(
+                json!({
+                    "path": "bom.txt",
+                    "old_text": body,
+                    "new_text": "ALPHA\n1\n2\n3\n4\n5\n6\n7\n8\nOMEGA\n"
+                }),
+                &context,
+            )
+            .await
+            .unwrap();
+
+        let updated = fs::read(&target).unwrap();
+        assert!(!updated.starts_with(&[0xEF, 0xBB, 0xBF]));
+        let text = std::str::from_utf8(&updated).unwrap();
+        assert!(text.starts_with("ALPHA\n"));
+        assert!(text.ends_with("\nomega\n"));
     }
 }

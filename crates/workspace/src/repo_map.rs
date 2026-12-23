@@ -165,7 +165,7 @@ fn is_declaration_line(line: &str) -> bool {
 
 fn compact_line(line: &str) -> String {
     let trimmed = line
-        .trim_end_matches(|ch: char| matches!(ch, '{' | '}' | ';' | ':' | ' ' | '\t'))
+        .trim_end_matches(['{', '}', ';', ':', ' ', '\t'])
         .trim();
     if trimmed.chars().count() <= MAX_LINE_CHARS {
         trimmed.to_owned()
@@ -223,8 +223,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("nonius-repo-map-{label}-{}-{unique}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "nonius-repo-map-{label}-{}-{unique}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -279,7 +281,14 @@ mod tests {
         };
         let capped = build_repo_map(&root, &tight);
         assert!(capped.len() <= 48, "capped length was {}", capped.len());
-        assert!(build_repo_map(&root, &RepoMapOptions { max_bytes: 0, ..tight }).is_empty());
+        assert!(build_repo_map(
+            &root,
+            &RepoMapOptions {
+                max_bytes: 0,
+                ..tight
+            }
+        )
+        .is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

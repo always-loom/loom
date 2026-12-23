@@ -25,7 +25,9 @@ pub fn run(builder: &CoreBuilder) {
                 println!("  Set {variable} in the environment or a .env file.");
             }
             if status.keyring {
-                println!("  Check the OS keyring or store credentials with nonius auth store/login.");
+                println!(
+                    "  Check the OS keyring or store credentials with nonius auth store/login."
+                );
             } else if status.api_key_env.is_none() {
                 println!("  Set api_key_env or enable api_key_keyring for this provider.");
             }

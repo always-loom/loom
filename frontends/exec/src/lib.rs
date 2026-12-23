@@ -207,7 +207,11 @@ mod tests {
         let allow_tools = vec!["read_file".to_owned(), "list_dir".to_owned()];
         assert!(!output::should_auto_approve(false, &[], "shell"));
         assert!(output::should_auto_approve(true, &[], "shell"));
-        assert!(output::should_auto_approve(false, &allow_tools, "read_file"));
+        assert!(output::should_auto_approve(
+            false,
+            &allow_tools,
+            "read_file"
+        ));
         assert!(!output::should_auto_approve(false, &allow_tools, "shell"));
     }
 }

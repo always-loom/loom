@@ -444,9 +444,7 @@ impl CallbackListener {
 }
 
 async fn accept_callback(listener: TcpListener, redirect_uri: String) -> Result<String> {
-    let expected_port = Url::parse(&redirect_uri)
-        .ok()
-        .and_then(|url| url.port());
+    let expected_port = Url::parse(&redirect_uri).ok().and_then(|url| url.port());
     loop {
         let (mut stream, _) = listener.accept().await.map_err(|error| {
             NoniusError::Internal(format!("failed to accept the OAuth callback: {error}"))
@@ -850,9 +848,7 @@ mod tests {
         let host = address(&redirect);
         let wait = tokio::spawn(async move { listener.wait(&CancellationToken::new()).await });
 
-        let mut client = tokio::net::TcpStream::connect(&host)
-            .await
-            .unwrap();
+        let mut client = tokio::net::TcpStream::connect(&host).await.unwrap();
         let request = format!("GET /callback?code=abc&state=xyz HTTP/1.1\r\nhost: {host}\r\n\r\n");
         client.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();

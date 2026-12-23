@@ -148,7 +148,10 @@ pub fn run(builder: &CoreBuilder, command: PluginCommand) -> Result<()> {
                 let path = marketplace::index_path(home, &name)?;
                 if path.exists() {
                     std::fs::remove_file(&path).map_err(|source| {
-                        NoniusError::Config(format!("could not remove {}: {source}", path.display()))
+                        NoniusError::Config(format!(
+                            "could not remove {}: {source}",
+                            path.display()
+                        ))
                     })?;
                     println!("Removed marketplace {name}.");
                 } else {
@@ -242,7 +245,9 @@ mod tests {
     #[test]
     fn parses_plugin_commands() {
         assert!(crate::Cli::try_parse_from(["nonius", "plugin", "list"]).is_ok());
-        assert!(crate::Cli::try_parse_from(["nonius", "plugin", "install", "demo", "--yes"]).is_ok());
+        assert!(
+            crate::Cli::try_parse_from(["nonius", "plugin", "install", "demo", "--yes"]).is_ok()
+        );
         assert!(crate::Cli::try_parse_from(["nonius", "plugin", "uninstall", "demo"]).is_ok());
         assert!(crate::Cli::try_parse_from([
             "nonius",

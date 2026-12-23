@@ -61,7 +61,10 @@ pub fn verify_installed(home: &Path) -> Result<Vec<PluginVerifyStatus>> {
             status.detail = if escapes {
                 format!("symlink escapes plugin root: {}", plugin_path.display())
             } else {
-                format!("plugin path must not be a symlink: {}", plugin_path.display())
+                format!(
+                    "plugin path must not be a symlink: {}",
+                    plugin_path.display()
+                )
             };
             results.push(status);
             continue;
@@ -195,7 +198,11 @@ mod tests {
 
         let statuses = verify_installed(&home).unwrap();
         assert_eq!(statuses.len(), 1);
-        assert!(!statuses[0].ok, "expected symlink to fail: {:?}", statuses[0]);
+        assert!(
+            !statuses[0].ok,
+            "expected symlink to fail: {:?}",
+            statuses[0]
+        );
         assert!(statuses[0].detail.contains("symlink"));
     }
 }

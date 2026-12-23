@@ -5,11 +5,11 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap};
+use ratatui::Frame;
 
 use crate::theme::Theme;
 
@@ -66,7 +66,12 @@ fn subsequence_score(query: &[char], target: &[char], in_basename: bool) -> Opti
             } else {
                 consecutive = 0;
             }
-            if ti == 0 || matches!(target.get(ti.saturating_sub(1)), Some('/' | '_' | '-' | '.')) {
+            if ti == 0
+                || matches!(
+                    target.get(ti.saturating_sub(1)),
+                    Some('/' | '_' | '-' | '.')
+                )
+            {
                 score += 6;
             }
             prev_match_idx = Some(ti);
@@ -126,11 +131,7 @@ pub fn load_safe_preview(path: &Path, max_lines: usize) -> Option<String> {
     }
 
     let text = String::from_utf8(buf).ok()?;
-    let preview = text
-        .lines()
-        .take(max_lines)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let preview = text.lines().take(max_lines).collect::<Vec<_>>().join("\n");
     Some(preview)
 }
 
@@ -218,8 +219,8 @@ pub fn render_file_picker_with_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 

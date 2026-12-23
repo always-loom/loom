@@ -50,7 +50,12 @@ impl ModelRouter {
         let model_id = config
             .active_model
             .as_deref()
-            .ok_or_else(|| NoniusError::Config("no model selected; run `nonius config`".into()))?;
+            .ok_or_else(|| {
+                NoniusError::Config(
+                    "no provider/model configured; run /init (or `nonius`) or edit ~/.nonius/config.toml"
+                        .into(),
+                )
+            })?;
         let model = resolve_model(&catalog, model_id)?;
         if let Some(provider_id) = &config.active_provider {
             if provider_id != &model.provider {

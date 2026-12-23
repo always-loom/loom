@@ -91,23 +91,78 @@ impl ShadowRepo {
         &self.data_home
     }
 
-    /// Reset the worktree, but never delete the checkpoint data directory when
-    /// the caller configured `NONIUS_HOME` inside the workspace.
+    /// Reset the worktree, preserving both the checkpoint data directory (when
+    /// `NONIUS_HOME` is inside the workspace) and any file excluded by
+    /// [`crate::snapshot::is_secret_filename`].
     pub(crate) fn clean_worktree(&self) -> Result<()> {
         if self.data_home == self.worktree {
             return Err(NoniusError::Internal(
                 "checkpoint: data home must not be the workspace root".into(),
             ));
         }
-        let mut arguments: Vec<String> = vec!["clean".into(), "-fd".into()];
-        if let Ok(relative) = self.data_home.strip_prefix(&self.worktree) {
-            if let Some(first) = relative.components().next() {
-                arguments.push("--exclude".into());
-                arguments.push(format!("/{}", first.as_os_str().to_string_lossy()));
+        let data_home_prefix = self
+            .data_home
+            .strip_prefix(&self.worktree)
+            .ok()
+            .and_then(|rel| rel.components().next())
+            .map(|c| c.as_os_str().to_os_string());
+        let output = self.output(true, &["ls-files", "--others", "-z"])?;
+        let mut dirs_to_prune = Vec::new();
+        for raw in output.split('\0') {
+            if raw.is_empty() {
+                continue;
+            }
+            let rel = Path::new(raw);
+            if let Some(prefix) = &data_home_prefix {
+                if rel.components().next().map(|c| c.as_os_str()) == Some(prefix.as_os_str()) {
+                    continue;
+                }
+            }
+            if rel
+                .file_name()
+                .is_some_and(crate::snapshot::is_secret_filename)
+            {
+                continue;
+            }
+            let full = self.worktree.join(rel);
+            match fs::symlink_metadata(&full) {
+                Ok(meta) if meta.is_dir() => {
+                    dirs_to_prune.push(full);
+                }
+                Ok(_) => {
+                    fs::remove_file(&full).map_err(|error| {
+                        NoniusError::Internal(format!(
+                            "checkpoint: could not remove untracked file {raw}: {error}"
+                        ))
+                    })?;
+                    if let Some(parent) = full.parent() {
+                        dirs_to_prune.push(parent.to_path_buf());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(NoniusError::Internal(format!(
+                        "checkpoint: could not inspect untracked file {raw}: {error}"
+                    )));
+                }
             }
         }
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        self.run(true, &arguments).map(|_| ())
+        // Prune empty directories bottom-up, never removing the worktree root.
+        dirs_to_prune.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+        dirs_to_prune.dedup();
+        for dir in dirs_to_prune {
+            let mut cur = dir.as_path();
+            while cur != self.worktree && cur.starts_with(&self.worktree) {
+                if fs::remove_dir(cur).is_err() {
+                    break;
+                }
+                match cur.parent() {
+                    Some(parent) => cur = parent,
+                    None => break,
+                }
+            }
+        }
+        Ok(())
     }
 
     fn base_command(&self, worktree: bool) -> Command {
@@ -355,7 +410,9 @@ fn init_bare(git_dir: &Path) -> Result<()> {
         .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
-        .map_err(|error| NoniusError::Internal(format!("checkpoint: failed to run git: {error}")))?;
+        .map_err(|error| {
+            NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
+        })?;
     if output.status.success() {
         return Ok(());
     }
@@ -373,7 +430,9 @@ fn init_bare(git_dir: &Path) -> Result<()> {
         .arg(argument.as_ref())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
-        .map_err(|error| NoniusError::Internal(format!("checkpoint: failed to run git: {error}")))?;
+        .map_err(|error| {
+            NoniusError::Internal(format!("checkpoint: failed to run git: {error}"))
+        })?;
     if !output.status.success() {
         return Err(NoniusError::Internal(format!(
             "checkpoint: could not initialize {}: {}",

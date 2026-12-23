@@ -275,6 +275,14 @@ impl SessionStore {
         )? != 0)
     }
 
+    /// Update the agent mode without replacing the session's other metadata.
+    pub fn set_session_mode(&mut self, id: &str, cwd: &str, mode: SessionMode) -> Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE sessions SET mode = ?1, updated_at = ?2 WHERE id = ?3 AND cwd = ?4",
+            params![mode.as_db(), timestamp_now()?, id, cwd],
+        )? != 0)
+    }
+
     pub fn delete_session(&mut self, id: &str) -> Result<bool> {
         Ok(self
             .connection

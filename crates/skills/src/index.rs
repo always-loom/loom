@@ -370,8 +370,8 @@ mod tests {
         if prev.is_some() {
             return;
         }
-        let index = SkillIndex::load(&[SkillRoot::builtin(builtin), SkillRoot::project(project)])
-            .unwrap();
+        let index =
+            SkillIndex::load(&[SkillRoot::builtin(builtin), SkillRoot::project(project)]).unwrap();
         let entry = index.get("shared").unwrap();
         assert_eq!(entry.source, SkillSource::Builtin);
         assert_eq!(entry.description, "Built-in");

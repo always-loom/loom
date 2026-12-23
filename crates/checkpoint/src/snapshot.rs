@@ -427,7 +427,7 @@ fn is_executable(_metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn is_secret_filename(file_name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_secret_filename(file_name: &std::ffi::OsStr) -> bool {
     let lower = file_name.to_string_lossy().to_ascii_lowercase();
     if matches!(
         lower.as_str(),

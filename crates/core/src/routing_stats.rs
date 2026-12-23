@@ -78,12 +78,14 @@ impl SessionStatsTracker {
     }
 
     pub fn total_tokens(&self) -> (u64, u64) {
-        self.by_provider.values().fold((0, 0), |(in_acc, out_acc), s| {
-            (
-                in_acc.saturating_add(s.input_tokens),
-                out_acc.saturating_add(s.output_tokens),
-            )
-        })
+        self.by_provider
+            .values()
+            .fold((0, 0), |(in_acc, out_acc), s| {
+                (
+                    in_acc.saturating_add(s.input_tokens),
+                    out_acc.saturating_add(s.output_tokens),
+                )
+            })
     }
 
     pub fn format_stats(&self) -> String {

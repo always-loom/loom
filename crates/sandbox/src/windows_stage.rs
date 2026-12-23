@@ -187,10 +187,7 @@ fn backup_changed_files(
         }
         let actual: [u8; 32] = hasher.finalize().into();
         if &actual != expected {
-            return Err(conflict(
-                path,
-                "workspace changed while backing up files",
-            ));
+            return Err(conflict(path, "workspace changed while backing up files"));
         }
         files.insert(path.clone(), backup);
     }

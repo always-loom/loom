@@ -147,8 +147,9 @@ impl Plugin {
         if let Some(root) = self.skill_root() {
             roots.push(root);
         }
-        SkillIndex::load(&roots)
-            .map_err(|source| NoniusError::Config(format!("could not load plugin skills: {source}")))
+        SkillIndex::load(&roots).map_err(|source| {
+            NoniusError::Config(format!("could not load plugin skills: {source}"))
+        })
     }
 }
 

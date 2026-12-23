@@ -54,7 +54,9 @@ const ALLOWED_COMMANDS: &[&str] = &[
 ];
 
 const LEADING_TRIM: &[char] = &['(', '[', '{', '<', '"', '\'', '`'];
-const TRAILING_TRIM: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\'', '`'];
+const TRAILING_TRIM: &[char] = &[
+    '.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\'', '`',
+];
 
 /// Returns `true` only for well-formed `http://` or `https://` URLs with a
 /// non-empty host and no whitespace or control characters.
@@ -192,9 +194,7 @@ pub fn extract_regions_from_lines(lines: &[String]) -> Vec<ClickableRegion> {
             };
             let tok_start = cursor + ws_rel;
             let tok_rest = &line[tok_start..];
-            let tok_len = tok_rest
-                .find(char::is_whitespace)
-                .unwrap_or(tok_rest.len());
+            let tok_len = tok_rest.find(char::is_whitespace).unwrap_or(tok_rest.len());
             let tok_end = tok_start + tok_len;
             cursor = tok_end;
 
@@ -312,10 +312,7 @@ fn extract_file_path(candidate: &str) -> Option<LinkTarget> {
 
 fn split_path_and_line(raw: &str) -> (&str, Option<usize>) {
     if let Some((prefix, suffix)) = raw.rsplit_once(':') {
-        if !prefix.is_empty()
-            && !suffix.is_empty()
-            && suffix.chars().all(|c| c.is_ascii_digit())
-        {
+        if !prefix.is_empty() && !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
             if let Ok(line_num) = suffix.parse::<usize>() {
                 return (prefix, Some(line_num));
             }
@@ -421,10 +418,7 @@ mod tests {
             validate_safe_path("~/.nonius/../../etc/passwd", Some(ws), Some(home)),
             None
         );
-        assert_eq!(
-            validate_safe_path("~/secret", Some(ws), Some(home)),
-            None
-        );
+        assert_eq!(validate_safe_path("~/secret", Some(ws), Some(home)), None);
         assert_eq!(
             validate_safe_path("src/main.rs\x00", Some(ws), Some(home)),
             None
@@ -478,12 +472,12 @@ mod tests {
                         line: None,
                     }
         }));
-        assert!(regions.iter().any(|r| {
-            r.line == 2 && r.target == LinkTarget::Command("/doctor".to_string())
-        }));
-        assert!(regions.iter().any(|r| {
-            r.line == 2 && r.target == LinkTarget::Command("/help".to_string())
-        }));
+        assert!(regions
+            .iter()
+            .any(|r| { r.line == 2 && r.target == LinkTarget::Command("/doctor".to_string()) }));
+        assert!(regions
+            .iter()
+            .any(|r| { r.line == 2 && r.target == LinkTarget::Command("/help".to_string()) }));
         assert!(!regions
             .iter()
             .any(|r| r.target == LinkTarget::Command("/unknown".to_string())));
@@ -511,11 +505,23 @@ mod tests {
             Some(&LinkTarget::Command("/doctor".to_string()))
         );
         assert_eq!(
-            hit_test(&regions, TextPosition { line: 7, column: 11 }),
+            hit_test(
+                &regions,
+                TextPosition {
+                    line: 7,
+                    column: 11
+                }
+            ),
             Some(&LinkTarget::Command("/doctor".to_string()))
         );
         assert_eq!(
-            hit_test(&regions, TextPosition { line: 7, column: 12 }),
+            hit_test(
+                &regions,
+                TextPosition {
+                    line: 7,
+                    column: 12
+                }
+            ),
             None
         );
         assert_eq!(

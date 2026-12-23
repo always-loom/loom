@@ -689,10 +689,7 @@ impl AgentRunner {
         if plan.messages_to_summarize.is_empty() {
             return Ok(());
         }
-        let omitted_attachments = plan
-            .messages_to_summarize
-            .iter()
-            .any(has_binary_attachment);
+        let omitted_attachments = plan.messages_to_summarize.iter().any(has_binary_attachment);
         fit_summary_to_context(&mut plan, &self.config.model)?;
 
         let mut request = ChatRequest::new(self.config.model.id.clone(), plan.summary_request()?);
@@ -1948,10 +1945,9 @@ impl ProviderResponse {
                     .id
                     .clone()
                     .ok_or_else(|| NoniusError::Provider("provider tool call has no ID".into()))?;
-                let name = pending
-                    .name
-                    .clone()
-                    .ok_or_else(|| NoniusError::Provider("provider tool call has no name".into()))?;
+                let name = pending.name.clone().ok_or_else(|| {
+                    NoniusError::Provider("provider tool call has no name".into())
+                })?;
                 if !ids.insert(id.clone()) {
                     return Err(NoniusError::Provider(
                         "provider sent a duplicate tool call ID".into(),
@@ -2405,7 +2401,11 @@ mod tests {
 
     #[test]
     fn validates_agent_configuration_and_uses_build_defaults() {
-        let config = AgentConfig::new("s1", Path::new("."), nonius_models::ModelInfo::fallback("m"));
+        let config = AgentConfig::new(
+            "s1",
+            Path::new("."),
+            nonius_models::ModelInfo::fallback("m"),
+        );
         assert_eq!(config.mode, AgentMode::Build);
         assert_eq!(config.sandbox_policy, SandboxPolicy::WorkspaceWrite);
         assert!(config.validate().is_ok());
@@ -2475,7 +2475,9 @@ mod tests {
     #[test]
     fn auto_approve_edits_skips_sensitive_nonius_paths() {
         assert!(is_sensitive_nonius_path(".nonius/cron/jobs.json"));
-        assert!(is_sensitive_nonius_path("/workspace/.nonius/cron/jobs.json"));
+        assert!(is_sensitive_nonius_path(
+            "/workspace/.nonius/cron/jobs.json"
+        ));
         assert!(is_sensitive_nonius_path(r".nonius\cron\jobs.json"));
         assert!(is_sensitive_nonius_path(".nonius/config.toml"));
         assert!(is_sensitive_nonius_path("./.nonius/config.toml"));

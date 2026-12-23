@@ -74,7 +74,9 @@ impl AgentConfig {
             ));
         }
         if self.model.id.trim().is_empty() {
-            return Err(NoniusError::Config("agent model ID must not be empty".into()));
+            return Err(NoniusError::Config(
+                "agent model ID must not be empty".into(),
+            ));
         }
         if self.max_tool_rounds == 0 {
             return Err(NoniusError::Config(

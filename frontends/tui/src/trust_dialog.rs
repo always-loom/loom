@@ -104,7 +104,9 @@ impl TrustPrompt {
             .padding(Padding::horizontal(1))
             .border_style(theme.border_plan);
         frame.render_widget(
-            Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+            Paragraph::new(lines)
+                .block(block)
+                .wrap(Wrap { trim: false }),
             rect,
         );
     }

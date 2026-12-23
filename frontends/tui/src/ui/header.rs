@@ -109,7 +109,15 @@ pub fn header_line(info: &HeaderInfo, width: usize, theme: &Theme) -> Line<'stat
         theme,
         &version_text,
     );
-    let right_full = build_right_spans(mode_text, mode_style, model_clean, trust_label, trust_style, "  ", theme);
+    let right_full = build_right_spans(
+        mode_text,
+        mode_style,
+        model_clean,
+        trust_label,
+        trust_style,
+        "  ",
+        theme,
+    );
     if let Some(line) = try_join(&left_full, &right_full, width, 2) {
         return line;
     }
@@ -123,15 +131,21 @@ pub fn header_line(info: &HeaderInfo, width: usize, theme: &Theme) -> Line<'stat
     // Step 3: Truncate model name (keeping at least 8 columns before dropping it).
     if let Some(model) = model_clean {
         let model_w = UnicodeWidthStr::width(model);
-        let right_no_model_wide =
-            build_right_spans(mode_text, mode_style, None, trust_label, trust_style, "  ", theme);
+        let right_no_model_wide = build_right_spans(
+            mode_text,
+            mode_style,
+            None,
+            trust_label,
+            trust_style,
+            "  ",
+            theme,
+        );
         let left_w = spans_width(&left_no_branch);
         let base_right_w = spans_width(&right_no_model_wide);
         let sep_overhead = 2; // "  " before model
         let min_gap = 2;
         if left_w + min_gap + base_right_w + sep_overhead + 8 <= width {
-            let max_model_w =
-                (width - left_w - min_gap - base_right_w - sep_overhead).min(model_w);
+            let max_model_w = (width - left_w - min_gap - base_right_w - sep_overhead).min(model_w);
             let truncated = truncate_with_ellipsis(model, max_model_w);
             let right_trunc = build_right_spans(
                 mode_text,
@@ -149,15 +163,29 @@ pub fn header_line(info: &HeaderInfo, width: usize, theme: &Theme) -> Line<'stat
     }
 
     // Step 4: Drop model name.
-    let right_no_model =
-        build_right_spans(mode_text, mode_style, None, trust_label, trust_style, "  ", theme);
+    let right_no_model = build_right_spans(
+        mode_text,
+        mode_style,
+        None,
+        trust_label,
+        trust_style,
+        "  ",
+        theme,
+    );
     if let Some(line) = try_join(&left_no_branch, &right_no_model, width, 2) {
         return line;
     }
 
     // Step 5: Tighten spacing.
-    let right_tight =
-        build_right_spans(mode_text, mode_style, None, trust_label, trust_style, " ", theme);
+    let right_tight = build_right_spans(
+        mode_text,
+        mode_style,
+        None,
+        trust_label,
+        trust_style,
+        " ",
+        theme,
+    );
     if let Some(line) = try_join(&left_no_branch, &right_tight, width, 1) {
         return line;
     }
@@ -209,7 +237,11 @@ pub fn render_header(frame: &mut Frame, area: Rect, info: &HeaderInfo, theme: &T
     frame.render_widget(Paragraph::new(line), header_area);
 }
 
-fn build_brand_spans(include_version: bool, theme: &Theme, version_text: &str) -> Vec<Span<'static>> {
+fn build_brand_spans(
+    include_version: bool,
+    theme: &Theme,
+    version_text: &str,
+) -> Vec<Span<'static>> {
     let mut spans = vec![Span::styled("Nonius".to_owned(), theme.title)];
     if include_version {
         spans.push(Span::styled(version_text.to_owned(), theme.muted));
@@ -379,9 +411,7 @@ mod tests {
             .draw(|frame| render_header(frame, frame.area(), info, &theme))
             .expect("draw");
         let buf = terminal.backend().buffer();
-        (0..width)
-            .map(|x| buf[(x, 0)].symbol())
-            .collect::<String>()
+        (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
     }
 
     fn line_text(line: &Line<'_>) -> String {

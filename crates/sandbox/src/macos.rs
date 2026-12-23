@@ -108,9 +108,12 @@ mod tests {
     #[test]
     fn profile_uses_allowlist_and_denies_sensitive_dot_dirs() {
         let home = Path::new("/Users/alice");
-        let profile =
-            profile_with_home(Path::new("/tmp/Workspace"), SandboxPolicy::ReadOnly, Some(home))
-                .unwrap();
+        let profile = profile_with_home(
+            Path::new("/tmp/Workspace"),
+            SandboxPolicy::ReadOnly,
+            Some(home),
+        )
+        .unwrap();
         assert!(!profile.contains("(allow file-read*)\n"));
         assert!(profile.contains("(allow file-read* (subpath \"/usr\"))"));
         assert!(profile.contains("(allow file-read* (literal \"/dev/null\"))"));
@@ -138,8 +141,8 @@ mod tests {
         symlink(&real_workspace, &link_workspace).unwrap();
 
         let expected = std::fs::canonicalize(&real_workspace).unwrap();
-        let profile = profile_with_home(&link_workspace, SandboxPolicy::WorkspaceWrite, None)
-            .unwrap();
+        let profile =
+            profile_with_home(&link_workspace, SandboxPolicy::WorkspaceWrite, None).unwrap();
         let expected_str = expected.to_string_lossy();
         assert!(profile.contains(&format!("(allow file-read* (subpath \"{expected_str}\"))")));
         assert!(profile.contains(&format!("(allow file-write* (subpath \"{expected_str}\"))")));

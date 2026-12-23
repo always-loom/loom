@@ -10,7 +10,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use nonius_protocol::{ChatRequest, ContentBlock, NoniusError, Result, Role, StreamEvent, TokenUsage};
+use nonius_protocol::{
+    ChatRequest, ContentBlock, NoniusError, Result, Role, StreamEvent, TokenUsage,
+};
 use reqwest::Client;
 use serde_json::{json, Map, Value};
 use std::time::Duration;

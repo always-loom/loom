@@ -500,7 +500,9 @@ fn ensure_no_secret_args(name: &str, arguments: &Value) -> Result<()> {
     if scanner.message_contains_secret(&message) {
         return Err(NoniusError::Tool {
             name: name.to_owned(),
-            message: "MCP tool arguments appear to contain a secret or credential; refusing to send".into(),
+            message:
+                "MCP tool arguments appear to contain a secret or credential; refusing to send"
+                    .into(),
         });
     }
     Ok(())

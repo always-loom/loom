@@ -29,7 +29,12 @@ const TIPS: [(&str, &str); 4] = [
 ];
 
 /// Builds the centered welcome banner text for the given viewport dimensions.
-pub fn welcome_text(workspace: Option<&Path>, width: u16, height: u16, theme: &Theme) -> Text<'static> {
+pub fn welcome_text(
+    workspace: Option<&Path>,
+    width: u16,
+    height: u16,
+    theme: &Theme,
+) -> Text<'static> {
     if width == 0 || height == 0 {
         return Text::default();
     }
@@ -134,10 +139,7 @@ fn build_tip_lines(max_w: usize, theme: &Theme) -> Vec<Line<'static>> {
                 ])
             } else {
                 let combined = format!("{key} {desc}");
-                Line::from(Span::styled(
-                    truncate_end(&combined, max_w),
-                    theme.notice,
-                ))
+                Line::from(Span::styled(truncate_end(&combined, max_w), theme.notice))
             }
         })
         .collect()

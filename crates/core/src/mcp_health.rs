@@ -30,7 +30,12 @@ pub struct McpServerHealth {
 
 impl McpServerHealth {
     pub fn format_doctor_line(&self) -> String {
-        match self.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match self
+            .detail
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(detail) => format!("{}: {} ({})", self.name, self.state, detail),
             None => format!("{}: {}", self.name, self.state),
         }
@@ -57,8 +62,8 @@ pub fn classify_mcp_error(raw: &str, timeout: bool) -> String {
 }
 
 const DESTRUCTIVE_KEYWORDS: &[&str] = &[
-    "delete", "remove", "drop", "write", "edit", "exec", "run", "shell", "bash", "push",
-    "install", "deploy",
+    "delete", "remove", "drop", "write", "edit", "exec", "run", "shell", "bash", "push", "install",
+    "deploy",
 ];
 
 pub fn requires_permission_prompt(tool_name: &str) -> bool {
@@ -104,7 +109,10 @@ mod tests {
             "deploy_service",
             "DELETE_ALL",
         ] {
-            assert!(requires_permission_prompt(tool), "expected prompt for {tool}");
+            assert!(
+                requires_permission_prompt(tool),
+                "expected prompt for {tool}"
+            );
         }
 
         for tool in ["read_file", "list_items", "get_status", "search_docs"] {

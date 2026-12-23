@@ -189,10 +189,7 @@ pub fn render_choice_picker(
         let active = idx == state.selected;
         let prefix = if active { "› " } else { "  " };
         let style = if active {
-            theme
-                .border_focused
-                .bg(row_bg)
-                .add_modifier(Modifier::BOLD)
+            theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
         } else {
             theme.assistant
         };
@@ -217,7 +214,9 @@ pub fn render_choice_picker(
     )));
 
     frame.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         modal,
     );
 }

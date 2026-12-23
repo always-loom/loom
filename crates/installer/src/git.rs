@@ -22,7 +22,12 @@ const GIT_SAFETY_ARGS: &[&str] = &[
 /// return the checked-out 40-character commit SHA for the lockfile.
 pub fn install(source: &Source, dest: &Path) -> Result<String> {
     let requested_rev = validate_source(source)?;
-    install_impl(&source.value, requested_rev.as_deref(), dest, GIT_SAFETY_ARGS)
+    install_impl(
+        &source.value,
+        requested_rev.as_deref(),
+        dest,
+        GIT_SAFETY_ARGS,
+    )
 }
 
 #[cfg(test)]
@@ -245,7 +250,10 @@ mod tests {
                 value: bad_url.into(),
                 rev: Some(pin.into()),
             };
-            assert!(validate_source(&source).is_err(), "expected err for {bad_url}");
+            assert!(
+                validate_source(&source).is_err(),
+                "expected err for {bad_url}"
+            );
         }
 
         let unpinned = Source {

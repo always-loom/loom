@@ -53,6 +53,12 @@ impl CheckpointStore {
                     continue;
                 }
                 let full = self.repo.worktree().join(&path);
+                if full
+                    .file_name()
+                    .is_some_and(crate::snapshot::is_secret_filename)
+                {
+                    continue;
+                }
                 match fs::symlink_metadata(&full) {
                     Ok(metadata) if metadata.is_dir() => {
                         // The target replaced a file with a directory; keep it.
@@ -91,5 +97,69 @@ impl CheckpointStore {
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "nonius-checkpoint-restore-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn undo_preserves_unsnapshotted_secret_files_and_cleans_ordinary_untracked() {
+        let workspace = TestDir::new("ws");
+        let data_home = TestDir::new("home");
+        fs::write(workspace.0.join("main.rs"), "fn main() {}\n").unwrap();
+        fs::write(workspace.0.join(".env"), "API_KEY=dummy-value\n").unwrap();
+        let nested = workspace.0.join("certs");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("demo.pem"), "DUMMY PEM\n").unwrap();
+
+        let store = CheckpointStore::open(&workspace.0, &data_home.0).unwrap();
+        store.snapshot("initial").unwrap();
+
+        // Simulate agent editing tracked file and creating an ordinary untracked file.
+        fs::write(workspace.0.join("main.rs"), "fn main() { panic!(); }\n").unwrap();
+        fs::write(workspace.0.join("scratch.txt"), "remove me\n").unwrap();
+
+        store.undo().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(workspace.0.join("main.rs")).unwrap(),
+            "fn main() {}\n"
+        );
+        assert!(!workspace.0.join("scratch.txt").exists());
+        assert_eq!(
+            fs::read_to_string(workspace.0.join(".env")).unwrap(),
+            "API_KEY=dummy-value\n"
+        );
+        assert_eq!(
+            fs::read_to_string(nested.join("demo.pem")).unwrap(),
+            "DUMMY PEM\n"
+        );
     }
 }

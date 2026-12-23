@@ -151,7 +151,8 @@ fn workspace_session(store: &SessionStore, workspace: &Path, id: &str) -> Result
 }
 
 fn read_export(path: &Path) -> Result<SessionExport> {
-    let read_error = |error| NoniusError::Config(format!("Cannot read {}: {error}", path.display()));
+    let read_error =
+        |error| NoniusError::Config(format!("Cannot read {}: {error}", path.display()));
     let metadata = std::fs::metadata(path).map_err(read_error)?;
     if !metadata.is_file() || metadata.len() > MAX_SESSION_IMPORT_BYTES {
         return Err(NoniusError::Config(

@@ -176,10 +176,7 @@ pub fn render_session_modal(
             let selected = idx == state.selected;
             let prefix = if selected { "› " } else { "  " };
             let title_style = if selected {
-                theme
-                    .border_focused
-                    .bg(row_bg)
-                    .add_modifier(Modifier::BOLD)
+                theme.border_focused.bg(row_bg).add_modifier(Modifier::BOLD)
             } else {
                 theme.assistant
             };
@@ -222,7 +219,9 @@ pub fn render_session_modal(
     }
 
     frame.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         modal,
     );
 }
@@ -252,12 +251,21 @@ mod tests {
     #[test]
     fn resume_fork_rename_and_delete_confirm_actions() {
         let mut state = SessionModalState::new(sample_entries());
-        assert_eq!(state.handle_key(KeyCode::Enter), SessionModalAction::Resume("s1".into()));
+        assert_eq!(
+            state.handle_key(KeyCode::Enter),
+            SessionModalAction::Resume("s1".into())
+        );
         assert_eq!(state.handle_key(KeyCode::Down), SessionModalAction::None);
-        assert_eq!(state.handle_key(KeyCode::Char('f')), SessionModalAction::Fork("s2".into()));
+        assert_eq!(
+            state.handle_key(KeyCode::Char('f')),
+            SessionModalAction::Fork("s2".into())
+        );
 
         // Rename flow
-        assert_eq!(state.handle_key(KeyCode::Char('r')), SessionModalAction::None);
+        assert_eq!(
+            state.handle_key(KeyCode::Char('r')),
+            SessionModalAction::None
+        );
         assert!(state.renaming.is_some());
         state.renaming = Some("New title".into());
         assert_eq!(
@@ -266,12 +274,24 @@ mod tests {
         );
 
         // Delete confirm flow
-        assert_eq!(state.handle_key(KeyCode::Char('d')), SessionModalAction::None);
+        assert_eq!(
+            state.handle_key(KeyCode::Char('d')),
+            SessionModalAction::None
+        );
         assert!(state.confirm_delete);
-        assert_eq!(state.handle_key(KeyCode::Char('n')), SessionModalAction::None);
+        assert_eq!(
+            state.handle_key(KeyCode::Char('n')),
+            SessionModalAction::None
+        );
         assert!(!state.confirm_delete);
-        assert_eq!(state.handle_key(KeyCode::Char('d')), SessionModalAction::None);
-        assert_eq!(state.handle_key(KeyCode::Char('y')), SessionModalAction::Delete("s2".into()));
+        assert_eq!(
+            state.handle_key(KeyCode::Char('d')),
+            SessionModalAction::None
+        );
+        assert_eq!(
+            state.handle_key(KeyCode::Char('y')),
+            SessionModalAction::Delete("s2".into())
+        );
         assert_eq!(state.handle_key(KeyCode::Esc), SessionModalAction::Close);
     }
 

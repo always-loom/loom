@@ -1,10 +1,10 @@
 //! Centered modal command palette (`Ctrl+K` / `Ctrl+P`).
 
-use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
+use ratatui::Frame;
 
 use crate::theme::Theme;
 
@@ -194,9 +194,21 @@ pub fn default_items(commands: &[(&str, &str)], sessions: &[(String, String)]) -
     }
 
     for (label, detail, payload) in [
-        ("Cycle Mode", "Switch between build and plan mode", "cycle_mode"),
-        ("Toggle Search", "Search conversation history", "toggle_search"),
-        ("Clear Conversation", "Start a fresh empty view", "clear_conversation"),
+        (
+            "Cycle Mode",
+            "Switch between build and plan mode",
+            "cycle_mode",
+        ),
+        (
+            "Toggle Search",
+            "Search conversation history",
+            "toggle_search",
+        ),
+        (
+            "Clear Conversation",
+            "Start a fresh empty view",
+            "clear_conversation",
+        ),
     ] {
         items.push(PaletteItem {
             kind: PaletteKind::Action,
@@ -316,8 +328,8 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &CommandPaletteState
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
 
     fn buffer_text(backend: &TestBackend) -> String {
         let buf = backend.buffer();
@@ -390,7 +402,10 @@ mod tests {
         );
         let mut state = CommandPaletteState::new(items);
 
-        assert_eq!(state.selected_item().map(|i| i.label.as_str()), Some("/help"));
+        assert_eq!(
+            state.selected_item().map(|i| i.label.as_str()),
+            Some("/help")
+        );
         state.move_up();
         assert_eq!(state.selected, 0);
 
@@ -409,7 +424,10 @@ mod tests {
         state.backspace();
         state.backspace();
         state.backspace();
-        assert_eq!(state.selected_item().map(|i| i.label.as_str()), Some("/help"));
+        assert_eq!(
+            state.selected_item().map(|i| i.label.as_str()),
+            Some("/help")
+        );
     }
 
     #[test]

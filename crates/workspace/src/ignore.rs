@@ -70,7 +70,10 @@ mod tests {
         let home = Path::new("/home/alice");
         assert!(is_broad_root(Path::new("/"), Some(home)));
         assert!(is_broad_root(Path::new("/home"), Some(home)));
-        assert!(is_broad_root(Path::new("/Users"), Some(Path::new("/Users/alice"))));
+        assert!(is_broad_root(
+            Path::new("/Users"),
+            Some(Path::new("/Users/alice"))
+        ));
         assert!(!is_broad_root(home, Some(home)));
         assert!(!is_broad_root(Path::new("/home/alice/project"), Some(home)));
     }

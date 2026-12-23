@@ -46,11 +46,12 @@ impl Drop for TempDir {
 }
 
 fn eval_env() -> (String, String, String) {
-    let endpoint =
-        std::env::var("NONIUS_EVAL_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:20128/v1".into());
-    let key = std::env::var("NONIUS_EVAL_API_KEY").expect("set NONIUS_EVAL_API_KEY to run live_evals");
-    let model =
-        std::env::var("NONIUS_EVAL_MODEL").unwrap_or_else(|_| "nous/upstage/solar-mini4:free".into());
+    let endpoint = std::env::var("NONIUS_EVAL_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:20128/v1".into());
+    let key =
+        std::env::var("NONIUS_EVAL_API_KEY").expect("set NONIUS_EVAL_API_KEY to run live_evals");
+    let model = std::env::var("NONIUS_EVAL_MODEL")
+        .unwrap_or_else(|_| "nous/upstage/solar-mini4:free".into());
     (endpoint, key, model)
 }
 

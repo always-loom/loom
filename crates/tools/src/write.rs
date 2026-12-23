@@ -70,6 +70,7 @@ impl Tool for WriteTool {
                 &path,
                 &arguments.path,
                 before.as_deref(),
+                before.as_deref().map(str::as_bytes),
                 Some(&arguments.content),
             )
             .await?;

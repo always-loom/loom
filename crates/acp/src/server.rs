@@ -48,7 +48,9 @@ pub trait SessionFactory: Send + Sync + 'static {
         _endpoint: Option<&str>,
         _key_env: Option<&str>,
     ) -> nonius_protocol::Result<String> {
-        Err(NoniusError::Config("adding providers is unsupported".into()))
+        Err(NoniusError::Config(
+            "adding providers is unsupported".into(),
+        ))
     }
 }
 

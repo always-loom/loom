@@ -48,8 +48,14 @@ mod tests {
             merged.get("OPENAI_API_KEY").map(String::as_str),
             Some("from process")
         );
-        assert_eq!(merged.get("NONIUS_MODEL").map(String::as_str), Some("small"));
-        assert_eq!(merged.get("NONIUS_PROFILE").map(String::as_str), Some("work"));
+        assert_eq!(
+            merged.get("NONIUS_MODEL").map(String::as_str),
+            Some("small")
+        );
+        assert_eq!(
+            merged.get("NONIUS_PROFILE").map(String::as_str),
+            Some("work")
+        );
         assert_eq!(merged.get("DUPLICATE").map(String::as_str), Some("first"));
     }
 
