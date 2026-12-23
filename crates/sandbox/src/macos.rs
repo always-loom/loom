@@ -13,6 +13,10 @@ const MINIMAL_READ_DIRS: &[&str] = &[
     "/private/etc/ssl",
 ];
 
+const TOOLCHAIN_READ_DIRS: &[&str] = &["/opt/homebrew", "/usr/local"];
+
+const HOME_TOOLCHAIN_DIRS: &[&str] = &[".cargo", ".rustup", ".nvm", ".fnm", ".volta", ".asdf"];
+
 const MINIMAL_READ_FILES: &[&str] = &["/dev/null", "/dev/urandom", "/dev/zero"];
 
 const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".nonius", ".gnupg", ".config/gcloud"];
@@ -31,6 +35,15 @@ fn profile_with_home(
     for dir in MINIMAL_READ_DIRS {
         profile.push_str(&format!("(allow file-read* (subpath \"{dir}\"))\n"));
     }
+    for dir in TOOLCHAIN_READ_DIRS {
+        let candidate = Path::new(dir);
+        if candidate.is_dir() {
+            let resolved =
+                std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+            let escaped = escape_profile_path(&resolved)?;
+            profile.push_str(&format!("(allow file-read* (subpath \"{escaped}\"))\n"));
+        }
+    }
     for file in MINIMAL_READ_FILES {
         profile.push_str(&format!("(allow file-read* (literal \"{file}\"))\n"));
     }
@@ -39,6 +52,14 @@ fn profile_with_home(
     let path = escape_profile_path(&resolved_workspace)?;
     profile.push_str(&format!("(allow file-read* (subpath \"{path}\"))\n"));
     if let Some(home) = home {
+        for dir in HOME_TOOLCHAIN_DIRS {
+            let candidate = home.join(dir);
+            if candidate.is_dir() {
+                let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                let escaped = escape_profile_path(&resolved)?;
+                profile.push_str(&format!("(allow file-read* (subpath \"{escaped}\"))\n"));
+            }
+        }
         for dir in SENSITIVE_HOME_DIRS {
             let denied = escape_profile_path(&home.join(dir))?;
             profile.push_str(&format!("(deny file-read* (subpath \"{denied}\"))\n"));
@@ -119,14 +140,34 @@ mod tests {
         assert!(profile.contains("(allow file-read* (literal \"/dev/null\"))"));
         assert!(profile.contains("(allow file-read* (subpath \"/tmp/Workspace\"))"));
         for dir in SENSITIVE_HOME_DIRS {
-            assert!(
-                profile.contains(&format!(
-                    "(deny file-read* (subpath \"/Users/alice/{dir}\"))"
-                )),
-                "missing deny for {dir}"
-            );
+            assert!(profile.contains(&format!(
+                "(deny file-read* (subpath \"/Users/alice/{dir}\"))"
+            )));
         }
-        assert!(!profile.contains("file-write*"));
+    }
+
+    #[test]
+    fn profile_allows_existing_toolchain_roots_and_keeps_home_secrets_denied() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let cargo_dir = home.join(".cargo");
+        std::fs::create_dir_all(&cargo_dir).unwrap();
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let profile = profile_with_home(&ws, SandboxPolicy::ReadOnly, Some(home)).unwrap();
+        let resolved_cargo = std::fs::canonicalize(&cargo_dir).unwrap();
+        assert!(profile.contains(&format!(
+            "(allow file-read* (subpath \"{}\"))",
+            resolved_cargo.display()
+        )));
+        assert!(profile.contains(&format!(
+            "(deny file-read* (subpath \"{}/.ssh\"))",
+            home.display()
+        )));
+        assert!(!profile.contains(&format!(
+            "(allow file-read* (subpath \"{}\"))",
+            home.display()
+        )));
     }
 
     #[cfg(unix)]

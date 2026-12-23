@@ -115,7 +115,7 @@ impl CommandPaletteState {
             .collect();
 
         // Stable sort descending by score preserves original order on ties.
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
         scored.into_iter().map(|(_, item)| item).collect()
     }
 
@@ -235,8 +235,8 @@ pub fn render_palette(frame: &mut Frame, area: Rect, state: &CommandPaletteState
         return;
     }
 
-    let modal_width = area.width.saturating_sub(4).min(72).max(20);
-    let modal_height = area.height.saturating_sub(2).min(16).max(6);
+    let modal_width = area.width.saturating_sub(4).clamp(20, 72);
+    let modal_height = area.height.saturating_sub(2).clamp(6, 16);
     let modal_area = centered_rect(area, modal_width, modal_height);
 
     frame.render_widget(Clear, modal_area);

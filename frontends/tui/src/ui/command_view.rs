@@ -698,9 +698,10 @@ fn push_styled_help_entry(
     used
 }
 
-fn group_tools(
-    items: &[(String, Option<String>)],
-) -> Vec<(&'static str, Vec<(String, Option<String>)>)> {
+type ToolEntry = (String, Option<String>);
+type ToolGroup = (&'static str, Vec<ToolEntry>);
+
+fn group_tools(items: &[ToolEntry]) -> Vec<ToolGroup> {
     let mut buckets: Vec<Vec<(String, Option<String>)>> =
         (0..TOOL_CATEGORY_ORDER.len()).map(|_| Vec::new()).collect();
 

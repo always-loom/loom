@@ -324,6 +324,71 @@ mod tests {
         assert!(output.text.contains("stopped because it timed out"));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_timeout_must_cover_pipe_read_after_parent_exits() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let command = "sleep 2 & exit 0";
+        let context = context(temp.path()).with_limits(1024, Duration::from_millis(150));
+        approve_shell(&context, command);
+
+        let started = std::time::Instant::now();
+        let output = shell
+            .execute(json!({"command": command}), &context)
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            output.text.contains("stopped because it timed out"),
+            "unexpected output: {}",
+            output.text
+        );
+        assert!(
+            !output.text.contains("[exit code: 0]"),
+            "must not report false success: {}",
+            output.text
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellation_must_cover_pipe_read_after_parent_exits() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let command = "sleep 2 & exit 0";
+        let token = CancellationToken::new();
+        let context = crate::ToolContext::new(temp.path(), token.clone())
+            .unwrap()
+            .with_limits(1024, Duration::from_secs(5));
+        approve_shell(&context, command);
+
+        let cancel_trigger = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            cancel_trigger.cancel();
+        });
+
+        let started = std::time::Instant::now();
+        let error = shell
+            .execute(json!({"command": command}), &context)
+            .await
+            .unwrap_err();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "cancellation took too long: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(error, NoniusError::Cancelled),
+            "expected Cancelled, got: {error}"
+        );
+    }
+
     fn approve_shell(context: &crate::ToolContext, command: &str) {
         let outcome = context
             .permissions()

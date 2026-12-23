@@ -67,9 +67,8 @@ impl OnboardingState {
     }
 
     pub fn handle_key(&mut self, code: KeyCode) -> OnboardingAction {
-        match code {
-            KeyCode::Esc => return OnboardingAction::Cancel,
-            _ => {}
+        if code == KeyCode::Esc {
+            return OnboardingAction::Cancel;
         }
 
         match self.step {
@@ -88,10 +87,8 @@ impl OnboardingState {
                     self.model.pop();
                 }
                 KeyCode::Char(ch) => self.model.push(ch),
-                KeyCode::Enter => {
-                    if !self.model.trim().is_empty() {
-                        self.step = OnboardingStep::Theme;
-                    }
+                KeyCode::Enter if !self.model.trim().is_empty() => {
+                    self.step = OnboardingStep::Theme;
                 }
                 _ => {}
             },

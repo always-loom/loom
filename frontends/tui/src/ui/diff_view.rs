@@ -111,9 +111,7 @@ impl InlineDiffState {
                     old_line += 1;
                     new_line += 1;
                 }
-            } else if raw.starts_with("---") || raw.starts_with("+++") {
-                file_headers.push(raw.to_string());
-            } else if !raw.is_empty() {
+            } else if raw.starts_with("---") || raw.starts_with("+++") || !raw.is_empty() {
                 file_headers.push(raw.to_string());
             }
         }

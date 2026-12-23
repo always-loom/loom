@@ -581,7 +581,6 @@ mod tests {
             output_tokens: 300,
             cache_read_tokens: 500,
             cache_write_tokens: 100,
-            ..TokenUsage::default()
         });
         status.set_cost_usd(Some(0.045));
         status.set_mcp_count(2);

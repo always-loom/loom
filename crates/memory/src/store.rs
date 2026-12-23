@@ -204,6 +204,13 @@ fn database_error(error: rusqlite::Error) -> NoniusError {
     NoniusError::Internal(format!("memory database: {error}"))
 }
 
+#[cfg(unix)]
+fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|error| NoniusError::Internal(format!("memory permissions: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,11 +317,4 @@ mod tests {
         let db_mode = fs::metadata(&store.database).unwrap().permissions().mode() & 0o777;
         assert_eq!(db_mode, 0o600);
     }
-}
-
-#[cfg(unix)]
-fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|error| NoniusError::Internal(format!("memory permissions: {error}")))
 }

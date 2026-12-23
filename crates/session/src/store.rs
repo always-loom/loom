@@ -557,6 +557,33 @@ pub(crate) fn role_from_db(role: &str) -> std::result::Result<Role, SessionError
     }
 }
 
+#[cfg(unix)]
+fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|error| {
+        SessionError::InvalidInput(format!(
+            "could not set permissions on {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+#[cfg(unix)]
+fn restrict_sqlite_permissions(path: &Path) -> Result<()> {
+    if path.exists() {
+        set_private_mode(path, 0o600)?;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        let sidecar_path = std::path::PathBuf::from(sidecar);
+        if sidecar_path.exists() {
+            set_private_mode(&sidecar_path, 0o600)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,31 +840,4 @@ mod tests {
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
         assert!(busy_timeout_ms >= 5_000);
     }
-}
-
-#[cfg(unix)]
-fn set_private_mode(path: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|error| {
-        SessionError::InvalidInput(format!(
-            "could not set permissions on {}: {error}",
-            path.display()
-        ))
-    })
-}
-
-#[cfg(unix)]
-fn restrict_sqlite_permissions(path: &Path) -> Result<()> {
-    if path.exists() {
-        set_private_mode(path, 0o600)?;
-    }
-    for suffix in ["-wal", "-shm"] {
-        let mut sidecar = path.as_os_str().to_owned();
-        sidecar.push(suffix);
-        let sidecar_path = std::path::PathBuf::from(sidecar);
-        if sidecar_path.exists() {
-            set_private_mode(&sidecar_path, 0o600)?;
-        }
-    }
-    Ok(())
 }

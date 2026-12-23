@@ -74,8 +74,8 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
             "invalid npm package specifier: {package}"
         )));
     }
-    let (name, version) = if spec.starts_with('@') {
-        match spec[1..].rfind('@') {
+    let (name, version) = if let Some(stripped) = spec.strip_prefix('@') {
+        match stripped.rfind('@') {
             Some(idx) => (&spec[..idx + 1], Some(&spec[idx + 2..])),
             None => (spec, None),
         }
@@ -90,8 +90,8 @@ fn validate_package(package: &str) -> Result<(&str, bool)> {
             "invalid npm package name in '{package}'"
         )));
     }
-    if name.starts_with('@') {
-        let Some((scope, pkg)) = name[1..].split_once('/') else {
+    if let Some(stripped) = name.strip_prefix('@') {
+        let Some((scope, pkg)) = stripped.split_once('/') else {
             return Err(NoniusError::Config(format!(
                 "invalid scoped npm package name in '{package}'"
             )));
@@ -170,7 +170,7 @@ fn sha256_hex(data: &[u8]) -> String {
         padded.push(0);
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in padded.chunks_exact(64) {
+    for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([

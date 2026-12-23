@@ -146,6 +146,25 @@ fn abi_supports_network(abi: ABI) -> bool {
     !AccessNet::from_all(abi).is_empty()
 }
 
+/// Return a human-readable summary of the highest supported Landlock ABI and
+/// whether network isolation is enforced by this kernel.
+pub fn capability_summary() -> String {
+    match negotiate_ruleset() {
+        Ok((abi, _)) if abi_supports_network(abi) => {
+            format!("Landlock ABI {abi:?} (filesystem + network isolation)")
+        }
+        Ok((abi, _)) => format!(
+            "Landlock ABI {abi:?} (filesystem isolation only; network access unrestricted on this kernel)"
+        ),
+        Err(error) => format!("Landlock unavailable: {error}"),
+    }
+}
+
+/// Whether the running kernel supports Landlock network restriction.
+pub fn network_restriction_supported() -> bool {
+    negotiate_ruleset().is_ok_and(|(abi, _)| abi_supports_network(abi))
+}
+
 fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
     let mut last_error = None;
     for abi in SUPPORTED_ABIS {
@@ -188,7 +207,7 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
     let (abi, mut ruleset) = negotiate_ruleset()?;
     if !abi_supports_network(abi) {
         eprintln!(
-            "warning: Landlock ABI {abi:?} lacks network isolation; network access is unrestricted"
+            "warning: Landlock ABI {abi:?} (filesystem isolation only; network access unrestricted on this kernel)"
         );
     }
 
@@ -392,5 +411,19 @@ mod tests {
         assert!(!abi_supports_network(ABI::V3));
         assert!(abi_supports_network(ABI::V4));
         assert!(abi_supports_network(ABI::V10));
+    }
+
+    #[test]
+    fn capability_summary_reports_accurate_network_status() {
+        let summary = capability_summary();
+        assert!(summary.contains("Landlock"));
+        if network_restriction_supported() {
+            assert!(summary.contains("filesystem + network isolation"));
+        } else {
+            assert!(
+                summary.contains("network access unrestricted")
+                    || summary.contains("Landlock unavailable")
+            );
+        }
     }
 }

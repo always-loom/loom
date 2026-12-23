@@ -49,19 +49,24 @@ impl Tool for WriteTool {
                     let metadata = file.metadata().map_err(|error| {
                         crate::io_error(NAME, "failed to inspect existing file", error)
                     })?;
-                    let preview = if metadata.is_file() && metadata.len() <= 1_000_000 {
+                    let (preview, digest) = if metadata.is_file() && metadata.len() <= 1_000_000 {
+                        // Single-handle read: compute digest from the exact raw bytes
+                        // used to build the preview (no reopen race, R3-02).
+                        use sha2::{Digest, Sha256};
                         let mut file = tokio::fs::File::from_std(file);
-                        let mut contents = String::new();
-                        file.read_to_string(&mut contents)
-                            .await
-                            .ok()
-                            .map(|_| contents)
+                        let mut raw = Vec::new();
+                        file.read_to_end(&mut raw).await.map_err(|error| {
+                            crate::io_error(NAME, "failed to read existing file", error)
+                        })?;
+                        let hash: [u8; 32] = Sha256::digest(&raw).into();
+                        let len = raw.len() as u64;
+                        let preview = String::from_utf8(raw).ok();
+                        (preview, (hash, len))
                     } else {
-                        None
+                        // Oversized/non-regular file: streaming fingerprint with no preview.
+                        let digest = crate::hash_resolved_file(context, &path, NAME).await?;
+                        (None, digest)
                     };
-                    // Fail-closed: always fingerprint existing files (including binary
-                    // and >1 MB files) so concurrent edits are never silently overwritten (R2-02).
-                    let digest = crate::hash_resolved_file(context, &path, NAME).await?;
                     (preview, Some(digest), true)
                 }
                 None => (Some(String::new()), None, false),

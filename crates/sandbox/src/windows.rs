@@ -1,4 +1,10 @@
 //! AppContainer process isolation and Windows path checks.
+//!
+//! Staging semantics (P-05): the Windows AppContainer worker copies the workspace
+//! into a private staging directory, executes the child there, and applies changes
+//! back on exit when `WorkspaceWrite` is active. Absolute paths embedded inside
+//! command arguments are NOT rewritten to the staging directory. Full runtime
+//! parity requires native Windows validation.
 use std::path::Path;
 
 #[cfg(windows)]
@@ -117,7 +123,10 @@ fn launch_worker(
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
     {
-        return Err("AppContainer needs a native executable; launch the runtime directly".into());
+        return Err(
+            "AppContainer needs a native executable (switch from .cmd/.bat wrappers like npx.cmd to node.exe <script.js>)"
+                .into(),
+        );
     }
 
     let scratch = tempfile::tempdir()?;
@@ -150,9 +159,20 @@ fn launch_worker(
 
     let mut command = sandbox.command(&executable);
     command.env_clear();
-    for (key, value) in
-        nonius_platform::process::safe_child_environment(Os::Windows, std::env::vars_os())
-    {
+    let extra_allowed: Vec<String> = std::env::var("NONIUS_SANDBOX_ALLOW_ENV")
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    for (key, value) in nonius_platform::process::safe_child_environment_with_extra(
+        Os::Windows,
+        std::env::vars_os(),
+        &extra_allowed,
+    ) {
         command.env(key, value);
     }
     // shortcut: sandboxrs-windows 0.1.1 returns SandboxCommand (not std::process::Command),
