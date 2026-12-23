@@ -15,11 +15,22 @@ const MINIMAL_READ_DIRS: &[&str] = &[
 
 const TOOLCHAIN_READ_DIRS: &[&str] = &["/opt/homebrew", "/usr/local"];
 
-const HOME_TOOLCHAIN_DIRS: &[&str] = &[".cargo", ".rustup", ".nvm", ".fnm", ".volta", ".asdf"];
+const HOME_TOOLCHAIN_DIRS: &[&str] = &[
+    ".cargo/bin",
+    ".cargo/registry",
+    ".cargo/git",
+    ".rustup",
+    ".nvm",
+    ".fnm",
+    ".volta",
+    ".asdf",
+];
 
 const MINIMAL_READ_FILES: &[&str] = &["/dev/null", "/dev/urandom", "/dev/zero"];
 
 const SENSITIVE_HOME_DIRS: &[&str] = &[".ssh", ".aws", ".nonius", ".gnupg", ".config/gcloud"];
+
+const SENSITIVE_HOME_FILES: &[&str] = &[".cargo/credentials", ".cargo/credentials.toml"];
 
 pub fn profile(workspace: &Path, policy: SandboxPolicy) -> Result<String> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -52,10 +63,15 @@ fn profile_with_home(
     let path = escape_profile_path(&resolved_workspace)?;
     profile.push_str(&format!("(allow file-read* (subpath \"{path}\"))\n"));
     if let Some(home) = home {
+        let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
         for dir in HOME_TOOLCHAIN_DIRS {
             let candidate = home.join(dir);
             if candidate.is_dir() {
                 let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                // Validate canonicalized path remains inside home (no symlink escape).
+                if !resolved.starts_with(&canonical_home) {
+                    continue;
+                }
                 let escaped = escape_profile_path(&resolved)?;
                 profile.push_str(&format!("(allow file-read* (subpath \"{escaped}\"))\n"));
             }
@@ -63,6 +79,10 @@ fn profile_with_home(
         for dir in SENSITIVE_HOME_DIRS {
             let denied = escape_profile_path(&home.join(dir))?;
             profile.push_str(&format!("(deny file-read* (subpath \"{denied}\"))\n"));
+        }
+        for file in SENSITIVE_HOME_FILES {
+            let denied = escape_profile_path(&home.join(file))?;
+            profile.push_str(&format!("(deny file-read* (literal \"{denied}\"))\n"));
         }
     }
     if policy == SandboxPolicy::WorkspaceWrite {
@@ -150,15 +170,25 @@ mod tests {
     fn profile_allows_existing_toolchain_roots_and_keeps_home_secrets_denied() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
-        let cargo_dir = home.join(".cargo");
-        std::fs::create_dir_all(&cargo_dir).unwrap();
+        let cargo_bin = home.join(".cargo").join("bin");
+        std::fs::create_dir_all(&cargo_bin).unwrap();
+        let creds = home.join(".cargo").join("credentials.toml");
+        std::fs::write(&creds, "token = \"secret\"").unwrap();
         let ws = home.join("ws");
         std::fs::create_dir_all(&ws).unwrap();
         let profile = profile_with_home(&ws, SandboxPolicy::ReadOnly, Some(home)).unwrap();
-        let resolved_cargo = std::fs::canonicalize(&cargo_dir).unwrap();
+        let resolved_cargo_bin = std::fs::canonicalize(&cargo_bin).unwrap();
         assert!(profile.contains(&format!(
             "(allow file-read* (subpath \"{}\"))",
-            resolved_cargo.display()
+            resolved_cargo_bin.display()
+        )));
+        assert!(!profile.contains(&format!(
+            "(allow file-read* (subpath \"{}/.cargo\"))",
+            home.display()
+        )));
+        assert!(profile.contains(&format!(
+            "(deny file-read* (literal \"{}/.cargo/credentials.toml\"))",
+            home.display()
         )));
         assert!(profile.contains(&format!(
             "(deny file-read* (subpath \"{}/.ssh\"))",

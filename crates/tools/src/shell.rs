@@ -364,6 +364,7 @@ mod tests {
         let token = CancellationToken::new();
         let context = crate::ToolContext::new(temp.path(), token.clone())
             .unwrap()
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
             .with_limits(1024, Duration::from_secs(5));
         approve_shell(&context, command);
 
@@ -386,6 +387,33 @@ mod tests {
         assert!(
             matches!(error, NoniusError::Cancelled),
             "expected Cancelled, got: {error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_preserves_partial_output_before_hang() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let command = "printf 'synthetic diagnostic\\n'; sleep 2";
+        let context = context(temp.path())
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
+            .with_limits(1024, Duration::from_millis(300));
+        approve_shell(&context, command);
+
+        let output = shell
+            .execute(json!({"command": command}), &context)
+            .await
+            .unwrap();
+        assert!(
+            output.text.contains("synthetic diagnostic"),
+            "missing partial output: {}",
+            output.text
+        );
+        assert!(
+            output.text.contains("stopped because it timed out"),
+            "missing timeout marker: {}",
+            output.text
         );
     }
 

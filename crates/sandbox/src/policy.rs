@@ -42,6 +42,17 @@ impl SandboxLaunch {
         program: impl AsRef<Path>,
         args: &[String],
     ) -> Result<Self> {
+        Self::prepare_with_allowed_env(os, policy, workspace, program, args, &[])
+    }
+
+    pub fn prepare_with_allowed_env(
+        os: Os,
+        policy: SandboxPolicy,
+        workspace: impl AsRef<Path>,
+        program: impl AsRef<Path>,
+        args: &[String],
+        allowed_env: &[String],
+    ) -> Result<Self> {
         let workspace = workspace.as_ref().to_path_buf();
         let program = program.as_ref();
         let (backend, program, args) = if policy == SandboxPolicy::Full {
@@ -63,8 +74,13 @@ impl SandboxLaunch {
                     (SandboxBackend::Seatbelt, program, args)
                 }
                 Os::Windows => {
-                    let (program, args) =
-                        crate::windows::sandbox_command(&workspace, policy, program, args)?;
+                    let (program, args) = crate::windows::sandbox_command_with_env(
+                        &workspace,
+                        policy,
+                        program,
+                        args,
+                        allowed_env,
+                    )?;
                     (SandboxBackend::AppContainer, program, args)
                 }
             }

@@ -147,22 +147,37 @@ fn abi_supports_network(abi: ABI) -> bool {
 }
 
 /// Return a human-readable summary of the highest supported Landlock ABI and
-/// whether network isolation is enforced by this kernel.
+/// whether Landlock TCP/network rules are enforced by this kernel.
+///
+/// Note: Landlock network rules restrict TCP bind/connect only; they are not
+/// full OS-level network namespace isolation.
 pub fn capability_summary() -> String {
     match negotiate_ruleset() {
         Ok((abi, _)) if abi_supports_network(abi) => {
-            format!("Landlock ABI {abi:?} (filesystem + network isolation)")
+            format!("Landlock ABI {abi:?} (filesystem + TCP/network rules)")
         }
         Ok((abi, _)) => format!(
-            "Landlock ABI {abi:?} (filesystem isolation only; network access unrestricted on this kernel)"
+            "Landlock ABI {abi:?} (filesystem isolation only; TCP/network rules unavailable on this kernel)"
         ),
         Err(error) => format!("Landlock unavailable: {error}"),
     }
 }
 
-/// Whether the running kernel supports Landlock network restriction.
+/// Whether the running kernel supports Landlock TCP/network rules.
 pub fn network_restriction_supported() -> bool {
     negotiate_ruleset().is_ok_and(|(abi, _)| abi_supports_network(abi))
+}
+
+fn check_network_downgrade(policy: SandboxPolicy, abi: ABI, allow_downgrade: bool) -> Result<()> {
+    if policy == SandboxPolicy::Full || abi_supports_network(abi) || allow_downgrade {
+        return Ok(());
+    }
+    Err(NoniusError::Tool {
+        name: "sandbox".into(),
+        message: format!(
+            "Landlock ABI {abi:?} lacks TCP/network rules; refusing silent downgrade under {policy:?} policy (set NONIUS_ALLOW_LANDLOCK_NO_NETWORK=1 to explicitly allow filesystem-only isolation)"
+        ),
+    })
 }
 
 fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
@@ -205,9 +220,11 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
     }
 
     let (abi, mut ruleset) = negotiate_ruleset()?;
+    let allow_downgrade = std::env::var("NONIUS_ALLOW_LANDLOCK_NO_NETWORK").as_deref() == Ok("1");
+    check_network_downgrade(policy, abi, allow_downgrade)?;
     if !abi_supports_network(abi) {
         eprintln!(
-            "warning: Landlock ABI {abi:?} (filesystem isolation only; network access unrestricted on this kernel)"
+            "warning: Landlock ABI {abi:?} (filesystem isolation only; TCP/network rules explicitly downgraded)"
         );
     }
 
@@ -418,12 +435,21 @@ mod tests {
         let summary = capability_summary();
         assert!(summary.contains("Landlock"));
         if network_restriction_supported() {
-            assert!(summary.contains("filesystem + network isolation"));
+            assert!(summary.contains("filesystem + TCP/network rules"));
         } else {
             assert!(
-                summary.contains("network access unrestricted")
+                summary.contains("TCP/network rules unavailable")
                     || summary.contains("Landlock unavailable")
             );
         }
+    }
+
+    #[test]
+    fn network_downgrade_fails_closed_unless_explicitly_approved() {
+        assert!(check_network_downgrade(SandboxPolicy::WorkspaceWrite, ABI::V1, false).is_err());
+        assert!(check_network_downgrade(SandboxPolicy::ReadOnly, ABI::V3, false).is_err());
+        assert!(check_network_downgrade(SandboxPolicy::WorkspaceWrite, ABI::V1, true).is_ok());
+        assert!(check_network_downgrade(SandboxPolicy::WorkspaceWrite, ABI::V4, false).is_ok());
+        assert!(check_network_downgrade(SandboxPolicy::Full, ABI::V1, false).is_ok());
     }
 }

@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
@@ -54,8 +55,10 @@ pub async fn run_process(
         .take()
         .ok_or_else(|| tool_error(tool, "command stderr is unavailable"))?;
     let deadline = tokio::time::Instant::now() + timeout;
-    let mut stdout_task = tokio::spawn(read_capped(stdout, output_limit));
-    let mut stderr_task = tokio::spawn(read_capped(stderr, output_limit));
+    let stdout_buf = Arc::new(Mutex::new(CapturedOutput::empty()));
+    let stderr_buf = Arc::new(Mutex::new(CapturedOutput::empty()));
+    let mut stdout_task = tokio::spawn(read_capped(stdout, output_limit, Arc::clone(&stdout_buf)));
+    let mut stderr_task = tokio::spawn(read_capped(stderr, output_limit, Arc::clone(&stderr_buf)));
 
     enum Completion {
         Exited(std::process::ExitStatus),
@@ -74,13 +77,13 @@ pub async fn run_process(
         }
     };
 
-    let (status, timed_out, stdout_captured, stderr_captured) = match completion {
+    let (status, timed_out) = match completion {
         Completion::Exited(status) => {
             // Leader exited, but background children may still hold stdout/stderr
             // open. Keep monitoring BOTH the shared deadline and cancellation
             // across the entire pipe drain (R3-01).
             enum DrainOutcome {
-                Done(io::Result<CapturedOutput>, io::Result<CapturedOutput>),
+                Done(io::Result<()>, io::Result<()>),
                 TimedOut,
                 Cancelled,
             }
@@ -103,24 +106,21 @@ pub async fn run_process(
             };
             match drain {
                 DrainOutcome::Done(out, err) => {
-                    let out = out.map_err(|error| {
+                    out.map_err(|error| {
                         tool_error(tool, format!("failed to read command output: {error}"))
                     })?;
-                    let err = err.map_err(|error| {
+                    err.map_err(|error| {
                         tool_error(tool, format!("failed to read command output: {error}"))
                     })?;
-                    (Some(status), false, out, err)
+                    (Some(status), false)
                 }
                 DrainOutcome::TimedOut => {
                     terminate_group_force(&mut child, tool).await;
                     stdout_task.abort();
                     stderr_task.abort();
-                    (
-                        Some(status),
-                        true,
-                        CapturedOutput::empty(),
-                        CapturedOutput::empty(),
-                    )
+                    let _ = tokio::time::timeout(Duration::from_millis(50), &mut stdout_task).await;
+                    let _ = tokio::time::timeout(Duration::from_millis(50), &mut stderr_task).await;
+                    (Some(status), true)
                 }
                 DrainOutcome::Cancelled => {
                     terminate_group_force(&mut child, tool).await;
@@ -135,7 +135,9 @@ pub async fn run_process(
             let _ = tokio::time::timeout(Duration::from_millis(200), child.wait()).await;
             stdout_task.abort();
             stderr_task.abort();
-            (None, true, CapturedOutput::empty(), CapturedOutput::empty())
+            let _ = tokio::time::timeout(Duration::from_millis(50), &mut stdout_task).await;
+            let _ = tokio::time::timeout(Duration::from_millis(50), &mut stderr_task).await;
+            (None, true)
         }
         Completion::Cancelled => {
             terminate_group_force(&mut child, tool).await;
@@ -145,6 +147,21 @@ pub async fn run_process(
             return Err(NoniusError::Cancelled);
         }
     };
+
+    let stdout_captured = stdout_buf
+        .lock()
+        .map(|g| CapturedOutput {
+            bytes: g.bytes.clone(),
+            truncated: g.truncated,
+        })
+        .unwrap_or_else(|_| CapturedOutput::empty());
+    let stderr_captured = stderr_buf
+        .lock()
+        .map(|g| CapturedOutput {
+            bytes: g.bytes.clone(),
+            truncated: g.truncated,
+        })
+        .unwrap_or_else(|_| CapturedOutput::empty());
 
     let mut text = String::new();
     if !stdout_captured.bytes.is_empty() {
@@ -177,10 +194,20 @@ pub async fn run_process(
     Ok(output)
 }
 
-/// Kill the entire process group unconditionally, even if the leader already
-/// exited, because background descendants may still hold inherited pipes open.
-async fn terminate_group_force(child: &mut command_group::AsyncGroupChild, _tool: &str) {
-    let _ = child.kill().await;
+/// Kill the entire process group unconditionally with a short bounded deadline,
+/// even if the leader already exited, because background descendants may still
+/// hold inherited pipes open (R4-05).
+async fn terminate_group_force(child: &mut command_group::AsyncGroupChild, tool: &str) {
+    match tokio::time::timeout(Duration::from_millis(500), child.kill()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidInput => {}
+        Ok(Err(error)) => {
+            eprintln!("warning: {tool}: failed to stop command process tree: {error}");
+        }
+        Err(_) => {
+            eprintln!("warning: {tool}: timed out stopping command process tree");
+        }
+    }
 }
 
 struct CapturedOutput {
@@ -197,25 +224,26 @@ impl CapturedOutput {
     }
 }
 
-async fn read_capped<R>(mut reader: R, max_bytes: usize) -> io::Result<CapturedOutput>
+async fn read_capped<R>(
+    mut reader: R,
+    max_bytes: usize,
+    shared: Arc<Mutex<CapturedOutput>>,
+) -> io::Result<()>
 where
     R: AsyncRead + Unpin,
 {
-    let mut output = Vec::new();
     let mut buffer = [0; 8192];
-    let mut truncated = false;
     loop {
         let count = reader.read(&mut buffer).await?;
         if count == 0 {
             break;
         }
-        let remaining = max_bytes.saturating_sub(output.len());
-        let take = remaining.min(count);
-        output.extend_from_slice(&buffer[..take]);
-        truncated |= take < count;
+        if let Ok(mut out) = shared.lock() {
+            let remaining = max_bytes.saturating_sub(out.bytes.len());
+            let take = remaining.min(count);
+            out.bytes.extend_from_slice(&buffer[..take]);
+            out.truncated |= take < count;
+        }
     }
-    Ok(CapturedOutput {
-        bytes: output,
-        truncated,
-    })
+    Ok(())
 }

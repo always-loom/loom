@@ -14,12 +14,14 @@ use sandboxrs_windows::{BackendKind, BackendPreference, Sandbox};
 use std::ffi::OsString;
 
 const WORKER: &str = "--nonius-windows-sandbox-worker";
+const ALLOW_ENV_PREFIX: &str = "--nonius-allow-env=";
 
-pub(crate) fn sandbox_command(
+pub(crate) fn sandbox_command_with_env(
     workspace: &Path,
     policy: crate::SandboxPolicy,
     program: &Path,
     args: &[String],
+    allowed_env: &[String],
 ) -> nonius_protocol::Result<(OsString, Vec<OsString>)> {
     let worker = std::env::current_exe().map_err(|error| {
         nonius_protocol::NoniusError::Internal(format!(
@@ -35,14 +37,41 @@ pub(crate) fn sandbox_command(
             ))
         }
     };
-    let mut wrapped = vec![
-        WORKER.into(),
-        mode.into(),
-        workspace.as_os_str().into(),
-        program.as_os_str().into(),
-    ];
+    let mut wrapped = vec![WORKER.into(), mode.into(), workspace.as_os_str().into()];
+    let clean_keys: Vec<&str> = allowed_env
+        .iter()
+        .map(String::as_str)
+        .filter(|key| !key.is_empty() && !key.contains(',') && !key.contains('='))
+        .collect();
+    if !clean_keys.is_empty() {
+        wrapped.push(format!("{ALLOW_ENV_PREFIX}{}", clean_keys.join(",")).into());
+    }
+    wrapped.push(program.as_os_str().into());
     wrapped.extend(args.iter().map(OsString::from));
     Ok((worker.into_os_string(), wrapped))
+}
+
+#[cfg(any(windows, test))]
+fn parse_worker_allow_env(next: Option<OsString>) -> (Vec<String>, Option<OsString>) {
+    match next {
+        Some(value) => {
+            if let Some(raw) = value
+                .to_str()
+                .and_then(|s| s.strip_prefix(ALLOW_ENV_PREFIX))
+            {
+                let keys = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                (keys, None)
+            } else {
+                (Vec::new(), Some(value))
+            }
+        }
+        None => (Vec::new(), None),
+    }
 }
 
 pub fn run_worker() -> Option<i32> {
@@ -101,7 +130,12 @@ fn launch_worker(
     if !workspace.is_dir() || !cwd.starts_with(&workspace) {
         return Err("AppContainer working directory is outside its workspace".into());
     }
-    let program = PathBuf::from(args.next().ok_or("missing command program")?);
+    let (extra_allowed, maybe_program) = parse_worker_allow_env(args.next());
+    let program = PathBuf::from(
+        maybe_program
+            .or_else(|| args.next())
+            .ok_or("missing command program")?,
+    );
     let executable = if program.is_absolute() {
         program
     } else {
@@ -159,15 +193,7 @@ fn launch_worker(
 
     let mut command = sandbox.command(&executable);
     command.env_clear();
-    let extra_allowed: Vec<String> = std::env::var("NONIUS_SANDBOX_ALLOW_ENV")
-        .map(|raw| {
-            raw.split(',')
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    // Use ONLY internal launch metadata keys (never user-mutable env vars, R4-01).
     for (key, value) in nonius_platform::process::safe_child_environment_with_extra(
         Os::Windows,
         std::env::vars_os(),
@@ -256,5 +282,25 @@ mod tests {
             Path::new(r"C:\Work\Project"),
             Path::new(r"C:\Work\Project\.\src\main.rs")
         ));
+    }
+
+    #[test]
+    fn worker_allow_env_comes_from_launch_metadata_only() {
+        let (_exe, args) = sandbox_command_with_env(
+            Path::new(r"C:\Work"),
+            crate::SandboxPolicy::ReadOnly,
+            Path::new(r"C:\node.exe"),
+            &["server.js".into()],
+            &["MCP_TEST_MARKER".into()],
+        )
+        .unwrap();
+        assert_eq!(args[3], "--nonius-allow-env=MCP_TEST_MARKER");
+        let (parsed, leftover) = parse_worker_allow_env(Some(args[3].clone()));
+        assert_eq!(parsed, vec!["MCP_TEST_MARKER"]);
+        assert!(leftover.is_none());
+
+        let (empty, prog) = parse_worker_allow_env(Some(OsString::from("node.exe")));
+        assert!(empty.is_empty());
+        assert_eq!(prog.as_deref(), Some(std::ffi::OsStr::new("node.exe")));
     }
 }

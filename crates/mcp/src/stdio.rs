@@ -261,21 +261,31 @@ pub(crate) async fn launch_process(
 ) -> Result<ChildProcess> {
     let command = resolve_command(config, workspace, os)?;
     let cwd = resolve_cwd(config, workspace, os)?;
-    let launch = SandboxLaunch::prepare(os, policy, workspace, &command, &config.args)?;
+    let filtered_env = filter_env(config.env.clone());
+    let allowed_keys: Vec<String> = filtered_env.keys().cloned().collect();
+    let launch = SandboxLaunch::prepare_with_allowed_env(
+        os,
+        policy,
+        workspace,
+        &command,
+        &config.args,
+        &allowed_keys,
+    )?;
     let program = launch.program().to_owned();
     let args = launch.args().to_vec();
-    let env = config.env.clone();
 
-    tokio::task::spawn_blocking(move || launch.run(move || spawn_group(program, args, cwd, env)))
-        .await
-        .map_err(|error| NoniusError::Internal(format!("MCP launcher thread failed: {error}")))?
+    tokio::task::spawn_blocking(move || {
+        launch.run(move || spawn_group(program, args, cwd, filtered_env))
+    })
+    .await
+    .map_err(|error| NoniusError::Internal(format!("MCP launcher thread failed: {error}")))?
 }
 
 fn spawn_group(
     program: OsString,
     args: Vec<OsString>,
     cwd: PathBuf,
-    env: BTreeMap<String, String>,
+    filtered_env: BTreeMap<String, String>,
 ) -> Result<ChildProcess> {
     let mut command = std::process::Command::new(program);
     command
@@ -286,7 +296,7 @@ fn spawn_group(
             Os::current().unwrap_or(Os::Linux),
             std::env::vars_os(),
         ))
-        .envs(filter_env(env))
+        .envs(filtered_env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -423,8 +433,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("nonius-mcp-test-{}-{id}", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("nonius-mcp-stdio-test-{}-{id}", std::process::id()));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -599,5 +609,32 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, NoniusError::Cancelled));
+    }
+
+    #[test]
+    fn windows_launch_metadata_forwards_only_filtered_mcp_env_keys() {
+        let mut env = BTreeMap::new();
+        env.insert("MCP_TEST_MARKER".into(), "ok".into());
+        env.insert("LD_PRELOAD".into(), "/evil.so".into());
+        let filtered = filter_env(env);
+        let allowed_keys: Vec<String> = filtered.keys().cloned().collect();
+        let launch = SandboxLaunch::prepare_with_allowed_env(
+            Os::Windows,
+            SandboxPolicy::ReadOnly,
+            Path::new(r"C:\Work"),
+            Path::new(r"C:\node.exe"),
+            &["server.js".into()],
+            &allowed_keys,
+        )
+        .unwrap();
+        let args: Vec<String> = launch
+            .args()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args
+            .iter()
+            .any(|a| a == "--nonius-allow-env=MCP_TEST_MARKER"));
+        assert!(!args.iter().any(|a| a.contains("LD_PRELOAD")));
     }
 }
