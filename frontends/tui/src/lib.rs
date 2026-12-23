@@ -75,7 +75,15 @@ enum FileSearchTaskResult {
 /// Run the interactive terminal interface on the active runtime.
 pub async fn run() -> Result<()> {
     let config_init_notice = nonius_core::ensure_default_global_config_with_notice();
-    let mut core = CoreBuilder::discover()?.build()?;
+    let mut core = match CoreBuilder::discover().and_then(|builder| builder.build()) {
+        Ok(core) => core,
+        Err(error) => {
+            if let Some(notice) = config_init_notice {
+                eprintln!("{notice}");
+            }
+            return Err(error);
+        }
+    };
     core.enable_local_path_trust();
     let mut session = core.new_session(None).await?;
     let mut events = session.handle().subscribe();

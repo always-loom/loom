@@ -106,7 +106,15 @@ impl ShadowRepo {
             .ok()
             .and_then(|rel| rel.components().next())
             .map(|c| c.as_os_str().to_os_string());
-        let output = self.output(true, &["ls-files", "--others", "-z"])?;
+        let output = self.output(
+            true,
+            &[
+                "ls-files",
+                "--others",
+                "--exclude-per-directory=.gitignore",
+                "-z",
+            ],
+        )?;
         let mut dirs_to_prune = Vec::new();
         for raw in output.split('\0') {
             if raw.is_empty() {

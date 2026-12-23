@@ -26,29 +26,17 @@ pub fn nonius_home(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
         .or_else(|| home_dir(os, env).map(|home| home.join(".nonius")))
 }
 
-/// Return the legacy `~/.nonius` directory for read-only migration fallback.
+/// Return the legacy `~/.loom` directory for manual migration notices only.
 pub fn legacy_nonius_home(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    home_dir(os, env).map(|home| home.join(".nonius"))
+    home_dir(os, env).map(|home| home.join(".loom"))
 }
 
 /// Return the data directory to read from.
 ///
-/// Honors `NONIUS_HOME` when set; otherwise uses `~/.nonius`, falling back to
-/// `~/.nonius` only when `~/.nonius` does not exist yet and `~/.nonius` does.
+/// Always uses `NONIUS_HOME` when set, otherwise `~/.nonius`.
+/// Legacy `~/.loom` is never read automatically; callers may emit a manual migration hint.
 pub fn nonius_home_read(os: Os, env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    if let Some(explicit) = env.get("NONIUS_HOME").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(explicit));
-    }
-    let home = home_dir(os, env)?;
-    let primary = home.join(".nonius");
-    if primary.exists() {
-        return Some(primary);
-    }
-    let legacy = home.join(".nonius");
-    if legacy.exists() {
-        return Some(legacy);
-    }
-    Some(primary)
+    nonius_home(os, env)
 }
 
 #[cfg(test)]
@@ -91,15 +79,16 @@ mod tests {
     }
 
     #[test]
-    fn nonius_home_read_falls_back_to_legacy_only_when_primary_missing() {
+    fn nonius_home_read_always_uses_primary_and_never_falls_back_to_legacy_loom() {
         let root = std::env::temp_dir().join(format!("nonius-dirs-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let legacy = root.join(".nonius");
+        let legacy = root.join(".loom");
         let primary = root.join(".nonius");
         fs::create_dir_all(&legacy).unwrap();
 
         let vars = env(&[("HOME", root.to_str().unwrap())]);
-        assert_eq!(nonius_home_read(Os::Linux, &vars), Some(legacy.clone()));
+        assert_eq!(legacy_nonius_home(Os::Linux, &vars), Some(legacy.clone()));
+        assert_eq!(nonius_home_read(Os::Linux, &vars), Some(primary.clone()));
         assert_eq!(nonius_home(Os::Linux, &vars), Some(primary.clone()));
 
         fs::create_dir_all(&primary).unwrap();

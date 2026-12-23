@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn selected_hunk_approval_succeeds_on_utf8_bom_file_and_preserves_bom() {
+    async fn selected_hunk_approval_succeeds_on_utf8_bom_file_and_strips_bom() {
         use nonius_permission::PermissionRequest;
         use nonius_protocol::op::Approval;
         use tokio_util::sync::CancellationToken;

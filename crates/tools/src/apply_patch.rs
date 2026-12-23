@@ -1,9 +1,10 @@
 //! Apply workspace text patches after validating all operations and before writing.
 
 use crate::{
-    ensure_not_cancelled, parse_arguments, read_text_file_with_raw, remove_resolved_file,
-    resolve_workspace_existing_path, resolve_write_path, tool_error, verify_preview_source_bytes,
-    write_file_atomically, Tool, ToolContext, ToolDefinition, ToolOutput,
+    ensure_not_cancelled, hash_resolved_file, parse_arguments, read_text_file_with_raw,
+    remove_resolved_file, resolve_workspace_existing_path, resolve_write_path, tool_error,
+    verify_file_digest, verify_preview_source_bytes, write_file_atomically, Tool, ToolContext,
+    ToolDefinition, ToolOutput,
 };
 use async_trait::async_trait;
 use nonius_protocol::{NoniusError, Result};
@@ -39,6 +40,7 @@ struct PreparedOperation {
     is_add: bool,
     before: Option<String>,
     before_raw: Option<Vec<u8>>,
+    before_digest: Option<([u8; 32], u64)>,
     contents: Option<String>,
 }
 
@@ -68,40 +70,44 @@ impl Tool for ApplyPatchTool {
 
         for operation in operations {
             ensure_not_cancelled(context)?;
-            let (raw_path, target, is_add, before, before_raw, contents) = match operation {
-                Operation::Add { path, contents } => {
-                    let target = resolve_write_path(context, &path, NAME).await?;
-                    if tokio::fs::try_exists(&target)
-                        .await
-                        .map_err(|error| crate::io_error(NAME, "failed to inspect target", error))?
-                    {
-                        return Err(tool_error(NAME, format!("file '{path}' already exists")));
+            let (raw_path, target, is_add, before, before_raw, before_digest, contents) =
+                match operation {
+                    Operation::Add { path, contents } => {
+                        let target = resolve_write_path(context, &path, NAME).await?;
+                        if tokio::fs::try_exists(&target).await.map_err(|error| {
+                            crate::io_error(NAME, "failed to inspect target", error)
+                        })? {
+                            return Err(tool_error(NAME, format!("file '{path}' already exists")));
+                        }
+                        (path, target, true, None, None, None, Some(contents))
                     }
-                    (path, target, true, None, None, Some(contents))
-                }
-                Operation::Delete { path } => {
-                    let target = resolve_workspace_existing_path(context, &path, NAME).await?;
-                    let source = read_text_file_with_raw(context, &target, NAME).await.ok();
-                    let (before, before_raw) = match source {
-                        Some(source) => (Some(source.text), Some(source.raw)),
-                        None => (None, None),
-                    };
-                    (path, target, false, before, before_raw, None)
-                }
-                Operation::Update { path, hunks } => {
-                    let target = resolve_workspace_existing_path(context, &path, NAME).await?;
-                    let source = read_text_file_with_raw(context, &target, NAME).await?;
-                    let updated = apply_hunks(&source.text, &hunks)?;
-                    (
-                        path,
-                        target,
-                        false,
-                        Some(source.text),
-                        Some(source.raw),
-                        Some(updated),
-                    )
-                }
-            };
+                    Operation::Delete { path } => {
+                        let target = resolve_workspace_existing_path(context, &path, NAME).await?;
+                        // Fail-closed: always fingerprint the existing target even if binary
+                        // or oversized so concurrent edits are never deleted (R2-02).
+                        let digest = hash_resolved_file(context, &target, NAME).await?;
+                        let source = read_text_file_with_raw(context, &target, NAME).await.ok();
+                        let (before, before_raw) = match source {
+                            Some(source) => (Some(source.text), Some(source.raw)),
+                            None => (None, None),
+                        };
+                        (path, target, false, before, before_raw, Some(digest), None)
+                    }
+                    Operation::Update { path, hunks } => {
+                        let target = resolve_workspace_existing_path(context, &path, NAME).await?;
+                        let source = read_text_file_with_raw(context, &target, NAME).await?;
+                        let updated = apply_hunks(&source.text, &hunks)?;
+                        (
+                            path,
+                            target,
+                            false,
+                            Some(source.text),
+                            Some(source.raw),
+                            None,
+                            Some(updated),
+                        )
+                    }
+                };
             if !seen.insert(target.clone()) {
                 return Err(tool_error(
                     NAME,
@@ -114,6 +120,7 @@ impl Tool for ApplyPatchTool {
                 is_add,
                 before,
                 before_raw,
+                before_digest,
                 contents,
             });
         }
@@ -144,6 +151,11 @@ impl Tool for ApplyPatchTool {
             }
             if let Some(raw) = operation.before_raw.as_deref() {
                 verify_preview_source_bytes(context, NAME, &operation.path, raw).await?;
+            } else {
+                let digest = operation
+                    .before_digest
+                    .ok_or_else(|| tool_error(NAME, "file changed during diff approval"))?;
+                verify_file_digest(context, &operation.path, NAME, digest).await?;
             }
         }
 
@@ -613,5 +625,45 @@ mod tests {
             .to_string()
             .contains("file changed during diff approval"));
         assert_eq!(fs::read_to_string(&d_target).unwrap(), "concurrent edit\n");
+    }
+
+    #[tokio::test]
+    async fn binary_delete_rejects_concurrent_mutation_and_preserves_bytes() {
+        use nonius_permission::PermissionRequest;
+        use nonius_protocol::op::Approval;
+        use tokio_util::sync::CancellationToken;
+
+        struct MutateBinaryBeforeAllow(PathBuf);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for MutateBinaryBeforeAllow {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                fs::write(&self.0, [0x80, 0x81, 0xFF, 0x02]).unwrap();
+                Ok(Approval::Allow)
+            }
+        }
+
+        let temp = TempDir::new();
+        let target = temp.path().join("blob.bin");
+        fs::write(&target, [0x80, 0x81, 0xFF, 0x01]).unwrap();
+        let ctx = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(MutateBinaryBeforeAllow(target.clone())));
+        let del_patch = "*** Begin Patch\n*** Delete File: blob.bin\n*** End Patch";
+        let err = ApplyPatchTool
+            .execute(json!({"patch": del_patch}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("file changed during diff approval"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), vec![0x80, 0x81, 0xFF, 0x02]);
     }
 }

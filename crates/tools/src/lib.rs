@@ -481,13 +481,49 @@ pub trait QuestionHandler: Send + Sync {
     ) -> Result<Option<String>>;
 }
 
-pub(crate) async fn verify_preview_source(
+pub(crate) async fn hash_resolved_file(
     context: &ToolContext,
-    tool: &str,
     path: &Path,
-    before: &str,
+    tool: &str,
+) -> Result<([u8; 32], u64)> {
+    use sha2::{Digest, Sha256};
+    ensure_not_cancelled(context)?;
+    let file = context.open_resolved_file(path, tool).await?;
+    let mut file = tokio::fs::File::from_std(file);
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        tokio::select! {
+            _ = context.cancellation.cancelled() => return Err(NoniusError::Cancelled),
+            read = file.read(&mut buf) => {
+                let n = read.map_err(|error| io_error(tool, "failed to read file", error))?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                total += n as u64;
+            }
+        }
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    Ok((digest, total))
+}
+
+pub(crate) async fn verify_file_digest(
+    context: &ToolContext,
+    path: &Path,
+    tool: &str,
+    expected: ([u8; 32], u64),
 ) -> Result<()> {
-    verify_preview_source_bytes(context, tool, path, before.as_bytes()).await
+    let changed = || tool_error(tool, "file changed during diff approval");
+    let current = hash_resolved_file(context, path, tool)
+        .await
+        .map_err(|_| changed())?;
+    if current != expected {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 pub(crate) async fn verify_preview_source_bytes(

@@ -109,7 +109,7 @@ pub fn ensure_default_global_config_with_notice() -> Option<String> {
     let legacy = legacy_loom_config_notice(&path, home.as_deref());
     let created = match nonius_config::ensure_default_global_config(&path) {
         Ok(true) => Some(format!(
-            "Created default config at {} — run /init or edit it to add a provider.",
+            "Created default config at {} — run `nonius setup` or edit it to add a provider.",
             path.display()
         )),
         Ok(false) => None,
@@ -140,7 +140,7 @@ pub fn validate_global_config_file(path: Option<&Path>) -> DoctorCheck {
             name: "config file".into(),
             status: CheckStatus::Warning,
             detail: format!(
-                "{} not found — run /init or edit it to add a provider",
+                "{} not found — run `nonius setup` or edit it to add a provider",
                 path.display()
             ),
         };
@@ -2440,7 +2440,7 @@ impl CoreBuilder {
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| "~/.nonius/config.toml".into());
             return Err(NoniusError::Config(format!(
-                "no provider/model configured; run /init (or `nonius`) or edit {config_path}"
+                "no provider/model configured; run `nonius setup` or edit {config_path}"
             )));
         }
         let router = ModelRouter::from_config(&self.config, self.provider_override.clone())?;
@@ -4187,7 +4187,7 @@ args = ["project"]
 
         let missing = validate_global_config_file(Some(&path));
         assert_eq!(missing.status, CheckStatus::Warning);
-        assert!(missing.detail.contains("/init"));
+        assert!(missing.detail.contains("nonius setup"));
 
         fs::write(&path, "version = 1\n").unwrap();
         let valid = validate_global_config_file(Some(&path));
@@ -4215,7 +4215,7 @@ args = ["project"]
             Ok(_) => panic!("expected unconfigured build to fail"),
             Err(error) => error.to_string(),
         };
-        assert!(error.contains("/init"), "{error}");
+        assert!(error.contains("nonius setup"), "{error}");
         assert!(
             error.contains(&config_path.display().to_string()),
             "{error}"

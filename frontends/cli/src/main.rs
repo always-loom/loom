@@ -366,7 +366,15 @@ async fn run() -> Result<ExitCode> {
         Some(Command::Completions { shell }) => {
             use clap::CommandFactory;
             let mut cmd = Cli::command();
-            clap_complete::generate(shell, &mut cmd, "nonius", &mut io::stdout());
+            let mut buf = Vec::new();
+            clap_complete::generate(shell, &mut cmd, "nonius", &mut buf);
+            if let Err(error) = io::stdout().write_all(&buf) {
+                if error.kind() != io::ErrorKind::BrokenPipe {
+                    return Err(NoniusError::Internal(format!(
+                        "failed to write completions: {error}"
+                    )));
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Doctor) => {

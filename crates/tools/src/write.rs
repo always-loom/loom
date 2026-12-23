@@ -43,27 +43,29 @@ impl Tool for WriteTool {
         let arguments: WriteArguments = parse_arguments(NAME, arguments)?;
         ensure_not_cancelled(context)?;
         let path = resolve_write_path(context, &arguments.path, NAME).await?;
-        let (before, existed) = match context.try_open_resolved_file(&path, NAME).await? {
-            Some(file) => {
-                let metadata = file.metadata().map_err(|error| {
-                    crate::io_error(NAME, "failed to inspect existing file", error)
-                })?;
-                if metadata.is_file() && metadata.len() <= 1_000_000 {
-                    let mut file = tokio::fs::File::from_std(file);
-                    let mut contents = String::new();
-                    (
+        let (before, before_digest, existed) =
+            match context.try_open_resolved_file(&path, NAME).await? {
+                Some(file) => {
+                    let metadata = file.metadata().map_err(|error| {
+                        crate::io_error(NAME, "failed to inspect existing file", error)
+                    })?;
+                    let preview = if metadata.is_file() && metadata.len() <= 1_000_000 {
+                        let mut file = tokio::fs::File::from_std(file);
+                        let mut contents = String::new();
                         file.read_to_string(&mut contents)
                             .await
                             .ok()
-                            .map(|_| contents),
-                        true,
-                    )
-                } else {
-                    (None, true)
+                            .map(|_| contents)
+                    } else {
+                        None
+                    };
+                    // Fail-closed: always fingerprint existing files (including binary
+                    // and >1 MB files) so concurrent edits are never silently overwritten (R2-02).
+                    let digest = crate::hash_resolved_file(context, &path, NAME).await?;
+                    (preview, Some(digest), true)
                 }
-            }
-            None => (Some(String::new()), false),
-        };
+                None => (Some(String::new()), None, false),
+            };
         let selected = context
             .authorize_file_write_preview(
                 NAME,
@@ -76,9 +78,9 @@ impl Tool for WriteTool {
             .await?;
         if selected.is_none() {
             if existed {
-                if let Some(before) = before.as_deref() {
-                    crate::verify_preview_source(context, NAME, &path, before).await?;
-                }
+                let digest = before_digest
+                    .ok_or_else(|| crate::tool_error(NAME, "file changed during diff approval"))?;
+                crate::verify_file_digest(context, &path, NAME, digest).await?;
             } else if context.try_open_resolved_file(&path, NAME).await?.is_some() {
                 return Err(crate::tool_error(NAME, "file changed during diff approval"));
             }
@@ -305,5 +307,44 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, NoniusError::Cancelled));
         assert!(!temp.path().join("cancelled.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn binary_write_rejects_concurrent_mutation_and_preserves_bytes() {
+        struct MutateBinaryBeforeAllow(std::path::PathBuf);
+
+        #[async_trait]
+        impl crate::ToolApprovalHandler for MutateBinaryBeforeAllow {
+            async fn request_approval(
+                &self,
+                _request: &PermissionRequest,
+                _reason: &str,
+                _diff: Option<&str>,
+            ) -> Result<Approval> {
+                fs::write(&self.0, [0xFF, 0xFE, 0x00, 0x42]).unwrap();
+                Ok(Approval::Allow)
+            }
+        }
+
+        let temp = TempDir::new();
+        let target = temp.path().join("blob.bin");
+        fs::write(&target, [0xFF, 0xFE, 0x00, 0x01]).unwrap();
+        let context = crate::ToolContext::new(temp.path(), CancellationToken::new())
+            .unwrap()
+            .with_approval_handler(std::sync::Arc::new(MutateBinaryBeforeAllow(target.clone())));
+
+        let err = WriteTool
+            .execute(
+                json!({"path": "blob.bin", "content": "replacement"}),
+                &context,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("file changed during diff approval"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), vec![0xFF, 0xFE, 0x00, 0x42]);
     }
 }

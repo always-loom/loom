@@ -162,4 +162,53 @@ mod tests {
             "DUMMY PEM\n"
         );
     }
+
+    #[test]
+    fn undo_preserves_gitignored_files_nested_ignores_and_respects_negation() {
+        let workspace = TestDir::new("gitignore");
+        let data_home = TestDir::new("gitignore-home");
+        fs::write(
+            workspace.0.join(".gitignore"),
+            "target/\n*.local\n!keep.local\n",
+        )
+        .unwrap();
+        fs::write(workspace.0.join("main.rs"), "fn main() {}\n").unwrap();
+        let target_dir = workspace.0.join("target");
+        fs::create_dir_all(&target_dir).unwrap();
+        fs::write(target_dir.join("out"), "build artifact").unwrap();
+        fs::write(workspace.0.join("notes.local"), "personal notes").unwrap();
+        fs::write(workspace.0.join(".env"), "SECRET=dummy").unwrap();
+        let sub = workspace.0.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join(".gitignore"), "*.cache\n").unwrap();
+        fs::write(sub.join("data.cache"), "cached").unwrap();
+
+        let store = CheckpointStore::open(&workspace.0, &data_home.0).unwrap();
+        store.snapshot("initial").unwrap();
+
+        // Untracked file matching negation pattern and ordinary untracked file.
+        fs::write(workspace.0.join("keep.local"), "should be cleaned").unwrap();
+        fs::write(workspace.0.join("scratch.txt"), "remove me").unwrap();
+
+        store.undo().unwrap();
+
+        assert_eq!(
+            fs::read_to_string(target_dir.join("out")).unwrap(),
+            "build artifact"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.0.join("notes.local")).unwrap(),
+            "personal notes"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.0.join(".env")).unwrap(),
+            "SECRET=dummy"
+        );
+        assert_eq!(
+            fs::read_to_string(sub.join("data.cache")).unwrap(),
+            "cached"
+        );
+        assert!(!workspace.0.join("keep.local").exists());
+        assert!(!workspace.0.join("scratch.txt").exists());
+    }
 }
