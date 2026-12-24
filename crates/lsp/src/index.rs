@@ -247,25 +247,27 @@ fn extract_fallback_entry(
     let mut imports = Vec::new();
     let mut identifiers = BTreeSet::new();
 
+    let mut in_block_comment = false;
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.starts_with("use ")
-            || trimmed.starts_with("import ")
-            || trimmed.starts_with("from ")
+        let code_only = strip_comments_and_strings(trimmed, &mut in_block_comment);
+        let code_trimmed = code_only.trim();
+        if code_trimmed.starts_with("use ")
+            || code_trimmed.starts_with("import ")
+            || code_trimmed.starts_with("from ")
         {
-            imports.push(trimmed.to_owned());
+            imports.push(code_trimmed.to_owned());
         }
-        let code_only = strip_comments_and_strings(trimmed);
-        if let Some((kind, name)) = parse_symbol_decl(trimmed) {
+        if let Some((kind, name)) = parse_symbol_decl(code_trimmed) {
             symbols.push(SymbolEntry {
                 name: name.to_owned(),
                 kind: kind.to_owned(),
                 path: path.to_owned(),
                 line: idx + 1,
-                signature: code_only.trim().chars().take(120).collect(),
+                signature: code_trimmed.chars().take(120).collect(),
             });
         }
-        for tok in code_only.split(|c: char| !c.is_alphanumeric() && c != '_') {
+        for tok in code_trimmed.split(|c: char| !c.is_alphanumeric() && c != '_') {
             if tok.len() >= 3
                 && tok
                     .chars()
@@ -287,14 +289,31 @@ fn extract_fallback_entry(
     }
 }
 
-/// Strip line comments (`//`, `#`) and double/single-quoted string literals so
-/// tokens inside strings or comments are never indexed as code identifiers.
-fn strip_comments_and_strings(line: &str) -> String {
+/// Strip line comments (`//`, `#`), multiline block comments (`/* ... */`),
+/// and double/single-quoted string literals so tokens inside strings or comments
+/// are never indexed as code identifiers or signatures.
+fn strip_comments_and_strings(line: &str, in_block_comment: &mut bool) -> String {
     let mut out = String::with_capacity(line.len());
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
     while i < chars.len() {
+        if *in_block_comment {
+            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                *in_block_comment = false;
+                i += 2;
+                out.push(' ');
+            } else {
+                i += 1;
+            }
+            continue;
+        }
         let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            *in_block_comment = true;
+            i += 2;
+            out.push(' ');
+            continue;
+        }
         if c == '/' && chars.get(i + 1) == Some(&'/') {
             break;
         }
@@ -471,6 +490,23 @@ mod tests {
         let json = fs::read_to_string(&cache).unwrap();
         assert!(!json.contains(fake_tok));
         assert!(!json.contains("comment_secret_xyz"));
+
+        // Multiline block comment secret must never enter cache JSON.
+        let block_file = dir.join("block.rs");
+        let block_secret = "BLOCK_COMMENT_SECRET_777";
+        fs::write(
+            &block_file,
+            format!(
+                "/*\n * {block_secret}\n * fn fake_in_comment() {{}}\n */\npub fn real_fn() {{}}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(index.refresh().unwrap(), 1);
+        index.save_cache(&cache).unwrap();
+        let json2 = fs::read_to_string(&cache).unwrap();
+        assert!(!json2.contains(block_secret));
+        assert!(!json2.contains("fake_in_comment"));
+        assert!(json2.contains("real_fn"));
 
         let _ = fs::remove_dir_all(&dir);
     }

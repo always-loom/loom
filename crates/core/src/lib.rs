@@ -2873,6 +2873,168 @@ pub fn open_default_session_store() -> Result<(PathBuf, nonius_session::SessionS
     Ok((home, store))
 }
 
+/// Execute a pre-authorized background job command strictly inside the existing
+/// OS sandbox (`WorkspaceWrite` + `NetworkPolicy::Deny`), with filtered child
+/// environment (`safe_child_environment`), timeout, bounded log output, secret
+/// redaction, and process cancellation callback.
+pub fn run_sandboxed_job_command(
+    workspace: &Path,
+    command: &str,
+    log_path: &Path,
+    timeout: std::time::Duration,
+    max_log_bytes: u64,
+    mut on_tick: impl FnMut() -> bool,
+) -> Result<Option<i64>> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let os = Os::current()
+        .ok_or_else(|| NoniusError::Internal("unsupported OS for background job".into()))?;
+    let canonical_ws = fs::canonicalize(workspace).map_err(|e| {
+        NoniusError::Config(format!(
+            "job workspace '{}' is unavailable: {e}",
+            workspace.display()
+        ))
+    })?;
+    let (shell_prog, shell_args): (String, Vec<String>) = if cfg!(windows) {
+        ("cmd".into(), vec!["/C".into(), command.to_owned()])
+    } else {
+        ("sh".into(), vec!["-c".into(), command.to_owned()])
+    };
+    let launch = nonius_sandbox::SandboxLaunch::prepare_with_network(
+        os,
+        SandboxPolicy::WorkspaceWrite,
+        &nonius_sandbox::NetworkPolicy::Deny,
+        &canonical_ws,
+        &shell_prog,
+        &shell_args,
+        &[],
+    )?;
+    let safe_env = nonius_platform::process::safe_child_environment(os, std::env::vars_os());
+    let scanner = SecretScanner::new()?;
+    let program = launch.program().to_owned();
+    let args = launch.args().to_vec();
+    let log_path_owned = log_path.to_path_buf();
+    let ws_for_child = canonical_ws.clone();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(Option<i64>, Vec<u8>, Vec<u8>)>>();
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let worker_handle = std::thread::spawn(move || {
+        let outcome = launch.run(move || {
+            let mut child = Command::new(&program)
+                .args(&args)
+                .current_dir(&ws_for_child)
+                .env_clear()
+                .envs(safe_env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| {
+                    NoniusError::Internal(format!("failed to spawn sandboxed job: {e}"))
+                })?;
+
+            let mut stdout_buf = Vec::new();
+            let mut stderr_buf = Vec::new();
+            let stdout_handle = child.stdout.take().map(|out| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = out.take(max_log_bytes).read_to_end(&mut buf);
+                    buf
+                })
+            });
+            let stderr_handle = child.stderr.take().map(|err| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = err.take(max_log_bytes).read_to_end(&mut buf);
+                    buf
+                })
+            });
+
+            let exit_code = loop {
+                if stop_rx.try_recv().is_ok() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break status.code().map(i64::from),
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                    Err(_) => break None,
+                }
+            };
+
+            if let Some(h) = stdout_handle {
+                if let Ok(b) = h.join() {
+                    stdout_buf = b;
+                }
+            }
+            if let Some(h) = stderr_handle {
+                if let Ok(b) = h.join() {
+                    stderr_buf = b;
+                }
+            }
+            Ok((exit_code, stdout_buf, stderr_buf))
+        });
+        let _ = tx.send(outcome);
+    });
+
+    let _ = &log_path_owned;
+    let deadline = std::time::Instant::now() + timeout;
+    let mut last_tick = std::time::Instant::now();
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(res) => {
+                let _ = worker_handle.join();
+                return res.map(|(exit_code, stdout_buf, stderr_buf)| {
+                    if !stdout_buf.is_empty() {
+                        let redacted = scanner.redact(&String::from_utf8_lossy(&stdout_buf));
+                        let _ =
+                            append_bounded_job_log(log_path, redacted.as_bytes(), max_log_bytes);
+                    }
+                    if !stderr_buf.is_empty() {
+                        let redacted = scanner.redact(&String::from_utf8_lossy(&stderr_buf));
+                        let _ =
+                            append_bounded_job_log(log_path, redacted.as_bytes(), max_log_bytes);
+                    }
+                    exit_code
+                });
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = worker_handle.join();
+                return Err(NoniusError::Internal(
+                    "sandboxed job thread ended unexpectedly".into(),
+                ));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = stop_tx.send(());
+                    let _ = worker_handle.join();
+                    let _ = append_bounded_job_log(
+                        log_path,
+                        b"[timeout] job stopped after exceeding timeout\n",
+                        max_log_bytes,
+                    );
+                    return Ok(None);
+                }
+                if last_tick.elapsed() >= std::time::Duration::from_secs(1) {
+                    last_tick = std::time::Instant::now();
+                    if !on_tick() {
+                        let _ = stop_tx.send(());
+                        let _ = worker_handle.join();
+                        let _ = append_bounded_job_log(
+                            log_path,
+                            b"[cancelled] job stopped because lease was lost or cancelled\n",
+                            max_log_bytes,
+                        );
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+}
+
 const TRUSTED_WORKSPACES_FILE: &str = "trusted_workspaces.json";
 
 /// Return whether `workspace` is recorded in `<data_home>/trusted_workspaces.json`.

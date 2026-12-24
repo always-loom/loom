@@ -3,7 +3,8 @@
 use clap::Subcommand;
 use nonius_core::{
     append_bounded_job_log, default_job_log_path, open_default_session_store, read_bounded_job_log,
-    CommandDecision, ExecPolicy, JobStatus, NewBackgroundJob, MAX_JOB_LOG_BYTES,
+    run_sandboxed_job_command, CommandDecision, ExecPolicy, JobStatus, NewBackgroundJob,
+    MAX_JOB_LOG_BYTES,
 };
 use nonius_protocol::{NoniusError, Result};
 use std::{path::Path, process::ExitCode, time::Duration};
@@ -40,6 +41,11 @@ pub enum JobsCommand {
         /// Poll interval in milliseconds when running continuously.
         #[arg(long, default_value_t = 500)]
         poll_ms: u64,
+        /// Explicitly allow executing ExecPolicy-allowed commands inside the OS sandbox
+        /// (`WorkspaceWrite` + `NetworkPolicy::Deny`, filtered env, timeout, bounded redacted logs).
+        /// Without this flag, all queued jobs pause in `awaiting_approval`.
+        #[arg(long)]
+        allow_sandboxed_exec: bool,
     },
 }
 
@@ -137,7 +143,11 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                 )))
             }
         }
-        JobsCommand::Worker { once, poll_ms } => {
+        JobsCommand::Worker {
+            once,
+            poll_ms,
+            allow_sandboxed_exec,
+        } => {
             let recovered = store
                 .recover_interrupted_jobs()
                 .map_err(|e| NoniusError::Internal(e.to_string()))?;
@@ -157,46 +167,43 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                     std::thread::sleep(Duration::from_millis(poll_ms.max(50)));
                     continue;
                 };
+                if !allow_sandboxed_exec {
+                    let msg = format!(
+                        "unattended worker paused '{}': pass --allow-sandboxed-exec to run allowlisted commands inside the OS sandbox",
+                        job.command_or_prompt
+                    );
+                    let _ = store
+                        .pause_job_for_approval_by_owner(&job.id, &worker_id, &msg)
+                        .map_err(|e| NoniusError::Internal(e.to_string()))?;
+                    println!(
+                        "Paused {} -> {}",
+                        job.id,
+                        JobStatus::AwaitingApproval.as_db()
+                    );
+                    continue;
+                }
                 match exec_policy.evaluate(&job.command_or_prompt) {
                     CommandDecision::Allow => {
                         let log_path = Path::new(&job.log_path);
-                        let cmd_result = if cfg!(windows) {
-                            std::process::Command::new("cmd")
-                                .args(["/C", &job.command_or_prompt])
-                                .current_dir(&job.workspace)
-                                .output()
-                        } else {
-                            std::process::Command::new("sh")
-                                .args(["-c", &job.command_or_prompt])
-                                .current_dir(&job.workspace)
-                                .output()
-                        };
-                        let (status, exit_code) = match cmd_result {
-                            Ok(output) => {
-                                if !output.stdout.is_empty() {
-                                    let _ = append_bounded_job_log(
-                                        log_path,
-                                        &output.stdout,
-                                        MAX_JOB_LOG_BYTES,
-                                    );
-                                }
-                                if !output.stderr.is_empty() {
-                                    let _ = append_bounded_job_log(
-                                        log_path,
-                                        &output.stderr,
-                                        MAX_JOB_LOG_BYTES,
-                                    );
-                                }
-                                let code = output.status.code().map(i64::from);
-                                let st = if output.status.success() {
-                                    JobStatus::Completed
-                                } else {
-                                    JobStatus::Failed
-                                };
-                                (st, code)
-                            }
+                        let job_id = job.id.clone();
+                        let wid = worker_id.clone();
+                        let run_result = run_sandboxed_job_command(
+                            Path::new(&job.workspace),
+                            &job.command_or_prompt,
+                            log_path,
+                            Duration::from_secs(60),
+                            MAX_JOB_LOG_BYTES,
+                            || {
+                                store
+                                    .heartbeat_job_lease(&job_id, &wid, 300)
+                                    .unwrap_or(false)
+                            },
+                        );
+                        let (status, exit_code) = match run_result {
+                            Ok(Some(0)) => (JobStatus::Completed, Some(0)),
+                            Ok(code) => (JobStatus::Failed, code),
                             Err(err) => {
-                                let line = format!("[spawn_error] {err}\n");
+                                let line = format!("[sandbox_error] {err}\n");
                                 let _ = append_bounded_job_log(
                                     log_path,
                                     line.as_bytes(),
@@ -218,8 +225,6 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                         }
                     }
                     CommandDecision::RequiresApproval(reason) | CommandDecision::Deny(reason) => {
-                        // Safety invariant: unattended background workers NEVER auto-approve
-                        // gated or denied commands; pause for explicit user review.
                         let msg = format!(
                             "unattended worker paused '{}': {reason}",
                             job.command_or_prompt

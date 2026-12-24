@@ -524,8 +524,15 @@ mod tests {
         }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let allowed_port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
         let accept_thread = std::thread::spawn(move || {
-            let _ = listener.accept();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                if listener.accept().is_ok() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         });
 
         let outside_file = outside.0.join("blocked.txt");
