@@ -6,6 +6,7 @@ mod config_cmd;
 mod doctor_cmd;
 mod doctor_diag;
 mod exec_watch;
+mod jobs_cmd;
 mod mcp_cmd;
 mod model_cmd;
 mod plugin_cmd;
@@ -160,6 +161,11 @@ enum Command {
     },
     /// Remove trust for the current workspace.
     Untrust,
+    /// Manage durable background jobs (list, enqueue, logs, cancel, resume).
+    Jobs {
+        #[command(subcommand)]
+        command: jobs_cmd::JobsCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -292,6 +298,10 @@ async fn run() -> Result<ExitCode> {
         Some(Command::Acp) => {
             nonius_core::serve_acp(CoreBuilder::discover()?.build()?).await?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Jobs { command }) => {
+            let root = current_dir()?;
+            jobs_cmd::run(command, &root)
         }
         Some(Command::Git { command }) => {
             use nonius_core::git;

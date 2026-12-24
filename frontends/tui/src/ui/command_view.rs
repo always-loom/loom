@@ -148,6 +148,18 @@ const HELP_SECTIONS: [HelpSection; 4] = [
                 description: "Run workspace diagnostics",
             },
             HelpEntry {
+                command: "/board",
+                description: "Open persistent Kanban task board (/tasks)",
+            },
+            HelpEntry {
+                command: "/tasks",
+                description: "Alias for /board",
+            },
+            HelpEntry {
+                command: "/jobs",
+                description: "List or manage durable background jobs",
+            },
+            HelpEntry {
                 command: "/tools",
                 description: "List available tools",
             },

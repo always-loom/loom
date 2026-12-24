@@ -2,7 +2,7 @@
 
 use nonius_platform::os::Os;
 use nonius_protocol::{op::Approval, NoniusError, Result};
-use nonius_sandbox::{CommandDecision, ExecPolicy, SandboxPolicy};
+use nonius_sandbox::{CommandDecision, ExecPolicy, NetworkPolicy, SandboxPolicy};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -65,6 +65,7 @@ pub enum PermissionOutcome {
 #[derive(Clone, Debug)]
 pub struct PermissionManager {
     policy: SandboxPolicy,
+    network_policy: NetworkPolicy,
     workspace: PathBuf,
     os: Os,
     exec_policy: ExecPolicy,
@@ -76,12 +77,55 @@ impl PermissionManager {
     pub fn new(policy: SandboxPolicy, workspace: impl Into<PathBuf>, os: Os) -> Self {
         Self {
             policy,
+            network_policy: NetworkPolicy::Deny,
             workspace: workspace.into(),
             os,
             exec_policy: ExecPolicy::default(),
             once: Arc::default(),
             session: Arc::default(),
         }
+    }
+
+    /// Set the explicit network policy without changing filesystem [`SandboxPolicy`].
+    pub fn with_network_policy(mut self, network_policy: NetworkPolicy) -> Self {
+        self.network_policy = network_policy;
+        self
+    }
+
+    pub fn network_policy(&self) -> &NetworkPolicy {
+        &self.network_policy
+    }
+
+    /// Evaluate a decoupled network request (e.g. `npm install` or `cargo fetch`).
+    ///
+    /// Granting network access here never escalates filesystem `SandboxPolicy` to `Full`.
+    pub fn check_network(
+        &self,
+        tool: &str,
+        resource: &str,
+        port: Option<u16>,
+    ) -> PermissionOutcome {
+        let request = PermissionRequest {
+            tool: tool.to_owned(),
+            action: PermissionAction::Network,
+            resource: resource.to_owned(),
+        };
+        match &self.network_policy {
+            NetworkPolicy::AllowSession => return PermissionOutcome::Allowed,
+            NetworkPolicy::AllowPorts(ports) => {
+                if let Some(p) = port {
+                    if ports.contains(&p) {
+                        return PermissionOutcome::Allowed;
+                    }
+                    return PermissionOutcome::RequiresApproval(format!(
+                        "network access to {resource}:{p} is outside allowed ports {ports:?} (filesystem policy remains {:?})",
+                        self.policy
+                    ));
+                }
+            }
+            NetworkPolicy::Deny | NetworkPolicy::AllowOnce => {}
+        }
+        self.check(&request)
     }
 
     pub fn policy(&self) -> SandboxPolicy {
@@ -676,5 +720,51 @@ mod tests {
             let _ = std::fs::remove_dir_all(&base);
             assert!(matches!(outcome, PermissionOutcome::Denied(_)));
         }
+    }
+
+    #[test]
+    fn decoupled_network_policy_never_escalates_filesystem_sandbox() {
+        let manager = PermissionManager::new(SandboxPolicy::WorkspaceWrite, "/ws", Os::Linux);
+        assert_eq!(manager.network_policy(), &NetworkPolicy::Deny);
+        assert!(matches!(
+            manager.check_network("shell", "registry.npmjs.org", Some(443)),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        assert_eq!(manager.policy(), SandboxPolicy::WorkspaceWrite);
+
+        let port_mgr = PermissionManager::new(SandboxPolicy::WorkspaceWrite, "/ws", Os::Linux)
+            .with_network_policy(NetworkPolicy::AllowPorts(vec![443]));
+        assert_eq!(
+            port_mgr.check_network("shell", "crates.io", Some(443)),
+            PermissionOutcome::Allowed
+        );
+        assert!(matches!(
+            port_mgr.check_network("shell", "example.com", Some(22)),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        assert_eq!(port_mgr.policy(), SandboxPolicy::WorkspaceWrite);
+
+        let req = PermissionRequest {
+            tool: "shell".into(),
+            action: PermissionAction::Network,
+            resource: "registry.npmjs.org".into(),
+        };
+        assert_eq!(
+            manager.resolve(&req, Approval::Allow),
+            PermissionOutcome::Allowed
+        );
+        assert_eq!(
+            manager.check_network("shell", "registry.npmjs.org", Some(443)),
+            PermissionOutcome::Allowed
+        );
+        // Single-use grant consumed; next call requires approval again.
+        assert!(matches!(
+            manager.check_network("shell", "registry.npmjs.org", Some(443)),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        assert_eq!(
+            manager.resolve(&req, Approval::Deny),
+            PermissionOutcome::Denied("approval denied".into())
+        );
     }
 }

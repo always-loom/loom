@@ -89,6 +89,46 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'
               CHECK (mode IN ('build', 'plan', 'plan-only'));",
     },
+    Migration {
+        version: 6,
+        name: "tasks_board",
+        sql: "
+        CREATE TABLE tasks (
+            id TEXT PRIMARY KEY,
+            workspace TEXT NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'backlog'
+                CHECK (status IN ('backlog', 'in_progress', 'review', 'done')),
+            assigned_agent TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            parent_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+            metadata TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX idx_tasks_workspace_status ON tasks(workspace, status, updated_at DESC);
+        ",
+    },
+    Migration {
+        version: 7,
+        name: "background_jobs",
+        sql: "
+        CREATE TABLE background_jobs (
+            id TEXT PRIMARY KEY,
+            workspace TEXT NOT NULL,
+            command_or_prompt TEXT NOT NULL,
+            schedule TEXT,
+            status TEXT NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued', 'running', 'awaiting_approval', 'paused', 'completed', 'failed', 'cancelled')),
+            log_path TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            exit_code INTEGER
+        );
+        CREATE INDEX idx_background_jobs_workspace_status
+            ON background_jobs(workspace, status, updated_at DESC);
+        ",
+    },
 ];
 
 #[derive(Debug)]

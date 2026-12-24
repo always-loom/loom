@@ -1,5 +1,6 @@
 //! Reusable TUI layout and chrome widgets.
 
+pub mod board_view;
 pub mod choice_picker;
 pub mod command_view;
 pub mod compat;

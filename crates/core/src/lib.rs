@@ -36,6 +36,10 @@ use nonius_runtime::{spawn_session, CancellationToken, SessionHandle};
 pub use nonius_sandbox::windows::run_worker as run_sandbox_worker;
 use nonius_sandbox::SandboxPolicy;
 use nonius_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
+pub use nonius_session::{
+    append_bounded_job_log, default_job_log_path, BackgroundJob, JobStatus, NewBackgroundJob,
+    NewTask, Task, TaskStatus, MAX_JOB_LOG_BYTES,
+};
 use nonius_session::{NewSession, SessionError, SessionStore};
 use nonius_skills::{SkillIndex, SkillRoot};
 use nonius_tools::{
@@ -971,6 +975,135 @@ impl Core {
             .set_session_mode(&session.session_id, &cwd, db_mode)
             .map_err(session_error)?;
         Ok(())
+    }
+
+    /// List persistent Kanban tasks for the current workspace.
+    pub fn list_board_tasks(&self) -> Result<Vec<Task>> {
+        let workspace = self.workspace_root.to_string_lossy();
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.list_tasks(&workspace).map_err(session_error)
+    }
+
+    /// Create a persistent Kanban task for the current workspace.
+    pub fn create_board_task(&self, id: &str, title: &str, description: &str) -> Result<Task> {
+        let workspace = self.workspace_root.to_string_lossy().into_owned();
+        let mut input = NewTask::new(id, workspace, title);
+        input.description = description.to_owned();
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.create_task(input).map_err(session_error)
+    }
+
+    /// Update a task's title and description.
+    pub fn update_board_task(&self, id: &str, title: &str, description: &str) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store
+            .update_task(id, title, description)
+            .map_err(session_error)
+    }
+
+    /// Move a task to another Kanban column/status.
+    pub fn transition_board_task(&self, id: &str, status: TaskStatus) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.transition_task(id, status).map_err(session_error)
+    }
+
+    /// Assign or clear a subagent label for a task.
+    pub fn assign_board_task_agent(&self, id: &str, agent: Option<&str>) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.assign_task_agent(id, agent).map_err(session_error)
+    }
+
+    /// Delete a task from the persistent Kanban board.
+    pub fn delete_board_task(&self, id: &str) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.delete_task(id).map_err(session_error)
+    }
+
+    /// Enqueue a durable background job stored in SQLite with a bounded log under `$NONIUS_HOME/jobs/`.
+    pub fn enqueue_background_job(
+        &self,
+        id: &str,
+        command_or_prompt: &str,
+        schedule: Option<String>,
+    ) -> Result<BackgroundJob> {
+        let environment = std::env::vars().collect::<Environment>();
+        let home = Os::current()
+            .and_then(|os| nonius_home(os, &environment))
+            .ok_or_else(|| NoniusError::Config("failed to resolve NONIUS_HOME".into()))?;
+        let log_path = default_job_log_path(&home, id)
+            .to_string_lossy()
+            .into_owned();
+        let workspace = self.workspace_root.to_string_lossy().into_owned();
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store
+            .enqueue_job(NewBackgroundJob {
+                id: id.to_owned(),
+                workspace,
+                command_or_prompt: command_or_prompt.to_owned(),
+                schedule,
+                log_path,
+            })
+            .map_err(session_error)
+    }
+
+    /// List durable background jobs for the current workspace.
+    pub fn list_background_jobs(&self) -> Result<Vec<BackgroundJob>> {
+        let workspace = self.workspace_root.to_string_lossy();
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.list_jobs(Some(&workspace)).map_err(session_error)
+    }
+
+    /// Cancel a background job by id.
+    pub fn cancel_background_job(&self, id: &str) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.cancel_job(id).map_err(session_error)
+    }
+
+    /// Resume a paused, awaiting-approval, failed, or cancelled background job.
+    pub fn resume_background_job(&self, id: &str) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store.resume_job(id).map_err(session_error)
+    }
+
+    /// Pause a background job awaiting explicit approval (never auto-approve).
+    pub fn pause_background_job_for_approval(&self, id: &str, reason: &str) -> Result<bool> {
+        let store = self
+            .store
+            .lock()
+            .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
+        store
+            .pause_job_for_approval(id, reason)
+            .map_err(session_error)
     }
 
     /// Create a new session and store its metadata before accepting input.
@@ -2665,6 +2798,18 @@ impl OutboundRequestGuard for SecretRequestGuard {
         }
         Ok(request)
     }
+}
+
+/// Open the durable SQLite store under `$NONIUS_HOME/sessions.sqlite3` without
+/// requiring an active LLM provider. Used by offline CLI subcommands such as
+/// `nonius jobs`.
+pub fn open_default_session_store() -> Result<(PathBuf, nonius_session::SessionStore)> {
+    let environment = std::env::vars().collect::<Environment>();
+    let home = Os::current()
+        .and_then(|os| nonius_home(os, &environment))
+        .ok_or_else(|| NoniusError::Config("failed to resolve NONIUS_HOME".into()))?;
+    let store = SessionStore::open(home.join("sessions.sqlite3")).map_err(session_error)?;
+    Ok((home, store))
 }
 
 const TRUSTED_WORKSPACES_FILE: &str = "trusted_workspaces.json";

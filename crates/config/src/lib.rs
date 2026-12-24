@@ -37,6 +37,7 @@ pub fn ensure_default_global_config(path: &Path) -> std::io::Result<bool> {
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
+            #[cfg(unix)]
             let created_parent = !parent.exists();
             fs::create_dir_all(parent)?;
             #[cfg(unix)]

@@ -286,6 +286,142 @@ pub fn render_inline_diff(state: &InlineDiffState, theme: &Theme) -> Vec<Line<'s
     out
 }
 
+/// An inline review comment attached to a specific file, hunk, and optional line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineComment {
+    pub file: String,
+    pub hunk_index: usize,
+    pub line: Option<usize>,
+    pub body: String,
+}
+
+/// Multi-file interactive code review state built on [`InlineDiffState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeReviewState {
+    pub files: Vec<(String, InlineDiffState)>,
+    pub active_file: usize,
+    pub comments: Vec<InlineComment>,
+}
+
+impl CodeReviewState {
+    /// Parses a single- or multi-file unified diff into per-file review states.
+    pub fn parse_multi_file(diff: &str) -> Self {
+        let mut sections: Vec<(String, String)> = Vec::new();
+        let mut current_name = String::from("patch");
+        let mut current_buf = String::new();
+
+        for line in diff.lines() {
+            let is_git_header = line.starts_with("diff --git ");
+            let is_file_start =
+                line.starts_with("--- ") && !current_buf.is_empty() && current_buf.contains("@@");
+            if (is_git_header || is_file_start) && !current_buf.is_empty() {
+                sections.push((current_name.clone(), std::mem::take(&mut current_buf)));
+            }
+            if is_git_header {
+                if let Some(b_path) = line.split_whitespace().nth(3) {
+                    current_name = b_path.strip_prefix("b/").unwrap_or(b_path).to_owned();
+                }
+            } else if let Some(path) = line.strip_prefix("+++ ") {
+                let clean = path.trim();
+                let clean = clean.strip_prefix("b/").unwrap_or(clean);
+                if clean != "/dev/null" && !clean.is_empty() {
+                    current_name = clean.to_owned();
+                }
+            }
+            current_buf.push_str(line);
+            current_buf.push('\n');
+        }
+        if !current_buf.trim().is_empty() {
+            sections.push((current_name, current_buf));
+        }
+
+        let files = sections
+            .into_iter()
+            .map(|(name, body)| (name, InlineDiffState::parse(&body)))
+            .collect();
+
+        Self {
+            files,
+            active_file: 0,
+            comments: Vec::new(),
+        }
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn next_file(&mut self) {
+        if self.active_file + 1 < self.files.len() {
+            self.active_file += 1;
+        }
+    }
+
+    pub fn prev_file(&mut self) {
+        self.active_file = self.active_file.saturating_sub(1);
+    }
+
+    pub fn active_file_name(&self) -> Option<&str> {
+        self.files.get(self.active_file).map(|(n, _)| n.as_str())
+    }
+
+    pub fn active_diff_mut(&mut self) -> Option<&mut InlineDiffState> {
+        self.files.get_mut(self.active_file).map(|(_, d)| d)
+    }
+
+    /// Attach an inline comment to the active file's hunk (and optional line number).
+    pub fn add_comment(&mut self, hunk_index: usize, line: Option<usize>, body: impl Into<String>) {
+        let body = body.into();
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some((file, _)) = self.files.get(self.active_file) else {
+            return;
+        };
+        self.comments.push(InlineComment {
+            file: file.clone(),
+            hunk_index,
+            line,
+            body: trimmed.to_owned(),
+        });
+    }
+
+    pub fn comments_for_active_file(&self) -> Vec<&InlineComment> {
+        let Some(name) = self.active_file_name() else {
+            return Vec::new();
+        };
+        self.comments.iter().filter(|c| c.file == name).collect()
+    }
+
+    /// Build a targeted follow-up prompt containing all inline comments and rejected hunks.
+    pub fn build_fix_request(&self) -> Option<String> {
+        let mut lines = Vec::new();
+        for (file, diff) in &self.files {
+            for (idx, hunk) in diff.hunks.iter().enumerate() {
+                if hunk.approved == Some(false) {
+                    lines.push(format!("- {file} hunk #{idx} ({}): REJECTED", hunk.header));
+                }
+            }
+        }
+        for c in &self.comments {
+            let loc = match c.line {
+                Some(line) => format!("{}:{} (hunk #{})", c.file, line, c.hunk_index),
+                None => format!("{} (hunk #{})", c.file, c.hunk_index),
+            };
+            lines.push(format!("- {loc}: {}", c.body));
+        }
+        if lines.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "Please revise the proposed changes to address these review notes:\n{}",
+                lines.join("\n")
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +594,46 @@ mod tests {
         assert!(pending_lines
             .iter()
             .any(|l| l.spans.iter().any(|s| s.content == "[·]")));
+    }
+
+    #[test]
+    fn code_review_supports_multi_file_comments_and_fix_request() {
+        let multi = "\
+diff --git a/src/a.rs b/src/a.rs
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -1,2 +1,2 @@
+-let a = 1;
++let a = 2;
+diff --git a/src/b.rs b/src/b.rs
+--- a/src/b.rs
++++ b/src/b.rs
+@@ -5,2 +5,2 @@
+-let b = 3;
++let b = 4;
+";
+        let mut review = CodeReviewState::parse_multi_file(multi);
+        assert_eq!(review.file_count(), 2);
+        assert_eq!(review.active_file_name(), Some("src/a.rs"));
+        assert!(review.build_fix_request().is_none());
+
+        review.active_diff_mut().unwrap().hunks[0].approved = Some(true);
+        review.add_comment(0, Some(1), "Use a named constant");
+        assert_eq!(review.comments_for_active_file().len(), 1);
+
+        review.next_file();
+        assert_eq!(review.active_file_name(), Some("src/b.rs"));
+        review.active_diff_mut().unwrap().hunks[0].approved = Some(false);
+        review.add_comment(0, None, "Keep original value");
+
+        let prompt = review.build_fix_request().unwrap();
+        assert!(prompt.contains("src/a.rs:1"));
+        assert!(prompt.contains("Use a named constant"));
+        assert!(prompt.contains("src/b.rs hunk #0"));
+        assert!(prompt.contains("REJECTED"));
+        assert!(prompt.contains("Keep original value"));
+
+        review.prev_file();
+        assert_eq!(review.active_file_name(), Some("src/a.rs"));
     }
 }

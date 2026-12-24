@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-acp"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -2704,7 +2704,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-agent"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-attachments"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "calamine",
  "csv",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-auth"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "keyring",
  "nonius-config",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-checkpoint"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "fs4",
  "ignore",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-cli"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-clipboard"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -2813,14 +2813,14 @@ dependencies = [
 
 [[package]]
 name = "nonius-commands"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "thiserror 2.0.23",
 ]
 
 [[package]]
 name = "nonius-config"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "dotenvy",
  "http",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-core"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "crossterm",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-custom_tools"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "nonius-permission",
@@ -2894,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-exec"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -2909,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-gateway"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-core",
  "nonius-protocol",
@@ -2923,7 +2923,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-git"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-protocol",
  "tokio",
@@ -2931,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-hooks"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "command-group",
  "nonius-config",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-installer"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "flate2",
  "nonius-marketplace",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-logging"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-protocol",
  "nonius-security",
@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-lsp"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "command-group",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-marketplace"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-protocol",
  "serde",
@@ -3001,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-mcp"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "command-group",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-memory"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "nonius-permission",
@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-models"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-config",
  "nonius-protocol",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-permission"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-config",
  "nonius-platform",
@@ -3064,11 +3064,11 @@ dependencies = [
 
 [[package]]
 name = "nonius-platform"
-version = "0.7.1"
+version = "0.8.0"
 
 [[package]]
 name = "nonius-plugin"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-commands",
  "nonius-config",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-prompt"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-models",
  "nonius-protocol",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-protocol"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-provider"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-runtime"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "nonius-protocol",
@@ -3129,7 +3129,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-sandbox"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "landlock",
  "nonius-config",
@@ -3142,7 +3142,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-security"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "fs4",
  "nonius-config",
@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-server"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -3175,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-session"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "nonius-models",
  "nonius-protocol",
@@ -3188,14 +3188,14 @@ dependencies = [
 
 [[package]]
 name = "nonius-skills"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "thiserror 2.0.23",
 ]
 
 [[package]]
 name = "nonius-tools"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "cap-std",
@@ -3228,7 +3228,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-tui"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "crossterm",
  "futures-util",
@@ -3243,7 +3243,7 @@ dependencies = [
 
 [[package]]
 name = "nonius-workspace"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "ignore",
  "nonius-platform",
