@@ -218,6 +218,7 @@ pub struct Core {
     doctor_report: Vec<DoctorCheck>,
     checkpoint: Option<Arc<CheckpointStore>>,
     checkpoint_error: Option<String>,
+    provider_configured: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -964,6 +965,20 @@ impl Core {
             .map_err(|error| {
                 NoniusError::Internal(format!("workspace file search thread failed: {error}"))
             })?
+    }
+
+    /// Return whether an active LLM provider/model is configured.
+    pub fn has_configured_provider(&self) -> bool {
+        self.provider_configured
+    }
+
+    /// Return the global config path displayed in onboarding/setup hints.
+    pub fn global_config_display_path(&self) -> String {
+        self.config_paths
+            .global_config
+            .as_deref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "~/.nonius/config.toml".into())
     }
 
     /// Update the runtime agent mode for `session` and persist it in the session store.
@@ -1995,6 +2010,7 @@ pub struct CoreBuilder {
     plugins: Vec<nonius_plugin::Plugin>,
     environment: Environment,
     key_store: Arc<dyn KeyStore>,
+    allow_unconfigured_provider: bool,
 }
 
 impl CoreBuilder {
@@ -2102,6 +2118,7 @@ impl CoreBuilder {
             plugins,
             environment,
             key_store: Arc::new(KeyringStore),
+            allow_unconfigured_provider: false,
         })
     }
 
@@ -2121,6 +2138,7 @@ impl CoreBuilder {
             plugins: Vec::new(),
             environment: std::env::vars().collect(),
             key_store: Arc::new(KeyringStore),
+            allow_unconfigured_provider: false,
         }
     }
 
@@ -2166,6 +2184,13 @@ impl CoreBuilder {
     /// Override the user data directory, mainly for tests and isolated installs.
     pub fn with_data_home(mut self, data_home: Option<PathBuf>) -> Self {
         self.data_home = data_home;
+        self
+    }
+
+    /// Allow building [`Core`] with no active model/provider so interactive TUI
+    /// can open and display a dismissible onboarding popup instead of exiting.
+    pub fn allow_unconfigured_provider(mut self) -> Self {
+        self.allow_unconfigured_provider = true;
         self
     }
 
@@ -2640,18 +2665,37 @@ impl CoreBuilder {
             None => (None, None),
         };
 
-        if self.config.active_model.is_none() && self.provider_override.is_none() {
-            let config_path = self
-                .config_paths
-                .global_config
-                .as_deref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "~/.nonius/config.toml".into());
+        let config_path = self
+            .config_paths
+            .global_config
+            .as_deref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "~/.nonius/config.toml".into());
+        let provider_configured =
+            self.config.active_model.is_some() || self.provider_override.is_some();
+        if !provider_configured && !self.allow_unconfigured_provider {
             return Err(NoniusError::Config(format!(
                 "no provider/model configured; run `nonius setup` or edit {config_path}"
             )));
         }
-        let router = ModelRouter::from_config(&self.config, self.provider_override.clone())?;
+        let router = if provider_configured {
+            ModelRouter::from_config(&self.config, self.provider_override.clone())?
+        } else {
+            let mut router_config = self.config.clone();
+            router_config.active_provider = Some("unconfigured".into());
+            router_config.active_model = Some("unconfigured".into());
+            let model_cfg = nonius_config::ModelConfig {
+                provider: "unconfigured".into(),
+                ..Default::default()
+            };
+            router_config
+                .models
+                .insert("unconfigured".into(), model_cfg);
+            let placeholder: Arc<dyn LlmProvider> = Arc::new(UnconfiguredProvider {
+                config_path: config_path.clone(),
+            });
+            ModelRouter::from_config(&router_config, Some(placeholder))?
+        };
         let budget = self
             .config
             .security
@@ -2796,6 +2840,7 @@ impl CoreBuilder {
             doctor_report,
             checkpoint,
             checkpoint_error,
+            provider_configured,
         })
     }
 }
@@ -3032,6 +3077,34 @@ pub fn run_sandboxed_job_command(
                 }
             }
         }
+    }
+}
+
+/// Placeholder provider used only when the interactive TUI opens with no
+/// active provider/model configured. Never contacts Ollama or any remote host.
+struct UnconfiguredProvider {
+    config_path: String,
+}
+
+#[async_trait]
+impl LlmProvider for UnconfiguredProvider {
+    fn name(&self) -> &str {
+        "unconfigured"
+    }
+
+    fn capabilities(&self) -> nonius_provider::ProviderCapabilities {
+        nonius_provider::ProviderCapabilities::default()
+    }
+
+    async fn stream(
+        &self,
+        _request: ChatRequest,
+        _cancel: CancellationToken,
+    ) -> Result<nonius_provider::ProviderStream> {
+        Err(NoniusError::Config(format!(
+            "no provider/model configured; run `nonius provider add`, type `/init`, or edit {}",
+            self.config_path
+        )))
     }
 }
 

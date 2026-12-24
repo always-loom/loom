@@ -75,7 +75,9 @@ enum FileSearchTaskResult {
 /// Run the interactive terminal interface on the active runtime.
 pub async fn run() -> Result<()> {
     let config_init_notice = nonius_core::ensure_default_global_config_with_notice();
-    let mut core = match CoreBuilder::discover().and_then(|builder| builder.build()) {
+    let mut core = match CoreBuilder::discover()
+        .and_then(|builder| builder.allow_unconfigured_provider().build())
+    {
         Ok(core) => core,
         Err(error) => {
             if let Some(notice) = config_init_notice {
@@ -92,6 +94,9 @@ pub async fn run() -> Result<()> {
     let mut app = App::with_config(core.tui_config());
     if let Some(notice) = config_init_notice {
         app.push_notice(notice);
+    }
+    if !core.has_configured_provider() {
+        app.show_no_provider_popup(core.global_config_display_path());
     }
     if let Some(data_home) = core.data_home() {
         let mut keybindings_path = data_home.join("keybindings.toml");

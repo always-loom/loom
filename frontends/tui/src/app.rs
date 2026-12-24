@@ -337,6 +337,7 @@ pub struct App {
     board_view: Option<BoardView>,
     code_review: Option<ui_diff_view::CodeReviewState>,
     code_review_comment: Option<String>,
+    no_provider_popup: Option<String>,
     session_modal: Option<SessionModalState>,
     onboarding: Option<OnboardingState>,
     diagnostics: Option<diagnostics::DiagnosticsCardState>,
@@ -410,6 +411,7 @@ impl App {
             board_view: None,
             code_review: None,
             code_review_comment: None,
+            no_provider_popup: None,
             session_modal: None,
             onboarding: None,
             diagnostics: None,
@@ -526,6 +528,19 @@ impl App {
                     return AppAction::Submit(format!("/export {value}"));
                 }
                 ChoiceAction::None => {}
+            }
+            return AppAction::None;
+        }
+        if self.no_provider_popup.is_some() {
+            if matches!(
+                key.code,
+                KeyCode::Char('x')
+                    | KeyCode::Char('X')
+                    | KeyCode::Esc
+                    | KeyCode::Enter
+                    | KeyCode::Char('q')
+            ) {
+                self.no_provider_popup = None;
             }
             return AppAction::None;
         }
@@ -1792,6 +1807,15 @@ impl App {
         self.worktree_modal = Some(WorktreeModalState::new(Vec::new()));
     }
 
+    pub fn show_no_provider_popup(&mut self, config_path: impl Into<String>) {
+        self.no_provider_popup = Some(config_path.into());
+    }
+
+    #[cfg(test)]
+    pub fn has_no_provider_popup(&self) -> bool {
+        self.no_provider_popup.is_some()
+    }
+
     pub fn open_board_view(&mut self, tasks: Vec<nonius_core::Task>) {
         self.board_view = Some(BoardView::new(tasks));
     }
@@ -2773,6 +2797,36 @@ impl App {
         if let Some(prompt) = self.trust_prompt.as_ref().filter(|p| p.active) {
             prompt.render_trust_prompt(frame);
         }
+        if let Some(config_path) = &self.no_provider_popup {
+            let area = frame.area();
+            let popup_w = area.width.saturating_sub(8).clamp(32, 68);
+            let popup_h = area.height.saturating_sub(4).clamp(7, 11);
+            let popup = ratatui::layout::Rect {
+                x: area.x + area.width.saturating_sub(popup_w) / 2,
+                y: area.y + area.height.saturating_sub(popup_h) / 2,
+                width: popup_w,
+                height: popup_h,
+            };
+            frame.render_widget(ratatui::widgets::Clear, popup);
+            let block = ratatui::widgets::Block::default()
+                .borders(ratatui::widgets::Borders::ALL)
+                .title(" No Provider / Model Configured ")
+                .border_style(theme.border_focused);
+            let body = vec![
+                Line::from("No provider or model is configured yet."),
+                Line::from(""),
+                Line::from("Run `nonius provider add`, type `/init`,"),
+                Line::from(format!("or edit {config_path}")),
+                Line::from(""),
+                Line::from(Span::styled("[x / Esc / Enter / q] Dismiss", theme.muted)),
+            ];
+            frame.render_widget(
+                Paragraph::new(body)
+                    .block(block)
+                    .alignment(ratatui::layout::Alignment::Center),
+                popup,
+            );
+        }
         if let Some((message, success, _)) = &self.toast {
             let area = frame.area();
             let width = (message.chars().count() as u16 + 4).min(area.width.saturating_sub(2));
@@ -3694,6 +3748,23 @@ mod tests {
         ] {
             type_text(&mut app, command);
             assert_eq!(app.handle_key(submit_key()), expected_submit);
+        }
+    }
+
+    #[test]
+    fn no_provider_popup_dismisses_with_x_esc_enter_and_q() {
+        for dismiss in [
+            KeyCode::Char('x'),
+            KeyCode::Char('X'),
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('q'),
+        ] {
+            let mut app = App::new();
+            app.show_no_provider_popup("~/.nonius/config.toml");
+            assert!(app.has_no_provider_popup());
+            assert_eq!(app.handle_key(key(dismiss)), AppAction::None);
+            assert!(!app.has_no_provider_popup());
         }
     }
 
