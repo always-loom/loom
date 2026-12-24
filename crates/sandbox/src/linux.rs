@@ -147,14 +147,17 @@ fn abi_supports_network(abi: ABI) -> bool {
 }
 
 /// Return a human-readable summary of the highest supported Landlock ABI and
-/// whether Landlock TCP/network rules are enforced by this kernel.
-///
-/// Note: Landlock network rules restrict TCP bind/connect only; they are not
-/// full OS-level network namespace isolation.
+/// its exact network rule scope (R5-03):
+/// - ABI V10+: TCP + UDP rules
+/// - ABI V4-V9: TCP rules only (UDP unrestricted)
+/// - ABI V1-V3: filesystem isolation only (no network rules)
 pub fn capability_summary() -> String {
     match negotiate_ruleset() {
+        Ok((abi, _)) if abi >= ABI::V10 => {
+            format!("Landlock ABI {abi:?} (filesystem + TCP+UDP rules)")
+        }
         Ok((abi, _)) if abi_supports_network(abi) => {
-            format!("Landlock ABI {abi:?} (filesystem + TCP/network rules)")
+            format!("Landlock ABI {abi:?} (filesystem + TCP-only rules; UDP unrestricted on ABIs < V10)")
         }
         Ok((abi, _)) => format!(
             "Landlock ABI {abi:?} (filesystem isolation only; TCP/network rules unavailable on this kernel)"
@@ -435,11 +438,15 @@ mod tests {
         let summary = capability_summary();
         assert!(summary.contains("Landlock"));
         if network_restriction_supported() {
-            assert!(summary.contains("filesystem + TCP/network rules"));
+            assert!(
+                summary.contains("TCP+UDP rules") || summary.contains("TCP-only rules"),
+                "unexpected summary: {summary}"
+            );
         } else {
             assert!(
                 summary.contains("TCP/network rules unavailable")
-                    || summary.contains("Landlock unavailable")
+                    || summary.contains("Landlock unavailable"),
+                "unexpected summary: {summary}"
             );
         }
     }

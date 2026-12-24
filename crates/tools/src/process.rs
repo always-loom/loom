@@ -57,8 +57,16 @@ pub async fn run_process(
     let deadline = tokio::time::Instant::now() + timeout;
     let stdout_buf = Arc::new(Mutex::new(CapturedOutput::empty()));
     let stderr_buf = Arc::new(Mutex::new(CapturedOutput::empty()));
-    let mut stdout_task = tokio::spawn(read_capped(stdout, output_limit, Arc::clone(&stdout_buf)));
-    let mut stderr_task = tokio::spawn(read_capped(stderr, output_limit, Arc::clone(&stderr_buf)));
+    let mut stdout_task = Some(tokio::spawn(read_capped(
+        stdout,
+        output_limit,
+        Arc::clone(&stdout_buf),
+    )));
+    let mut stderr_task = Some(tokio::spawn(read_capped(
+        stderr,
+        output_limit,
+        Arc::clone(&stderr_buf),
+    )));
 
     enum Completion {
         Exited(std::process::ExitStatus),
@@ -80,70 +88,67 @@ pub async fn run_process(
     let (status, timed_out) = match completion {
         Completion::Exited(status) => {
             // Leader exited, but background children may still hold stdout/stderr
-            // open. Keep monitoring BOTH the shared deadline and cancellation
-            // across the entire pipe drain (R3-01).
-            enum DrainOutcome {
-                Done(io::Result<()>, io::Result<()>),
-                TimedOut,
-                Cancelled,
+            // open. Drain each handle inside an Option so a completed JoinHandle
+            // is NEVER polled again on asymmetric pipe timeout (R5-01).
+            let mut timed_out = false;
+            let mut cancelled = false;
+            let mut read_error: Option<NoniusError> = None;
+
+            while stdout_task.is_some() || stderr_task.is_some() {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => {
+                        cancelled = true;
+                        break;
+                    }
+                    _ = tokio::time::sleep_until(deadline) => {
+                        timed_out = true;
+                        break;
+                    }
+                    res = async { stdout_task.as_mut().unwrap().await }, if stdout_task.is_some() => {
+                        stdout_task = None;
+                        if let Err(err) = unpack_reader_result(res, tool) {
+                            read_error.get_or_insert(err);
+                        }
+                    }
+                    res = async { stderr_task.as_mut().unwrap().await }, if stderr_task.is_some() => {
+                        stderr_task = None;
+                        if let Err(err) = unpack_reader_result(res, tool) {
+                            read_error.get_or_insert(err);
+                        }
+                    }
+                }
             }
-            let drain = tokio::select! {
-                _ = cancellation.cancelled() => DrainOutcome::Cancelled,
-                _ = tokio::time::sleep_until(deadline) => DrainOutcome::TimedOut,
-                res = async {
-                    let out = (&mut stdout_task).await;
-                    let err = (&mut stderr_task).await;
-                    (out, err)
-                } => {
-                    let out = res.0.map_err(|error| {
-                        tool_error(tool, format!("failed to collect command output: {error}"))
-                    })?;
-                    let err = res.1.map_err(|error| {
-                        tool_error(tool, format!("failed to collect command output: {error}"))
-                    })?;
-                    DrainOutcome::Done(out, err)
-                }
-            };
-            match drain {
-                DrainOutcome::Done(out, err) => {
-                    out.map_err(|error| {
-                        tool_error(tool, format!("failed to read command output: {error}"))
-                    })?;
-                    err.map_err(|error| {
-                        tool_error(tool, format!("failed to read command output: {error}"))
-                    })?;
-                    (Some(status), false)
-                }
-                DrainOutcome::TimedOut => {
-                    terminate_group_force(&mut child, tool).await;
-                    stdout_task.abort();
-                    stderr_task.abort();
-                    let _ = tokio::time::timeout(Duration::from_millis(50), &mut stdout_task).await;
-                    let _ = tokio::time::timeout(Duration::from_millis(50), &mut stderr_task).await;
-                    (Some(status), true)
-                }
-                DrainOutcome::Cancelled => {
-                    terminate_group_force(&mut child, tool).await;
-                    stdout_task.abort();
-                    stderr_task.abort();
-                    return Err(NoniusError::Cancelled);
-                }
+
+            if cancelled {
+                terminate_group_force(&mut child, tool).await;
+                abort_and_reap(&mut stdout_task).await;
+                abort_and_reap(&mut stderr_task).await;
+                return Err(NoniusError::Cancelled);
+            }
+            if timed_out {
+                terminate_group_force(&mut child, tool).await;
+                abort_and_reap(&mut stdout_task).await;
+                abort_and_reap(&mut stderr_task).await;
+                (Some(status), true)
+            } else if let Some(err) = read_error {
+                return Err(err);
+            } else {
+                (Some(status), false)
             }
         }
         Completion::TimedOut => {
             terminate_group_force(&mut child, tool).await;
             let _ = tokio::time::timeout(Duration::from_millis(200), child.wait()).await;
-            stdout_task.abort();
-            stderr_task.abort();
-            let _ = tokio::time::timeout(Duration::from_millis(50), &mut stdout_task).await;
-            let _ = tokio::time::timeout(Duration::from_millis(50), &mut stderr_task).await;
+            abort_and_reap(&mut stdout_task).await;
+            abort_and_reap(&mut stderr_task).await;
             (None, true)
         }
         Completion::Cancelled => {
             terminate_group_force(&mut child, tool).await;
             let _ = tokio::time::timeout(Duration::from_millis(200), child.wait()).await;
-            stdout_task.abort();
-            stderr_task.abort();
+            abort_and_reap(&mut stdout_task).await;
+            abort_and_reap(&mut stderr_task).await;
             return Err(NoniusError::Cancelled);
         }
     };
@@ -246,4 +251,19 @@ where
         }
     }
     Ok(())
+}
+
+fn unpack_reader_result(
+    res: std::result::Result<io::Result<()>, tokio::task::JoinError>,
+    tool: &str,
+) -> Result<()> {
+    res.map_err(|error| tool_error(tool, format!("failed to collect command output: {error}")))?
+        .map_err(|error| tool_error(tool, format!("failed to read command output: {error}")))
+}
+
+async fn abort_and_reap(task: &mut Option<tokio::task::JoinHandle<io::Result<()>>>) {
+    if let Some(mut handle) = task.take() {
+        handle.abort();
+        let _ = tokio::time::timeout(Duration::from_millis(50), &mut handle).await;
+    }
 }

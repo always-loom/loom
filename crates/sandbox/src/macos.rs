@@ -63,25 +63,34 @@ fn profile_with_home(
     let path = escape_profile_path(&resolved_workspace)?;
     profile.push_str(&format!("(allow file-read* (subpath \"{path}\"))\n"));
     if let Some(home) = home {
-        let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-        for dir in HOME_TOOLCHAIN_DIRS {
-            let candidate = home.join(dir);
-            if candidate.is_dir() {
-                let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-                // Validate canonicalized path remains inside home (no symlink escape).
-                if !resolved.starts_with(&canonical_home) {
+        let canonical_home = std::fs::canonicalize(home).ok();
+        if let Some(canonical_home) = canonical_home.as_deref() {
+            for dir in HOME_TOOLCHAIN_DIRS {
+                let expected = canonical_home.join(dir);
+                let candidate = home.join(dir);
+                if !candidate.is_dir() {
+                    continue;
+                }
+                // Fail closed if canonicalization fails (no unvalidated fallback, R5-02).
+                let Ok(resolved) = std::fs::canonicalize(&candidate) else {
+                    continue;
+                };
+                // Reject symlinks escaping the expected toolchain subtree (including
+                // links to $HOME itself, ancestors, sensitive dirs, or external roots).
+                if resolved == canonical_home || !resolved.starts_with(&expected) {
                     continue;
                 }
                 let escaped = escape_profile_path(&resolved)?;
                 profile.push_str(&format!("(allow file-read* (subpath \"{escaped}\"))\n"));
             }
         }
+        let deny_base = canonical_home.as_deref().unwrap_or(home);
         for dir in SENSITIVE_HOME_DIRS {
-            let denied = escape_profile_path(&home.join(dir))?;
+            let denied = escape_profile_path(&deny_base.join(dir))?;
             profile.push_str(&format!("(deny file-read* (subpath \"{denied}\"))\n"));
         }
         for file in SENSITIVE_HOME_FILES {
-            let denied = escape_profile_path(&home.join(file))?;
+            let denied = escape_profile_path(&deny_base.join(file))?;
             profile.push_str(&format!("(deny file-read* (literal \"{denied}\"))\n"));
         }
     }
@@ -197,6 +206,41 @@ mod tests {
         assert!(!profile.contains(&format!(
             "(allow file-read* (subpath \"{}\"))",
             home.display()
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_cargo_bin_to_home_or_sensitive_dir_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let canonical_home = std::fs::canonicalize(home).unwrap();
+        let cargo_root = home.join(".cargo");
+        std::fs::create_dir_all(&cargo_root).unwrap();
+        let ws = home.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        // Symlink ~/.cargo/bin -> $HOME must NOT grant read access to $HOME.
+        let cargo_bin = cargo_root.join("bin");
+        symlink(home, &cargo_bin).unwrap();
+        let profile = profile_with_home(&ws, SandboxPolicy::ReadOnly, Some(home)).unwrap();
+        assert!(!profile.contains(&format!(
+            "(allow file-read* (subpath \"{}\"))",
+            canonical_home.display()
+        )));
+
+        // Symlink ~/.cargo/registry -> ~/.ssh must NOT grant read access to ~/.ssh.
+        let ssh_dir = home.join(".ssh");
+        std::fs::create_dir_all(&ssh_dir).unwrap();
+        let cargo_reg = cargo_root.join("registry");
+        symlink(&ssh_dir, &cargo_reg).unwrap();
+        let profile = profile_with_home(&ws, SandboxPolicy::ReadOnly, Some(home)).unwrap();
+        let canonical_ssh = std::fs::canonicalize(&ssh_dir).unwrap();
+        assert!(!profile.contains(&format!(
+            "(allow file-read* (subpath \"{}\"))",
+            canonical_ssh.display()
         )));
     }
 

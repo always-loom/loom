@@ -95,7 +95,7 @@ impl Tool for ShellTool {
 
     fn runtime_context(&self) -> Option<String> {
         Some(format!(
-            "Active shell: {:?} ({}); Linux uses fail-closed Landlock ABI 10, macOS uses Seatbelt via sandbox-exec (deprecated, fail-closed), and Windows uses AppContainer without network capabilities and still requires shell approval. The full policy disables sandboxing.",
+            "Active shell: {:?} ({}); Linux uses fail-closed Landlock (ABI 4-9: TCP rules; ABI 10: TCP+UDP rules; ABI 1-3 refused without explicit opt-in), macOS uses Seatbelt via sandbox-exec (deprecated, fail-closed), and Windows uses AppContainer without network capabilities and still requires shell approval. The full policy disables sandboxing.",
             self.selection.kind,
             self.selection.program
         ))
@@ -415,6 +415,44 @@ mod tests {
             "missing timeout marker: {}",
             output.text
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_after_leader_exit_with_only_stderr_open_does_not_panic() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let command = "sleep 2 >/dev/null & exit 0";
+        let context = context(temp.path())
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
+            .with_limits(1024, Duration::from_millis(200));
+        approve_shell(&context, command);
+
+        let output = shell
+            .execute(json!({"command": command}), &context)
+            .await
+            .unwrap();
+        assert!(output.text.contains("stopped because it timed out"));
+        assert!(!output.text.contains("[exit code: 0]"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_after_leader_exit_with_only_stdout_open_does_not_panic() {
+        let temp = TempDir::new();
+        let shell = ShellTool::detect().unwrap();
+        let command = "sleep 2 2>/dev/null & exit 0";
+        let context = context(temp.path())
+            .with_sandbox_policy(nonius_sandbox::SandboxPolicy::Full)
+            .with_limits(1024, Duration::from_millis(200));
+        approve_shell(&context, command);
+
+        let output = shell
+            .execute(json!({"command": command}), &context)
+            .await
+            .unwrap();
+        assert!(output.text.contains("stopped because it timed out"));
+        assert!(!output.text.contains("[exit code: 0]"));
     }
 
     fn approve_shell(context: &crate::ToolContext, command: &str) {
