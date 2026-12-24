@@ -186,6 +186,7 @@ mod tests {
         let ws = home.join("ws");
         std::fs::create_dir_all(&ws).unwrap();
         let profile = profile_with_home(&ws, SandboxPolicy::ReadOnly, Some(home)).unwrap();
+        let canonical_home = std::fs::canonicalize(home).unwrap();
         let resolved_cargo_bin = std::fs::canonicalize(&cargo_bin).unwrap();
         assert!(profile.contains(&format!(
             "(allow file-read* (subpath \"{}\"))",
@@ -193,19 +194,19 @@ mod tests {
         )));
         assert!(!profile.contains(&format!(
             "(allow file-read* (subpath \"{}/.cargo\"))",
-            home.display()
+            canonical_home.display()
         )));
         assert!(profile.contains(&format!(
             "(deny file-read* (literal \"{}/.cargo/credentials.toml\"))",
-            home.display()
+            canonical_home.display()
         )));
         assert!(profile.contains(&format!(
             "(deny file-read* (subpath \"{}/.ssh\"))",
-            home.display()
+            canonical_home.display()
         )));
         assert!(!profile.contains(&format!(
             "(allow file-read* (subpath \"{}\"))",
-            home.display()
+            canonical_home.display()
         )));
     }
 

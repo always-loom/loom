@@ -46,8 +46,9 @@ build workspace terbaru. Rincian ada di [status proyek](STATUS.md#snapshot-terve
 - [x] **1.4 sandbox + permission** *(implementasi lokal selesai; menunggu CI native 3 OS)*: kebijakan `read-only | workspace-write | full`; aturan perintah (execpolicy sederhana);
       approval "ya / ya sesi ini / tolak"; `permission/diff`. Sandbox per OS: Linux Landlock, macOS Seatbelt, Windows AppContainer dan Job Object.
       `/doctor` melaporkan hasil probe AppContainer. Approval tetap wajib untuk shell Windows. Perbandingan path tidak peka huruf besar/kecil di Windows/macOS.
-      Landlock memerlukan ABI v10 agar isolasi filesystem serta TCP/UDP dapat ditegakkan dan gagal tertutup bila kernel
-      tidak mendukungnya; macOS memakai profil `sandbox-exec` deprecated dan gagal tertutup bila launcher tidak tersedia.
+      Landlock menegakkan isolasi berdasarkan ABI kernel: ABI 1–3 ditolak secara default kecuali opt-in
+      `NONIUS_ALLOW_LANDLOCK_NO_NETWORK=1`, ABI 4–9 membatasi filesystem + TCP saja (UDP tidak dibatasi), dan ABI 10+
+      membatasi filesystem + TCP/UDP; macOS memakai profil `sandbox-exec` deprecated dan gagal tertutup bila launcher tidak tersedia.
       *Selesai bila*: tes menolak tulis di luar workspace dan perintah terlarang (termasuk lewat symlink dan variasi huruf),
       `just check`/`just platforms` lulus, dan CI native 3 OS hijau.
 - [x] **1.5 prompt**: `builder` (system prompt + `AGENTS.md` proyek + skema tool), `project_context`, `compaction`.

@@ -52,8 +52,9 @@ Tambahkan entri baru di bawah (tanggal, keputusan, alasan, alternatif yang ditol
 26. **5 Des 2026 — Permission manager bergantung pada `protocol::Approval`, bukan `runtime`; approval sekali pakai dikonsumsi
     oleh request tool yang cocok, sedangkan approval sesi dibatasi pada tool, aksi, dan resource yang sama.** Agent loop roadmap 1.7
     menjadi penghubung dengan `ApprovalBroker`, menjaga arah dependensi.
-27. **5 Des 2026 — Landlock dijalankan pada thread launcher khusus, bukan thread aplikasi; filesystem dan TCP/UDP memakai
-    persyaratan ABI v10 hard dan eksekusi ditolak bila penerapan tidak penuh.** Landlock melekat pada thread serta turunannya,
+27. **5 Des 2026 — Landlock dijalankan pada thread launcher khusus, bukan thread aplikasi; ABI 1–3 ditolak secara default
+    (opt-in `NONIUS_ALLOW_LANDLOCK_NO_NETWORK=1`), ABI 4–9 menegakkan filesystem + TCP saja (UDP tidak dibatasi), dan ABI 10+
+    menegakkan filesystem + TCP/UDP.** Landlock melekat pada thread serta turunannya,
     sehingga membatasi worker thread aplikasi dapat membatasi proses Nonius sendiri. macOS memakai profil Seatbelt melalui
     `sandbox-exec` deprecated. Implementasi Windows dijelaskan pada keputusan AppContainer.
 28. **5 Des 2026 — Prompt dibangun deterministik dari instruksi dasar, `AGENTS.md` di akar proyek, skema tool, dan konteks runtime.**

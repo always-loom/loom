@@ -2283,6 +2283,20 @@ impl CoreBuilder {
         });
 
         match Os::current() {
+            #[cfg(target_os = "linux")]
+            Some(Os::Linux) => {
+                let status = if nonius_sandbox::linux::network_restriction_supported() {
+                    CheckStatus::Pass
+                } else {
+                    CheckStatus::Warning
+                };
+                checks.push(DoctorCheck {
+                    name: "sandbox".into(),
+                    status,
+                    detail: nonius_sandbox::linux::capability_summary(),
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
             Some(Os::Linux) => checks.push(DoctorCheck {
                 name: "sandbox".into(),
                 status: CheckStatus::Pass,
