@@ -3,7 +3,7 @@
 use clap::Subcommand;
 use nonius_core::{
     append_bounded_job_log, default_job_log_path, open_default_session_store, read_bounded_job_log,
-    JobStatus, NewBackgroundJob, MAX_JOB_LOG_BYTES,
+    CommandDecision, ExecPolicy, JobStatus, NewBackgroundJob, MAX_JOB_LOG_BYTES,
 };
 use nonius_protocol::{NoniusError, Result};
 use std::{path::Path, process::ExitCode, time::Duration};
@@ -144,6 +144,7 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
             if recovered > 0 {
                 println!("Recovered {recovered} interrupted job(s) to queued.");
             }
+            let exec_policy = ExecPolicy::default();
             let worker_id = format!("worker-{}", std::process::id());
             loop {
                 let Some(job) = store
@@ -156,25 +157,83 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                     std::thread::sleep(Duration::from_millis(poll_ms.max(50)));
                     continue;
                 };
-                // Safety invariant: unattended background workers NEVER auto-approve
-                // shell/network/write execution; pause for explicit user review.
-                let reason = format!(
-                    "unattended worker paused '{}' (run interactively after explicit approval)",
-                    job.command_or_prompt
-                );
-                let _ = store
-                    .pause_job_for_approval(&job.id, &reason)
-                    .map_err(|e| NoniusError::Internal(e.to_string()))?;
-                let _ = append_bounded_job_log(
-                    Path::new(&job.log_path),
-                    b"[status] awaiting_approval\n",
-                    MAX_JOB_LOG_BYTES,
-                );
-                println!(
-                    "Paused {} -> {}",
-                    job.id,
-                    JobStatus::AwaitingApproval.as_db()
-                );
+                match exec_policy.evaluate(&job.command_or_prompt) {
+                    CommandDecision::Allow => {
+                        let log_path = Path::new(&job.log_path);
+                        let cmd_result = if cfg!(windows) {
+                            std::process::Command::new("cmd")
+                                .args(["/C", &job.command_or_prompt])
+                                .current_dir(&job.workspace)
+                                .output()
+                        } else {
+                            std::process::Command::new("sh")
+                                .args(["-c", &job.command_or_prompt])
+                                .current_dir(&job.workspace)
+                                .output()
+                        };
+                        let (status, exit_code) = match cmd_result {
+                            Ok(output) => {
+                                if !output.stdout.is_empty() {
+                                    let _ = append_bounded_job_log(
+                                        log_path,
+                                        &output.stdout,
+                                        MAX_JOB_LOG_BYTES,
+                                    );
+                                }
+                                if !output.stderr.is_empty() {
+                                    let _ = append_bounded_job_log(
+                                        log_path,
+                                        &output.stderr,
+                                        MAX_JOB_LOG_BYTES,
+                                    );
+                                }
+                                let code = output.status.code().map(i64::from);
+                                let st = if output.status.success() {
+                                    JobStatus::Completed
+                                } else {
+                                    JobStatus::Failed
+                                };
+                                (st, code)
+                            }
+                            Err(err) => {
+                                let line = format!("[spawn_error] {err}\n");
+                                let _ = append_bounded_job_log(
+                                    log_path,
+                                    line.as_bytes(),
+                                    MAX_JOB_LOG_BYTES,
+                                );
+                                (JobStatus::Failed, None)
+                            }
+                        };
+                        let finished = store
+                            .finish_job_by_owner(&job.id, &worker_id, status, exit_code)
+                            .map_err(|e| NoniusError::Internal(e.to_string()))?;
+                        if finished {
+                            println!(
+                                "Finished {} -> {} (exit {:?})",
+                                job.id,
+                                status.as_db(),
+                                exit_code
+                            );
+                        }
+                    }
+                    CommandDecision::RequiresApproval(reason) | CommandDecision::Deny(reason) => {
+                        // Safety invariant: unattended background workers NEVER auto-approve
+                        // gated or denied commands; pause for explicit user review.
+                        let msg = format!(
+                            "unattended worker paused '{}': {reason}",
+                            job.command_or_prompt
+                        );
+                        let _ = store
+                            .pause_job_for_approval_by_owner(&job.id, &worker_id, &msg)
+                            .map_err(|e| NoniusError::Internal(e.to_string()))?;
+                        println!(
+                            "Paused {} -> {}",
+                            job.id,
+                            JobStatus::AwaitingApproval.as_db()
+                        );
+                    }
+                }
             }
         }
     }

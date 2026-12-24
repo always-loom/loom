@@ -239,10 +239,70 @@ impl SessionStore {
         exit_code: Option<i64>,
     ) -> Result<bool> {
         let now = timestamp_now()?;
+        let clear_lease = matches!(
+            status,
+            JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled
+        );
+        let changed = if clear_lease {
+            self.connection.execute(
+                "UPDATE background_jobs
+                 SET status = ?1, exit_code = ?2, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?3
+                 WHERE id = ?4",
+                params![status.as_db(), exit_code, now, id],
+            )?
+        } else {
+            self.connection.execute(
+                "UPDATE background_jobs SET status = ?1, exit_code = ?2, updated_at = ?3 WHERE id = ?4",
+                params![status.as_db(), exit_code, now, id],
+            )?
+        };
+        Ok(changed > 0)
+    }
+
+    /// Owner-fenced worker transition to a terminal state (`completed` or `failed`).
+    /// Returns `Ok(false)` if another worker reclaimed the job or it is no longer running.
+    pub fn finish_job_by_owner(
+        &self,
+        id: &str,
+        owner: &str,
+        status: JobStatus,
+        exit_code: Option<i64>,
+    ) -> Result<bool> {
+        let now = timestamp_now()?;
         let changed = self.connection.execute(
-            "UPDATE background_jobs SET status = ?1, exit_code = ?2, updated_at = ?3 WHERE id = ?4",
-            params![status.as_db(), exit_code, now, id],
+            "UPDATE background_jobs
+             SET status = ?1, exit_code = ?2, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?3
+             WHERE id = ?4 AND status = 'running' AND lease_owner = ?5",
+            params![status.as_db(), exit_code, now, id, owner],
         )?;
+        Ok(changed > 0)
+    }
+
+    /// Owner-fenced pause awaiting explicit approval. Clears lease metadata.
+    /// Returns `Ok(false)` if a stale worker attempts to update a job reclaimed by another worker.
+    pub fn pause_job_for_approval_by_owner(
+        &self,
+        id: &str,
+        owner: &str,
+        reason: &str,
+    ) -> Result<bool> {
+        let now = timestamp_now()?;
+        let changed = self.connection.execute(
+            "UPDATE background_jobs
+             SET status = ?1, exit_code = NULL, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?2
+             WHERE id = ?3 AND status = 'running' AND lease_owner = ?4",
+            params![JobStatus::AwaitingApproval.as_db(), now, id, owner],
+        )?;
+        if changed > 0 {
+            if let Some(job) = self.get_job(id)? {
+                let line = format!("[awaiting_approval] {reason}\n");
+                let _ = append_bounded_job_log(
+                    Path::new(&job.log_path),
+                    line.as_bytes(),
+                    MAX_JOB_LOG_BYTES,
+                );
+            }
+        }
         Ok(changed > 0)
     }
 
@@ -252,7 +312,7 @@ impl SessionStore {
         let now = timestamp_now()?;
         let changed = self.connection.execute(
             "UPDATE background_jobs
-             SET status = ?1, exit_code = NULL, updated_at = ?2
+             SET status = ?1, exit_code = NULL, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?2
              WHERE id = ?3 AND status IN ('queued', 'running')",
             params![JobStatus::AwaitingApproval.as_db(), now, id],
         )?;
@@ -275,7 +335,7 @@ impl SessionStore {
         let now = timestamp_now()?;
         let changed = self.connection.execute(
             "UPDATE background_jobs
-             SET status = ?1, updated_at = ?2
+             SET status = ?1, lease_owner = NULL, lease_expires_at = NULL, updated_at = ?2
              WHERE id = ?3 AND status IN ('queued', 'running', 'awaiting_approval', 'paused')",
             params![JobStatus::Cancelled.as_db(), now, id],
         )?;
@@ -574,6 +634,31 @@ mod tests {
         assert_eq!(
             store.get_job("q-1").unwrap().unwrap().status,
             JobStatus::Queued
+        );
+
+        // Stale worker fencing: worker-b reclaims after expiry; worker-a cannot overwrite.
+        let reclaimed = store
+            .claim_next_queued_job_with_lease(Some("/ws"), "worker-b", 60)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reclaimed.id, "q-1");
+        assert!(!store
+            .pause_job_for_approval_by_owner("q-1", "worker-a", "stale pause")
+            .unwrap());
+        assert!(!store
+            .finish_job_by_owner("q-1", "worker-a", JobStatus::Completed, Some(0))
+            .unwrap());
+        assert_eq!(
+            store.get_job("q-1").unwrap().unwrap().status,
+            JobStatus::Running
+        );
+        // Active owner worker-b succeeds and clears lease metadata.
+        assert!(store
+            .finish_job_by_owner("q-1", "worker-b", JobStatus::Completed, Some(0))
+            .unwrap());
+        assert_eq!(
+            store.get_job("q-1").unwrap().unwrap().status,
+            JobStatus::Completed
         );
 
         let _ = fs::remove_dir_all(&dir);

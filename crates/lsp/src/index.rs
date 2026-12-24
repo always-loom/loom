@@ -255,16 +255,17 @@ fn extract_fallback_entry(
         {
             imports.push(trimmed.to_owned());
         }
+        let code_only = strip_comments_and_strings(trimmed);
         if let Some((kind, name)) = parse_symbol_decl(trimmed) {
             symbols.push(SymbolEntry {
                 name: name.to_owned(),
                 kind: kind.to_owned(),
                 path: path.to_owned(),
                 line: idx + 1,
-                signature: trimmed.chars().take(120).collect(),
+                signature: code_only.trim().chars().take(120).collect(),
             });
         }
-        for tok in trimmed.split(|c: char| !c.is_alphanumeric() && c != '_') {
+        for tok in code_only.split(|c: char| !c.is_alphanumeric() && c != '_') {
             if tok.len() >= 3
                 && tok
                     .chars()
@@ -284,6 +285,43 @@ fn extract_fallback_entry(
         imports,
         identifiers,
     }
+}
+
+/// Strip line comments (`//`, `#`) and double/single-quoted string literals so
+/// tokens inside strings or comments are never indexed as code identifiers.
+fn strip_comments_and_strings(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            break;
+        }
+        if c == '#' {
+            break;
+        }
+        if c == '"' || c == '\'' {
+            let quote = c;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 fn parse_symbol_decl(trimmed: &str) -> Option<(&'static str, &str)> {
@@ -404,6 +442,35 @@ mod tests {
         assert_eq!(index.refresh().unwrap(), 1);
         assert!(index.symbols_matching("bravo").is_empty());
         assert_eq!(index.symbols_matching("delta").len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excludes_secrets_in_string_literals_and_comments_from_identifiers() {
+        let dir = temp_dir("strip-literals");
+        let file = dir.join("cfg.rs");
+        let fake_tok = "sk_live_FAKE_SECRET_TOKEN_987654321";
+        fs::write(
+            &file,
+            format!(
+                "pub fn load_cfg() -> &'static str {{ // comment_secret_xyz\n    \"{fake_tok}\"\n}}\n"
+            ),
+        )
+        .unwrap();
+
+        let mut index = WorkspaceCodeIndex::new(&dir);
+        assert_eq!(index.refresh().unwrap(), 1);
+        let entry = index.files.get("cfg.rs").unwrap();
+        assert!(!entry.identifiers.contains(fake_tok));
+        assert!(!entry.identifiers.contains("comment_secret_xyz"));
+        assert!(entry.identifiers.contains("load_cfg"));
+
+        let cache = dir.join("cache.json");
+        index.save_cache(&cache).unwrap();
+        let json = fs::read_to_string(&cache).unwrap();
+        assert!(!json.contains(fake_tok));
+        assert!(!json.contains("comment_secret_xyz"));
 
         let _ = fs::remove_dir_all(&dir);
     }

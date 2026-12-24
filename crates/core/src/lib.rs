@@ -35,6 +35,7 @@ use nonius_provider::{
 use nonius_runtime::{spawn_session, CancellationToken, SessionHandle};
 pub use nonius_sandbox::windows::run_worker as run_sandbox_worker;
 use nonius_sandbox::SandboxPolicy;
+pub use nonius_sandbox::{CommandDecision, ExecPolicy};
 use nonius_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
 pub use nonius_session::{
     append_bounded_job_log, default_job_log_path, read_bounded_job_log, BackgroundJob, JobStatus,
@@ -314,6 +315,9 @@ impl CoreSession {
         self.decision_mode.send_replace(mode);
     }
 }
+
+/// Default token budget for automatic LSP/fallback code context injection.
+pub const DEFAULT_CODE_CONTEXT_TOKENS: usize = 512;
 
 impl Core {
     pub fn mcp_servers(&self) -> Vec<(String, bool)> {
@@ -1063,11 +1067,17 @@ impl Core {
         };
         for entry in index.files.values_mut() {
             for sym in &mut entry.symbols {
+                sym.name = scanner.redact(&sym.name);
                 sym.signature = scanner.redact(&sym.signature);
             }
             for imp in &mut entry.imports {
                 *imp = scanner.redact(imp);
             }
+            entry.identifiers = entry
+                .identifiers
+                .iter()
+                .map(|ident| scanner.redact(ident))
+                .collect();
         }
         if let Some(ref path) = cache_path {
             let _ = index.save_cache(path);
@@ -1077,6 +1087,15 @@ impl Core {
             return raw;
         }
         scanner.redact(&raw)
+    }
+
+    /// Enrich an outgoing user prompt with token-budgeted, secret-redacted code context.
+    pub fn enrich_prompt_with_code_context(&self, task: &str, token_budget: usize) -> String {
+        let context = self.smart_code_context(task, token_budget);
+        if context.is_empty() {
+            return task.to_owned();
+        }
+        format!("{task}\n\n[Relevant Code Context]\n{context}")
     }
 
     /// Enqueue a durable background job stored in SQLite with a bounded log under `$NONIUS_HOME/jobs/`.

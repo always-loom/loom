@@ -1,9 +1,9 @@
 //! Apply Landlock on a dedicated launcher thread.
 
-use crate::policy::SandboxPolicy;
+use crate::{network::NetworkPolicy, policy::SandboxPolicy};
 use landlock::{
-    Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, RestrictionStatus,
-    Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, ABI,
+    Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, PathFd,
+    RestrictionStatus, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, ABI,
 };
 use nonius_protocol::{NoniusError, Result};
 use std::{
@@ -111,15 +111,31 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
+    run_in_restricted_thread_with_network(policy, &NetworkPolicy::Deny, workspace, action)
+}
+
+/// Run `action` on a dedicated launcher thread with both filesystem
+/// [`SandboxPolicy`] and decoupled [`NetworkPolicy`] enforced via Landlock.
+pub fn run_in_restricted_thread_with_network<T, F>(
+    policy: SandboxPolicy,
+    network_policy: &NetworkPolicy,
+    workspace: &Path,
+    action: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
     if policy == SandboxPolicy::Full {
         return action();
     }
 
     let workspace = workspace.to_path_buf();
+    let network_policy = network_policy.clone();
     thread::Builder::new()
         .name("nonius-landlock-launcher".into())
         .spawn(move || {
-            apply(policy, &workspace)?;
+            apply_with_network(policy, &network_policy, &workspace)?;
             action()
         })
         .map_err(|error| {
@@ -183,7 +199,13 @@ fn check_network_downgrade(policy: SandboxPolicy, abi: ABI, allow_downgrade: boo
     })
 }
 
-fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
+fn negotiate_ruleset_for(
+    network_policy: &NetworkPolicy,
+) -> Result<(ABI, landlock::RulesetCreated)> {
+    let restrict_network = matches!(
+        network_policy,
+        NetworkPolicy::Deny | NetworkPolicy::AllowPorts(_)
+    );
     let mut last_error = None;
     for abi in SUPPORTED_ABIS {
         let fs_access = AccessFs::from_all(abi);
@@ -191,7 +213,7 @@ fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
             .set_compatibility(CompatLevel::HardRequirement)
             .handle_access(fs_access)
             .and_then(|ruleset| {
-                if abi_supports_network(abi) {
+                if restrict_network && abi_supports_network(abi) {
                     ruleset.handle_access(AccessNet::from_all(abi))
                 } else {
                     Ok(ruleset)
@@ -214,7 +236,20 @@ fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
     })
 }
 
+fn negotiate_ruleset() -> Result<(ABI, landlock::RulesetCreated)> {
+    negotiate_ruleset_for(&NetworkPolicy::Deny)
+}
+
 pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatus> {
+    apply_with_network(policy, &NetworkPolicy::Deny, workspace)
+}
+
+/// Apply filesystem [`SandboxPolicy`] and decoupled [`NetworkPolicy`] via Landlock.
+pub fn apply_with_network(
+    policy: SandboxPolicy,
+    network_policy: &NetworkPolicy,
+    workspace: &Path,
+) -> Result<RestrictionStatus> {
     if policy == SandboxPolicy::Full {
         return Err(NoniusError::Tool {
             name: "sandbox".into(),
@@ -222,13 +257,33 @@ pub fn apply(policy: SandboxPolicy, workspace: &Path) -> Result<RestrictionStatu
         });
     }
 
-    let (abi, mut ruleset) = negotiate_ruleset()?;
+    let (abi, mut ruleset) = negotiate_ruleset_for(network_policy)?;
     let allow_downgrade = std::env::var("NONIUS_ALLOW_LANDLOCK_NO_NETWORK").as_deref() == Ok("1");
-    check_network_downgrade(policy, abi, allow_downgrade)?;
+    if matches!(network_policy, NetworkPolicy::AllowPorts(_)) && !abi_supports_network(abi) {
+        return Err(NoniusError::Tool {
+            name: "sandbox".into(),
+            message: format!(
+                "Landlock ABI {abi:?} lacks TCP/network rules required for AllowPorts"
+            ),
+        });
+    }
+    if matches!(network_policy, NetworkPolicy::Deny) {
+        check_network_downgrade(policy, abi, allow_downgrade)?;
+    }
     if !abi_supports_network(abi) {
         eprintln!(
             "warning: Landlock ABI {abi:?} (filesystem isolation only; TCP/network rules explicitly downgraded)"
         );
+    }
+    if let NetworkPolicy::AllowPorts(ports) = network_policy {
+        for &port in ports {
+            ruleset = ruleset
+                .add_rule(NetPort::new(port, AccessNet::ConnectTcp))
+                .map_err(|error| NoniusError::Tool {
+                    name: "sandbox".into(),
+                    message: format!("failed to add Landlock TCP port rule for {port}: {error}"),
+                })?;
+        }
     }
 
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -458,5 +513,47 @@ mod tests {
         assert!(check_network_downgrade(SandboxPolicy::WorkspaceWrite, ABI::V1, true).is_ok());
         assert!(check_network_downgrade(SandboxPolicy::WorkspaceWrite, ABI::V4, false).is_ok());
         assert!(check_network_downgrade(SandboxPolicy::Full, ABI::V1, false).is_ok());
+    }
+
+    #[test]
+    fn allow_ports_permits_target_tcp_without_escalating_filesystem_sandbox() {
+        let workspace = TempDir::new();
+        let outside = TempDir::new();
+        if skip_if_landlock_unavailable(SandboxPolicy::WorkspaceWrite, &workspace.0) {
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let allowed_port = listener.local_addr().unwrap().port();
+        let accept_thread = std::thread::spawn(move || {
+            let _ = listener.accept();
+        });
+
+        let outside_file = outside.0.join("blocked.txt");
+        let denied_outcome = run_in_restricted_thread_with_network(
+            SandboxPolicy::WorkspaceWrite,
+            &NetworkPolicy::Deny,
+            &workspace.0,
+            move || Ok(std::net::TcpStream::connect(("127.0.0.1", allowed_port)).is_ok()),
+        )
+        .unwrap();
+        assert!(!denied_outcome, "Deny must block TCP connect");
+
+        let allowed_outcome = run_in_restricted_thread_with_network(
+            SandboxPolicy::WorkspaceWrite,
+            &NetworkPolicy::AllowPorts(vec![allowed_port]),
+            &workspace.0,
+            move || {
+                let connected = std::net::TcpStream::connect(("127.0.0.1", allowed_port)).is_ok();
+                let wrote_outside = fs::write(&outside_file, "escape").is_ok();
+                Ok((connected, wrote_outside))
+            },
+        )
+        .unwrap();
+        let _ = accept_thread.join();
+        assert!(allowed_outcome.0, "AllowPorts must permit listed TCP port");
+        assert!(
+            !allowed_outcome.1,
+            "AllowPorts must NOT escalate filesystem sandbox to Full"
+        );
     }
 }

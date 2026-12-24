@@ -28,6 +28,8 @@ pub struct SandboxLaunch {
     #[cfg(target_os = "linux")]
     policy: SandboxPolicy,
     #[cfg(target_os = "linux")]
+    network_policy: crate::NetworkPolicy,
+    #[cfg(target_os = "linux")]
     workspace: PathBuf,
     backend: SandboxBackend,
     program: OsString,
@@ -126,6 +128,8 @@ impl SandboxLaunch {
             #[cfg(target_os = "linux")]
             policy,
             #[cfg(target_os = "linux")]
+            network_policy: network_policy.clone(),
+            #[cfg(target_os = "linux")]
             workspace,
             backend,
             program,
@@ -169,7 +173,12 @@ impl SandboxLaunch {
             SandboxBackend::Landlock => {
                 #[cfg(target_os = "linux")]
                 {
-                    crate::linux::run_in_restricted_thread(self.policy, &self.workspace, action)
+                    crate::linux::run_in_restricted_thread_with_network(
+                        self.policy,
+                        &self.network_policy,
+                        &self.workspace,
+                        action,
+                    )
                 }
                 #[cfg(not(target_os = "linux"))]
                 {

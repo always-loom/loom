@@ -407,7 +407,7 @@ async fn dispatch_action(
                     for warning in warnings {
                         app.attachment_warning(warning);
                     }
-                    submit_task(task, display, attachments, app, session).await?;
+                    submit_task(task, display, attachments, app, core, session).await?;
                 }
                 nonius_core::InputCommand::Custom { name, args, prompt }
                 | nonius_core::InputCommand::Skill { name, args, prompt } => {
@@ -430,7 +430,7 @@ async fn dispatch_action(
                     for warning in warnings {
                         app.attachment_warning(warning);
                     }
-                    submit_task(prompt, display, attachments, app, session).await?;
+                    submit_task(prompt, display, attachments, app, core, session).await?;
                 }
                 nonius_core::InputCommand::Tool { name, arguments } => {
                     let display = if arguments == "{}" {
@@ -1286,13 +1286,16 @@ async fn submit_task(
     display: String,
     attachments: Vec<nonius_protocol::attachment::Attachment>,
     app: &mut App,
+    core: &nonius_core::Core,
     session: &nonius_core::CoreSession,
 ) -> Result<()> {
     app.begin_turn(display);
+    let enriched =
+        core.enrich_prompt_with_code_context(&task, nonius_core::DEFAULT_CODE_CONTEXT_TOKENS);
     if let Err(error) = session
         .handle()
         .submit(Op::UserInput(UserInput {
-            text: task,
+            text: enriched,
             attachments,
         }))
         .await
