@@ -756,6 +756,41 @@ async fn dispatch_action(
             }
             ProviderDialogAction::None | ProviderDialogAction::Cancel => {}
         },
+        AppAction::BoardAction(action) => {
+            use crate::ui::board_view::BoardAction;
+            let result = match action {
+                BoardAction::Create { title, description } => {
+                    let id = format!(
+                        "task-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0)
+                    );
+                    core.create_board_task(&id, &title, &description)
+                        .map(|_| ())
+                }
+                BoardAction::Update {
+                    id,
+                    title,
+                    description,
+                } => core
+                    .update_board_task(&id, &title, &description)
+                    .map(|_| ()),
+                BoardAction::Move { id, status } => {
+                    core.transition_board_task(&id, status).map(|_| ())
+                }
+                BoardAction::AssignAgent { id, agent } => core
+                    .assign_board_task_agent(&id, agent.as_deref())
+                    .map(|_| ()),
+                BoardAction::Delete { id } => core.delete_board_task(&id).map(|_| ()),
+                BoardAction::Close | BoardAction::None => Ok(()),
+            };
+            match result.and_then(|_| core.list_board_tasks()) {
+                Ok(tasks) => app.refresh_board_view(tasks),
+                Err(error) => app.input_error(format!("Board action failed: {error}")),
+            }
+        }
         AppAction::ResumeSession(session_id) => match core.resume_session(&session_id).await {
             Ok(resumed) => activate_session(resumed, app, session, events).await,
             Err(error) => app.input_error(format!("Could not resume session: {error}")),
@@ -812,6 +847,24 @@ async fn run_tui_command(
     file_results: &mpsc::UnboundedSender<FileSearchTaskResult>,
 ) -> Result<()> {
     match command {
+        "board" | "tasks" => match core.list_board_tasks() {
+            Ok(tasks) => app.open_board_view(tasks),
+            Err(error) => app.input_error(format!("Could not load task board: {error}")),
+        },
+        "jobs" => match core.list_background_jobs() {
+            Ok(jobs) if jobs.is_empty() => {
+                app.push_notice("No background jobs for this workspace.".into())
+            }
+            Ok(jobs) => {
+                let summary = jobs
+                    .iter()
+                    .map(|j| format!("- {} [{}] {}", j.id, j.status.as_db(), j.command_or_prompt))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                app.push_notice(format!("Background jobs:\n{summary}"));
+            }
+            Err(error) => app.input_error(format!("Could not list background jobs: {error}")),
+        },
         "attachments" => app.open_attachment_picker(core.draft_file_mentions(&app.draft_text())),
         "permissions" => app.open_permissions_picker(session.decision_mode()),
         "theme" => {
@@ -885,7 +938,7 @@ async fn run_tui_command(
             Err(error) => app.input_error(format!("Could not read git status: {error}")),
         },
         "diff" => match ui::git_view::run_git_diff(core.workspace_root()) {
-            Ok(diff) => app.push_notice(diff),
+            Ok(diff) => app.open_code_review(&diff),
             Err(error) => app.input_error(format!("Could not read git diff: {error}")),
         },
         "doctor" => app.show_doctor_report(core.tui_session_doctor_report(session)),

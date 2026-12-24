@@ -102,11 +102,10 @@ impl NetworkCapability {
             }
             Os::Macos => Self {
                 os,
-                enforces_port_limits: true,
-                enforces_udp_limits: true,
+                enforces_port_limits: false,
+                enforces_udp_limits: false,
                 enforces_domain_filtering: false,
-                summary: "macOS Seatbelt profile restricts network access (no domain filtering)"
-                    .into(),
+                summary: "macOS Seatbelt profile denies network access globally (no per-port filtering; no domain filtering)".into(),
             },
             Os::Windows => Self {
                 os,

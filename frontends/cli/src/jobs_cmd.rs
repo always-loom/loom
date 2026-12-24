@@ -1,9 +1,12 @@
 //! CLI subcommands for durable background jobs (`nonius jobs ...`).
 
 use clap::Subcommand;
-use nonius_core::{default_job_log_path, open_default_session_store, NewBackgroundJob};
+use nonius_core::{
+    append_bounded_job_log, default_job_log_path, open_default_session_store, read_bounded_job_log,
+    JobStatus, NewBackgroundJob, MAX_JOB_LOG_BYTES,
+};
 use nonius_protocol::{NoniusError, Result};
-use std::{fs, path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode, time::Duration};
 
 #[derive(Debug, Subcommand)]
 pub enum JobsCommand {
@@ -29,6 +32,15 @@ pub enum JobsCommand {
     Cancel { id: String },
     /// Resume/retry a paused, awaiting-approval, failed, or cancelled job.
     Resume { id: String },
+    /// Run the durable background job worker loop (never auto-approves gated jobs).
+    Worker {
+        /// Process at most one pass of currently queued jobs and exit.
+        #[arg(long)]
+        once: bool,
+        /// Poll interval in milliseconds when running continuously.
+        #[arg(long, default_value_t = 500)]
+        poll_ms: u64,
+    },
 }
 
 pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
@@ -90,7 +102,10 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                 .get_job(&id)
                 .map_err(|e| NoniusError::Internal(e.to_string()))?
                 .ok_or_else(|| NoniusError::Config(format!("job '{id}' not found")))?;
-            let text = fs::read_to_string(&job.log_path).unwrap_or_default();
+            let text =
+                read_bounded_job_log(Path::new(&job.log_path), MAX_JOB_LOG_BYTES).map_err(|e| {
+                    NoniusError::Internal(format!("failed to read log '{}': {e}", job.log_path))
+                })?;
             if text.is_empty() {
                 println!("(no log output yet for '{}')", job.id);
             } else {
@@ -120,6 +135,45 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
                 Err(NoniusError::Config(format!(
                     "job '{id}' not found or not resumable"
                 )))
+            }
+        }
+        JobsCommand::Worker { once, poll_ms } => {
+            let recovered = store
+                .recover_interrupted_jobs()
+                .map_err(|e| NoniusError::Internal(e.to_string()))?;
+            if recovered > 0 {
+                println!("Recovered {recovered} interrupted job(s) to queued.");
+            }
+            loop {
+                let Some(job) = store
+                    .claim_next_queued_job(None)
+                    .map_err(|e| NoniusError::Internal(e.to_string()))?
+                else {
+                    if once {
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    std::thread::sleep(Duration::from_millis(poll_ms.max(50)));
+                    continue;
+                };
+                // Safety invariant: unattended background workers NEVER auto-approve
+                // shell/network/write execution; pause for explicit user review.
+                let reason = format!(
+                    "unattended worker paused '{}' (run interactively after explicit approval)",
+                    job.command_or_prompt
+                );
+                let _ = store
+                    .pause_job_for_approval(&job.id, &reason)
+                    .map_err(|e| NoniusError::Internal(e.to_string()))?;
+                let _ = append_bounded_job_log(
+                    Path::new(&job.log_path),
+                    b"[status] awaiting_approval\n",
+                    MAX_JOB_LOG_BYTES,
+                );
+                println!(
+                    "Paused {} -> {}",
+                    job.id,
+                    JobStatus::AwaitingApproval.as_db()
+                );
             }
         }
     }

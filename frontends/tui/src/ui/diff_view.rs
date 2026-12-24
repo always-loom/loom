@@ -309,8 +309,38 @@ impl CodeReviewState {
         let mut sections: Vec<(String, String)> = Vec::new();
         let mut current_name = String::from("patch");
         let mut current_buf = String::new();
+        let mut old_remaining: usize = 0;
+        let mut new_remaining: usize = 0;
 
         for line in diff.lines() {
+            let in_hunk = old_remaining > 0 || new_remaining > 0;
+            if in_hunk {
+                if line.starts_with('+') {
+                    new_remaining = new_remaining.saturating_sub(1);
+                } else if line.starts_with('-') {
+                    old_remaining = old_remaining.saturating_sub(1);
+                } else if line.starts_with(' ') {
+                    old_remaining = old_remaining.saturating_sub(1);
+                    new_remaining = new_remaining.saturating_sub(1);
+                } else if line.starts_with('\\') {
+                    // "\ No newline at end of file" does not consume hunk lines.
+                } else {
+                    old_remaining = 0;
+                    new_remaining = 0;
+                }
+                current_buf.push_str(line);
+                current_buf.push('\n');
+                continue;
+            }
+
+            if let Some((old_c, new_c)) = parse_hunk_counts(line) {
+                old_remaining = old_c;
+                new_remaining = new_c;
+                current_buf.push_str(line);
+                current_buf.push('\n');
+                continue;
+            }
+
             let is_git_header = line.starts_with("diff --git ");
             let is_file_start =
                 line.starts_with("--- ") && !current_buf.is_empty() && current_buf.contains("@@");
@@ -318,13 +348,19 @@ impl CodeReviewState {
                 sections.push((current_name.clone(), std::mem::take(&mut current_buf)));
             }
             if is_git_header {
-                if let Some(b_path) = line.split_whitespace().nth(3) {
-                    current_name = b_path.strip_prefix("b/").unwrap_or(b_path).to_owned();
+                if let Some(parsed) = parse_git_diff_dest(line) {
+                    current_name = parsed;
                 }
             } else if let Some(path) = line.strip_prefix("+++ ") {
-                let clean = path.trim();
+                let clean = path.trim().trim_matches('"');
                 let clean = clean.strip_prefix("b/").unwrap_or(clean);
                 if clean != "/dev/null" && !clean.is_empty() {
+                    current_name = clean.to_owned();
+                }
+            } else if let Some(path) = line.strip_prefix("--- ") {
+                let clean = path.trim().trim_matches('"');
+                let clean = clean.strip_prefix("a/").unwrap_or(clean);
+                if clean != "/dev/null" && !clean.is_empty() && current_name == "patch" {
                     current_name = clean.to_owned();
                 }
             }
@@ -370,21 +406,31 @@ impl CodeReviewState {
     }
 
     /// Attach an inline comment to the active file's hunk (and optional line number).
-    pub fn add_comment(&mut self, hunk_index: usize, line: Option<usize>, body: impl Into<String>) {
+    /// Returns `false` if the comment is empty, there is no active file, or `hunk_index` is out of range.
+    pub fn add_comment(
+        &mut self,
+        hunk_index: usize,
+        line: Option<usize>,
+        body: impl Into<String>,
+    ) -> bool {
         let body = body.into();
         let trimmed = body.trim();
         if trimmed.is_empty() {
-            return;
+            return false;
         }
-        let Some((file, _)) = self.files.get(self.active_file) else {
-            return;
+        let Some((file, diff)) = self.files.get(self.active_file) else {
+            return false;
         };
+        if hunk_index >= diff.hunks.len() {
+            return false;
+        }
         self.comments.push(InlineComment {
             file: file.clone(),
             hunk_index,
             line,
             body: trimmed.to_owned(),
         });
+        true
     }
 
     pub fn comments_for_active_file(&self) -> Vec<&InlineComment> {
@@ -420,6 +466,39 @@ impl CodeReviewState {
             ))
         }
     }
+}
+
+/// Extract destination path from `diff --git a/... b/...`, handling spaces.
+fn parse_git_diff_dest(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("diff --git ")?;
+    if let Some((_, b_part)) = rest.rsplit_once(" b/") {
+        return Some(b_part.trim().trim_matches('"').to_owned());
+    }
+    rest.split_whitespace().last().map(|s| {
+        s.strip_prefix("b/")
+            .unwrap_or(s)
+            .trim_matches('"')
+            .to_owned()
+    })
+}
+
+/// Parse `@@ -old_start[,old_count] +new_start[,new_count] @@` into `(old_count, new_count)`.
+fn parse_hunk_counts(header: &str) -> Option<(usize, usize)> {
+    let rest = header.strip_prefix("@@")?.trim_start();
+    let end = rest.find("@@")?;
+    let range_part = rest[..end].trim();
+    let mut parts = range_part.split_whitespace();
+    let old_part = parts.next()?.strip_prefix('-')?;
+    let new_part = parts.next()?.strip_prefix('+')?;
+    let old_count = old_part
+        .split_once(',')
+        .map(|(_, c)| c.parse().ok())
+        .unwrap_or(Some(1))?;
+    let new_count = new_part
+        .split_once(',')
+        .map(|(_, c)| c.parse().ok())
+        .unwrap_or(Some(1))?;
+    Some((old_count, new_count))
 }
 
 #[cfg(test)]
@@ -635,5 +714,25 @@ diff --git a/src/b.rs b/src/b.rs
 
         review.prev_file();
         assert_eq!(review.active_file_name(), Some("src/a.rs"));
+    }
+
+    #[test]
+    fn code_review_handles_header_like_content_spaces_and_invalid_hunk_index() {
+        let diff = "\
+diff --git a/docs/my notes.md b/docs/my notes.md
+--- a/docs/my notes.md
++++ b/docs/my notes.md
+@@ -1,3 +1,3 @@
+ --- not a header
+-old line
+++++ also not a header
+";
+        let mut review = CodeReviewState::parse_multi_file(diff);
+        assert_eq!(review.file_count(), 1);
+        assert_eq!(review.active_file_name(), Some("docs/my notes.md"));
+        assert!(!review.add_comment(999, Some(1), "invalid hunk"));
+        assert!(review.comments.is_empty());
+        assert!(review.add_comment(0, Some(1), "valid note"));
+        assert_eq!(review.comments.len(), 1);
     }
 }

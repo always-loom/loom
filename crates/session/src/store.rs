@@ -112,7 +112,6 @@ pub struct SessionStore {
 impl SessionStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        #[cfg(unix)]
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             if !parent.exists() {
                 std::fs::create_dir_all(parent).map_err(|error| {
@@ -121,6 +120,7 @@ impl SessionStore {
                         parent.display()
                     ))
                 })?;
+                #[cfg(unix)]
                 set_private_mode(parent, 0o700)?;
             }
         }

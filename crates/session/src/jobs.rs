@@ -90,22 +90,32 @@ pub struct NewBackgroundJob {
     pub log_path: String,
 }
 
-/// Resolve the default bounded log path under `$NONIUS_HOME/jobs/<id>.log`.
+/// Resolve a collision-free, case-insensitive-safe bounded log path under
+/// `$NONIUS_HOME/jobs/<prefix>-<fnv1a64>.log`.
 pub fn default_job_log_path(nonius_home: &Path, job_id: &str) -> PathBuf {
-    let safe_id: String = job_id
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in job_id.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let safe_prefix: String = job_id
         .chars()
+        .take(40)
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
+                c.to_ascii_lowercase()
             } else {
                 '_'
             }
         })
         .collect();
-    nonius_home.join("jobs").join(format!("{safe_id}.log"))
+    nonius_home
+        .join("jobs")
+        .join(format!("{safe_prefix}-{hash:016x}.log"))
 }
 
 /// Append `chunk` to `log_path`, capping total file size at `max_bytes`.
+/// If `chunk` is valid UTF-8, truncation backs up to a valid UTF-8 character boundary.
 /// Returns `Ok(true)` if bytes were written or `Ok(false)` when already at cap.
 pub fn append_bounded_job_log(
     log_path: &Path,
@@ -122,13 +132,35 @@ pub fn append_bounded_job_log(
         return Ok(false);
     }
     let allowed = (max_bytes - current_len) as usize;
-    let slice = &chunk[..chunk.len().min(allowed)];
+    let mut end = chunk.len().min(allowed);
+    if end < chunk.len() && std::str::from_utf8(chunk).is_ok() {
+        while end > 0 && std::str::from_utf8(&chunk[..end]).is_err() {
+            end -= 1;
+        }
+    }
+    if end == 0 {
+        return Ok(false);
+    }
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(log_path)?;
-    file.write_all(slice)?;
+    file.write_all(&chunk[..end])?;
     Ok(true)
+}
+
+/// Read up to `max_bytes` from a job log file using lossy UTF-8 decoding.
+/// Returns `Ok(String::new())` only if the file does not exist yet; surfaces other I/O errors.
+pub fn read_bounded_job_log(log_path: &Path, max_bytes: u64) -> std::io::Result<String> {
+    use std::io::Read;
+    let file = match fs::File::open(log_path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e),
+    };
+    let mut buf = Vec::new();
+    file.take(max_bytes).read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 impl SessionStore {
@@ -215,20 +247,98 @@ impl SessionStore {
     }
 
     /// Pause a background job awaiting explicit user approval (never auto-approve).
+    /// Only transitions from `queued` or `running`; terminal states are preserved.
     pub fn pause_job_for_approval(&self, id: &str, reason: &str) -> Result<bool> {
-        if let Some(job) = self.get_job(id)? {
-            let line = format!("[awaiting_approval] {reason}\n");
-            let _ = append_bounded_job_log(
-                Path::new(&job.log_path),
-                line.as_bytes(),
-                MAX_JOB_LOG_BYTES,
-            );
+        let now = timestamp_now()?;
+        let changed = self.connection.execute(
+            "UPDATE background_jobs
+             SET status = ?1, exit_code = NULL, updated_at = ?2
+             WHERE id = ?3 AND status IN ('queued', 'running')",
+            params![JobStatus::AwaitingApproval.as_db(), now, id],
+        )?;
+        if changed > 0 {
+            if let Some(job) = self.get_job(id)? {
+                let line = format!("[awaiting_approval] {reason}\n");
+                let _ = append_bounded_job_log(
+                    Path::new(&job.log_path),
+                    line.as_bytes(),
+                    MAX_JOB_LOG_BYTES,
+                );
+            }
         }
-        self.update_job_status(id, JobStatus::AwaitingApproval, None)
+        Ok(changed > 0)
     }
 
+    /// Cancel a non-terminal background job. Terminal states (`completed`, `failed`,
+    /// `cancelled`) are never overwritten and preserve their `exit_code`.
     pub fn cancel_job(&self, id: &str) -> Result<bool> {
-        self.update_job_status(id, JobStatus::Cancelled, None)
+        let now = timestamp_now()?;
+        let changed = self.connection.execute(
+            "UPDATE background_jobs
+             SET status = ?1, updated_at = ?2
+             WHERE id = ?3 AND status IN ('queued', 'running', 'awaiting_approval', 'paused')",
+            params![JobStatus::Cancelled.as_db(), now, id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Atomically claim the next queued job for execution (transactional lease).
+    /// Two concurrent workers can never claim the same job.
+    pub fn claim_next_queued_job(&self, workspace: Option<&str>) -> Result<Option<BackgroundJob>> {
+        let tx = self.connection.unchecked_transaction()?;
+        let next_id: Option<String> = match workspace {
+            Some(ws) => tx
+                .query_row(
+                    "SELECT id FROM background_jobs
+                     WHERE status = 'queued' AND workspace = ?1
+                     ORDER BY created_at ASC, id ASC LIMIT 1",
+                    params![ws],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => tx
+                .query_row(
+                    "SELECT id FROM background_jobs
+                     WHERE status = 'queued'
+                     ORDER BY created_at ASC, id ASC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        };
+        let Some(id) = next_id else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let now = timestamp_now()?;
+        let updated = tx.execute(
+            "UPDATE background_jobs SET status = 'running', updated_at = ?1 WHERE id = ?2 AND status = 'queued'",
+            params![now, id],
+        )?;
+        let job = if updated > 0 {
+            tx.query_row(
+                "SELECT id, workspace, command_or_prompt, schedule, status, log_path, created_at, updated_at, exit_code
+                 FROM background_jobs WHERE id = ?1",
+                params![id],
+                job_from_row,
+            )
+            .optional()?
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(job)
+    }
+
+    /// Recover jobs left in `running` state after an unclean worker exit by
+    /// moving them back to `queued`.
+    pub fn recover_interrupted_jobs(&self) -> Result<usize> {
+        let now = timestamp_now()?;
+        let changed = self.connection.execute(
+            "UPDATE background_jobs SET status = 'queued', updated_at = ?1 WHERE status = 'running'",
+            params![now],
+        )?;
+        Ok(changed)
     }
 
     pub fn resume_job(&self, id: &str) -> Result<bool> {
@@ -348,5 +458,68 @@ mod tests {
             assert_eq!(JobStatus::from_db(status.as_db()).unwrap(), status);
         }
         assert!(JobStatus::from_db("bogus").is_err());
+    }
+
+    #[test]
+    fn log_paths_are_collision_free_and_utf8_safe_and_terminal_states_stick() {
+        let dir = std::env::temp_dir().join(format!("nonius-jobs-r8-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Collision-free across punctuation & casing.
+        let p1 = default_job_log_path(&dir, "job/1");
+        let p2 = default_job_log_path(&dir, "job_1");
+        let p3 = default_job_log_path(&dir, "JOB_1");
+        assert_ne!(p1, p2);
+        assert_ne!(p2, p3);
+
+        // UTF-8 boundary-safe truncation (4-byte emoji).
+        let utf8_log = dir.join("utf8.log");
+        assert!(append_bounded_job_log(&utf8_log, "a😀b".as_bytes(), 3).unwrap());
+        let raw = fs::read(&utf8_log).unwrap();
+        assert_eq!(std::str::from_utf8(&raw).unwrap(), "a");
+        assert_eq!(read_bounded_job_log(&utf8_log, 64).unwrap(), "a");
+
+        // Terminal state cannot be overwritten by cancel or pause.
+        let store = SessionStore::open(dir.join("sessions.sqlite3")).unwrap();
+        store
+            .enqueue_job(NewBackgroundJob {
+                id: "done-1".into(),
+                workspace: "/ws".into(),
+                command_or_prompt: "echo ok".into(),
+                schedule: None,
+                log_path: p1.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        assert!(store
+            .update_job_status("done-1", JobStatus::Completed, Some(0))
+            .unwrap());
+        assert!(!store.cancel_job("done-1").unwrap());
+        assert!(!store.pause_job_for_approval("done-1", "late").unwrap());
+        let job = store.get_job("done-1").unwrap().unwrap();
+        assert_eq!(job.status, JobStatus::Completed);
+        assert_eq!(job.exit_code, Some(0));
+
+        // Claim & recovery semantics.
+        store
+            .enqueue_job(NewBackgroundJob {
+                id: "q-1".into(),
+                workspace: "/ws".into(),
+                command_or_prompt: "echo hi".into(),
+                schedule: None,
+                log_path: p2.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        let claimed = store.claim_next_queued_job(Some("/ws")).unwrap().unwrap();
+        assert_eq!(claimed.id, "q-1");
+        assert_eq!(claimed.status, JobStatus::Running);
+        assert!(store.claim_next_queued_job(Some("/ws")).unwrap().is_none());
+        assert_eq!(store.recover_interrupted_jobs().unwrap(), 1);
+        assert_eq!(
+            store.get_job("q-1").unwrap().unwrap().status,
+            JobStatus::Queued
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

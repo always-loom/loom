@@ -25,7 +25,8 @@ pub struct SymbolEntry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIndexEntry {
-    pub mtime_secs: u64,
+    pub mtime_nanos: u128,
+    pub content_hash: u64,
     pub size: u64,
     pub symbols: Vec<SymbolEntry>,
     pub imports: Vec<String>,
@@ -70,17 +71,17 @@ impl WorkspaceCodeIndex {
             if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
                 continue;
             }
-            let mtime_secs = meta
+            let mtime_nanos = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
+                .map(|d| d.as_nanos())
                 .unwrap_or(0);
             let size = meta.len();
-            seen.insert(rel.clone());
 
             if let Some(existing) = self.files.get(&rel) {
-                if existing.mtime_secs == mtime_secs && existing.size == size {
+                if existing.mtime_nanos == mtime_nanos && existing.size == size {
+                    seen.insert(rel);
                     continue;
                 }
             }
@@ -88,9 +89,19 @@ impl WorkspaceCodeIndex {
             let Ok(content) = fs::read_to_string(&abs) else {
                 continue;
             };
+            let content_hash = fnv1a_64(content.as_bytes());
+            seen.insert(rel.clone());
+            if let Some(existing) = self.files.get(&rel) {
+                if existing.content_hash == content_hash && existing.size == size {
+                    if let Some(entry) = self.files.get_mut(&rel) {
+                        entry.mtime_nanos = mtime_nanos;
+                    }
+                    continue;
+                }
+            }
             self.files.insert(
                 rel.clone(),
-                extract_fallback_entry(&rel, &content, mtime_secs, size),
+                extract_fallback_entry(&rel, &content, mtime_nanos, content_hash, size),
             );
             updated += 1;
         }
@@ -222,7 +233,22 @@ fn is_source_file(rel_path: &str) -> bool {
         .is_some_and(|ext| EXTS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-fn extract_fallback_entry(path: &str, content: &str, mtime_secs: u64, size: u64) -> FileIndexEntry {
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn extract_fallback_entry(
+    path: &str,
+    content: &str,
+    mtime_nanos: u128,
+    content_hash: u64,
+    size: u64,
+) -> FileIndexEntry {
     let mut symbols = Vec::new();
     let mut imports = Vec::new();
     let mut identifiers = BTreeSet::new();
@@ -257,7 +283,8 @@ fn extract_fallback_entry(path: &str, content: &str, mtime_secs: u64, size: u64)
     }
 
     FileIndexEntry {
-        mtime_secs,
+        mtime_nanos,
+        content_hash,
         size,
         symbols,
         imports,
@@ -356,6 +383,25 @@ mod tests {
         assert!(full.contains("TokenBucket"));
         let tiny = index.retrieve_context("TokenBucket refill_tokens", 1);
         assert!(tiny.len() <= 4);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refreshes_same_size_edit_within_same_second() {
+        let dir = temp_dir("same-size-edit");
+        let file = dir.join("sample.rs");
+        fs::write(&file, "pub fn alpha() {}\n").unwrap();
+
+        let mut index = WorkspaceCodeIndex::new(&dir);
+        assert_eq!(index.refresh().unwrap(), 1);
+        assert_eq!(index.symbols_matching("alpha").len(), 1);
+
+        // Same byte length edit immediately (within 400ms / same wall-clock second).
+        fs::write(&file, "pub fn bravo() {}\n").unwrap();
+        assert_eq!(index.refresh().unwrap(), 1);
+        assert!(index.symbols_matching("alpha").is_empty());
+        assert_eq!(index.symbols_matching("bravo").len(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

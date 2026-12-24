@@ -20,6 +20,7 @@ use crate::{
     theme::Theme,
     trust_dialog::{TrustDecision, TrustPrompt},
     ui::{
+        board_view::{BoardAction, BoardView},
         choice_picker::{self, ChoiceAction, ChoiceKind, ChoicePickerState},
         command_view, compat,
         composer::{self, BorderTone},
@@ -159,11 +160,15 @@ pub enum AppAction {
         workspace: PathBuf,
         trusted: bool,
     },
+    BoardAction(BoardAction),
     Quit,
 }
 
 /// TUI-only commands that do not pass through `Core`.
 pub(crate) const TUI_COMMANDS: &[(&str, &str)] = &[
+    ("board", "Open persistent Kanban task board"),
+    ("tasks", "Alias for /board"),
+    ("jobs", "List durable background jobs"),
     ("attachments", "Review and remove draft attachments"),
     ("compact", "Summarize older conversation history"),
     ("copy", "Copy the last assistant response"),
@@ -329,6 +334,8 @@ pub struct App {
     command_palette: Option<CommandPaletteState>,
     choice_picker: Option<ChoicePickerState>,
     worktree_modal: Option<WorktreeModalState>,
+    board_view: Option<BoardView>,
+    code_review: Option<ui_diff_view::CodeReviewState>,
     session_modal: Option<SessionModalState>,
     onboarding: Option<OnboardingState>,
     diagnostics: Option<diagnostics::DiagnosticsCardState>,
@@ -399,6 +406,8 @@ impl App {
             command_palette: None,
             choice_picker: None,
             worktree_modal: None,
+            board_view: None,
+            code_review: None,
             session_modal: None,
             onboarding: None,
             diagnostics: None,
@@ -515,6 +524,45 @@ impl App {
                     return AppAction::Submit(format!("/export {value}"));
                 }
                 ChoiceAction::None => {}
+            }
+            return AppAction::None;
+        }
+        if let Some(board) = self.board_view.as_mut() {
+            let action = board.handle_key(key);
+            return match action {
+                BoardAction::Close => {
+                    self.board_view = None;
+                    AppAction::None
+                }
+                BoardAction::None => AppAction::None,
+                other => AppAction::BoardAction(other),
+            };
+        }
+        if let Some(review) = self.code_review.as_mut() {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => self.code_review = None,
+                KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => review.next_file(),
+                KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => review.prev_file(),
+                KeyCode::Char(' ')
+                | KeyCode::Down
+                | KeyCode::Char('j')
+                | KeyCode::Up
+                | KeyCode::Char('k')
+                | KeyCode::Char('a')
+                | KeyCode::Char('d') => {
+                    if let Some(diff) = review.active_diff_mut() {
+                        diff.handle_key(key.code);
+                    }
+                }
+                KeyCode::Char('x') => {
+                    let prompt = review.build_fix_request();
+                    self.code_review = None;
+                    if let Some(prompt) = prompt {
+                        return AppAction::Submit(prompt);
+                    }
+                    self.push_notice("No rejected hunks or inline comments to send.".into());
+                }
+                _ => {}
             }
             return AppAction::None;
         }
@@ -1716,6 +1764,24 @@ impl App {
         self.worktree_modal = Some(WorktreeModalState::new(Vec::new()));
     }
 
+    pub fn open_board_view(&mut self, tasks: Vec<nonius_core::Task>) {
+        self.board_view = Some(BoardView::new(tasks));
+    }
+
+    pub fn refresh_board_view(&mut self, tasks: Vec<nonius_core::Task>) {
+        if let Some(board) = self.board_view.as_mut() {
+            board.set_tasks(tasks);
+        }
+    }
+
+    pub fn open_code_review(&mut self, diff: &str) {
+        if diff.trim().is_empty() {
+            self.push_notice("No uncommitted changes to review.".into());
+            return;
+        }
+        self.code_review = Some(ui_diff_view::CodeReviewState::parse_multi_file(diff));
+    }
+
     pub fn open_onboarding_wizard(&mut self) {
         self.onboarding = Some(OnboardingState::new());
     }
@@ -2627,6 +2693,29 @@ impl App {
         }
         if let Some(modal) = &self.worktree_modal {
             worktree_modal::render_worktree_modal(frame, frame.area(), modal, &theme);
+        }
+        if let Some(board) = &self.board_view {
+            board.render(frame, frame.area(), &theme);
+        }
+        if let Some(review) = &self.code_review {
+            let area = frame.area();
+            frame.render_widget(ratatui::widgets::Clear, area);
+            let title = format!(
+                " Code Review (/diff) [{}/{}] {} — Tab file, j/k hunk, Space toggle, a all, d reject, x request fix, Esc close ",
+                review.active_file + 1,
+                review.file_count().max(1),
+                review.active_file_name().unwrap_or("patch")
+            );
+            let block = ratatui::widgets::Block::default()
+                .borders(ratatui::widgets::Borders::ALL)
+                .title(title)
+                .border_style(theme.border_focused);
+            let lines = review
+                .files
+                .get(review.active_file)
+                .map(|(_, d)| ui_diff_view::render_inline_diff(d, &theme))
+                .unwrap_or_default();
+            frame.render_widget(Paragraph::new(lines).block(block), area);
         }
         if let Some(modal) = &self.session_modal {
             session_modal::render_session_modal(frame, frame.area(), modal, &theme);

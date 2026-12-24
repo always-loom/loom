@@ -37,8 +37,8 @@ pub use nonius_sandbox::windows::run_worker as run_sandbox_worker;
 use nonius_sandbox::SandboxPolicy;
 use nonius_security::{audit_log::AuditLog, budget::CostLimit, secrets::SecretScanner};
 pub use nonius_session::{
-    append_bounded_job_log, default_job_log_path, BackgroundJob, JobStatus, NewBackgroundJob,
-    NewTask, Task, TaskStatus, MAX_JOB_LOG_BYTES,
+    append_bounded_job_log, default_job_log_path, read_bounded_job_log, BackgroundJob, JobStatus,
+    NewBackgroundJob, NewTask, Task, TaskStatus, MAX_JOB_LOG_BYTES,
 };
 use nonius_session::{NewSession, SessionError, SessionStore};
 use nonius_skills::{SkillIndex, SkillRoot};
@@ -1035,6 +1035,38 @@ impl Core {
             .lock()
             .map_err(|_| NoniusError::Internal("session store lock is poisoned".into()))?;
         store.delete_task(id).map_err(session_error)
+    }
+
+    /// Retrieve incremental LSP/fallback symbol & reference context for `query`,
+    /// cached under `$NONIUS_HOME/code-index/`, redacted with [`SecretScanner`],
+    /// and capped to `token_budget`.
+    pub fn smart_code_context(&self, query: &str, token_budget: usize) -> String {
+        let mut index = nonius_lsp::index::WorkspaceCodeIndex::new(&self.workspace_root);
+        let cache_path = Os::current()
+            .and_then(|os| nonius_home(os, &std::env::vars().collect::<Environment>()))
+            .map(|home| {
+                home.join("code-index")
+                    .join(format!("{}.json", workspace_id(&self.workspace_root)))
+            });
+        if let Some(ref path) = cache_path {
+            if let Ok(cached) = nonius_lsp::index::WorkspaceCodeIndex::load_cache(path) {
+                if cached.root == self.workspace_root.to_string_lossy() {
+                    index = cached;
+                }
+            }
+        }
+        let _ = index.refresh();
+        if let Some(ref path) = cache_path {
+            let _ = index.save_cache(path);
+        }
+        let raw = index.retrieve_context(query, token_budget);
+        if raw.is_empty() {
+            return raw;
+        }
+        match build_secret_scanner(&self.config) {
+            Ok(scanner) => scanner.redact(&raw),
+            Err(_) => String::new(),
+        }
     }
 
     /// Enqueue a durable background job stored in SQLite with a bounded log under `$NONIUS_HOME/jobs/`.

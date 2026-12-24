@@ -96,25 +96,44 @@ impl PermissionManager {
         &self.network_policy
     }
 
+    /// Build a normalized permission request for a network target and optional port.
+    pub fn network_request(
+        tool: impl Into<String>,
+        resource: impl AsRef<str>,
+        port: Option<u16>,
+    ) -> PermissionRequest {
+        let host = resource.as_ref().trim();
+        let scoped = match port {
+            Some(p) => format!("{host}:{p}"),
+            None => host.to_owned(),
+        };
+        PermissionRequest {
+            tool: tool.into(),
+            action: PermissionAction::Network,
+            resource: scoped,
+        }
+    }
+
     /// Evaluate a decoupled network request (e.g. `npm install` or `cargo fetch`).
     ///
     /// Granting network access here never escalates filesystem `SandboxPolicy` to `Full`.
+    /// Out-of-list ports still honor an explicit one-time grant via [`Self::resolve`].
     pub fn check_network(
         &self,
         tool: &str,
         resource: &str,
         port: Option<u16>,
     ) -> PermissionOutcome {
-        let request = PermissionRequest {
-            tool: tool.to_owned(),
-            action: PermissionAction::Network,
-            resource: resource.to_owned(),
-        };
+        let request = Self::network_request(tool, resource, port);
         match &self.network_policy {
             NetworkPolicy::AllowSession => return PermissionOutcome::Allowed,
             NetworkPolicy::AllowPorts(ports) => {
                 if let Some(p) = port {
                     if ports.contains(&p) {
+                        return PermissionOutcome::Allowed;
+                    }
+                    // Still allow an explicit one-time approval for this exact host+port.
+                    if let PermissionOutcome::Allowed = self.check(&request) {
                         return PermissionOutcome::Allowed;
                     }
                     return PermissionOutcome::RequiresApproval(format!(
@@ -216,9 +235,12 @@ impl PermissionManager {
         ) {
             return PermissionOutcome::Denied("approval denied".into());
         }
-        if request.action == PermissionAction::Network && decision == Approval::AllowForSession {
+        if request.action == PermissionAction::Network
+            && decision == Approval::AllowForSession
+            && self.network_policy != NetworkPolicy::AllowSession
+        {
             return PermissionOutcome::Denied(
-                "network access can only be approved for one call".into(),
+                "network access can only be approved for one call unless network policy allows session grants".into(),
             );
         }
         let key = self.approval_key(request);
@@ -744,11 +766,7 @@ mod tests {
         ));
         assert_eq!(port_mgr.policy(), SandboxPolicy::WorkspaceWrite);
 
-        let req = PermissionRequest {
-            tool: "shell".into(),
-            action: PermissionAction::Network,
-            resource: "registry.npmjs.org".into(),
-        };
+        let req = PermissionManager::network_request("shell", "registry.npmjs.org", Some(443));
         assert_eq!(
             manager.resolve(&req, Approval::Allow),
             PermissionOutcome::Allowed
@@ -760,6 +778,21 @@ mod tests {
         // Single-use grant consumed; next call requires approval again.
         assert!(matches!(
             manager.check_network("shell", "registry.npmjs.org", Some(443)),
+            PermissionOutcome::RequiresApproval(_)
+        ));
+        // Out-of-list port honors explicit one-time grant for that exact host+port.
+        let port22 = PermissionManager::network_request("shell", "example.com", Some(22));
+        assert_eq!(
+            port_mgr.resolve(&port22, Approval::Allow),
+            PermissionOutcome::Allowed
+        );
+        assert_eq!(
+            port_mgr.check_network("shell", "example.com", Some(22)),
+            PermissionOutcome::Allowed
+        );
+        // Different port still requires approval.
+        assert!(matches!(
+            port_mgr.check_network("shell", "example.com", Some(2222)),
             PermissionOutcome::RequiresApproval(_)
         ));
         assert_eq!(
