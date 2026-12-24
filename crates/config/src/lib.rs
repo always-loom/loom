@@ -37,7 +37,13 @@ pub fn ensure_default_global_config(path: &Path) -> std::io::Result<bool> {
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
+            let created_parent = !parent.exists();
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            if created_parent {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
         }
     }
     match fs::OpenOptions::new()
@@ -1880,6 +1886,16 @@ provider = "project"
         let path = temp.0.join("nested").join("config.toml");
 
         assert!(ensure_default_global_config(&path).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
         let created = fs::read_to_string(&path).unwrap();
         assert_eq!(created, DEFAULT_CONFIG_TEMPLATE);
 

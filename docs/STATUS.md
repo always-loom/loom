@@ -181,7 +181,7 @@ terbaru tercantum pada bagian Snapshot terverifikasi.
 | Indeks workspace | `crates/workspace/src/{file_index,mentions}.rs` | pencarian fuzzy path file, watcher, aturan mention, filter hidden, `.gitignore` dan `.noniusignore` | 6 |
 | Konfigurasi | `crates/config` | lapisan TOML global/proyek, `.env`, environment proses, profil, provider/API key, validasi, paths, migrasi versi, opsi TUI, `[sandbox]`, `[mcp.servers]` stdio/HTTP, impor JSON `mcpServers`, `[[tools]]` custom tool, resolusi token, helper URL/header untuk OAuth, penulisan atomik `toml_edit` (`update`), JSON Schema (`schema`); model baru default mengaktifkan tools | 54 |
 | Permission | `crates/permission` | policy evaluator, approval sekali/sesi/tolak, prompt, diff terbatas | 10 |
-| Sandbox | `crates/sandbox` | Landlock Linux fail-closed (ABI v10), profil Seatbelt, AppContainer Windows, execpolicy | 15 |
+| Sandbox | `crates/sandbox` | Landlock Linux (ABI 1–3 ditolak default; ABI 4–9 TCP-only; ABI 10+ TCP+UDP), profil Seatbelt, AppContainer Windows, execpolicy | 15 |
 | Tools | `crates/tools` | registry, read/write/edit, grep/glob, shell, apply_patch; path workspace, approval (dengan pratinjau diff), sandbox shell per OS, output terbatas, pembatalan, timeout, proses anak | 29 |
 | Lampiran | `crates/attachments` | deteksi ekstensi, resize gambar, ekstraksi PDF/Word/Excel/CSV, batas ukuran, resolusi path mention (mengabaikan `@skill:`) | 10 |
 | Prompt | `crates/prompt` | system prompt, instruksi proyek, skema tool, gaya jawaban, estimasi dan rencana compaction, tes snapshot | 13 |
@@ -360,7 +360,7 @@ dibatasi ke workspace aktif.
   instruksi pengguna dan tetap perlu ditinjau bila berasal dari repo pihak ketiga. Skill rusak dilewati sebagai warning
   (tidak menggagalkan sesi); `disable-model-invocation`
   menyembunyikan skill dari model/tool tetapi masih muncul di `nonius skills list`.
-- Pada `sandbox.policy = "workspace-write"` Landlock menolak jaringan, sehingga server berbasis `npx -y` yang perlu
+- Pada `sandbox.policy = "workspace-write"` Landlock membatasi jaringan sesuai ABI kernel (ABI 1–3 ditolak default kecuali `NONIUS_ALLOW_LANDLOCK_NO_NETWORK=1`; ABI 4–9 hanya membatasi TCP, UDP tidak dibatasi; ABI 10+ membatasi TCP+UDP), sehingga server berbasis `npx -y` yang perlu
   mengunduh paket memerlukan `policy = "full"` (atau paket yang sudah terpasang).
 - Tes resolver PATHEXT berjalan lintas OS. Tes MCP untuk penghentian proses turunan berjalan pada
   Unix. Penghentian proses dari terminal Windows tetap tercatat pada checklist manual.
