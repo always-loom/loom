@@ -282,60 +282,101 @@ impl SessionStore {
         Ok(changed > 0)
     }
 
-    /// Atomically claim the next queued job for execution (transactional lease).
+    /// Atomically claim the next queued job for execution with a lease owner and expiry.
     /// Two concurrent workers can never claim the same job.
-    pub fn claim_next_queued_job(&self, workspace: Option<&str>) -> Result<Option<BackgroundJob>> {
-        let tx = self.connection.unchecked_transaction()?;
-        let next_id: Option<String> = match workspace {
-            Some(ws) => tx
-                .query_row(
-                    "SELECT id FROM background_jobs
-                     WHERE status = 'queued' AND workspace = ?1
-                     ORDER BY created_at ASC, id ASC LIMIT 1",
-                    params![ws],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            None => tx
-                .query_row(
-                    "SELECT id FROM background_jobs
-                     WHERE status = 'queued'
-                     ORDER BY created_at ASC, id ASC LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()?,
-        };
-        let Some(id) = next_id else {
-            tx.commit()?;
-            return Ok(None);
-        };
-        let now = timestamp_now()?;
-        let updated = tx.execute(
-            "UPDATE background_jobs SET status = 'running', updated_at = ?1 WHERE id = ?2 AND status = 'queued'",
-            params![now, id],
-        )?;
-        let job = if updated > 0 {
-            tx.query_row(
-                "SELECT id, workspace, command_or_prompt, schedule, status, log_path, created_at, updated_at, exit_code
-                 FROM background_jobs WHERE id = ?1",
-                params![id],
-                job_from_row,
-            )
-            .optional()?
-        } else {
-            None
-        };
-        tx.commit()?;
-        Ok(job)
+    pub fn claim_next_queued_job_with_lease(
+        &self,
+        workspace: Option<&str>,
+        owner: &str,
+        lease_secs: i64,
+    ) -> Result<Option<BackgroundJob>> {
+        self.connection.execute_batch("BEGIN IMMEDIATE;")?;
+        let outcome = (|| -> Result<Option<BackgroundJob>> {
+            let next_id: Option<String> = match workspace {
+                Some(ws) => self
+                    .connection
+                    .query_row(
+                        "SELECT id FROM background_jobs
+                         WHERE status = 'queued' AND workspace = ?1
+                         ORDER BY created_at ASC, id ASC LIMIT 1",
+                        params![ws],
+                        |r| r.get(0),
+                    )
+                    .optional()?,
+                None => self
+                    .connection
+                    .query_row(
+                        "SELECT id FROM background_jobs
+                         WHERE status = 'queued'
+                         ORDER BY created_at ASC, id ASC LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?,
+            };
+            let Some(id) = next_id else {
+                return Ok(None);
+            };
+            let now = timestamp_now()?;
+            let expires_at = now.saturating_add(lease_secs.max(1));
+            let updated = self.connection.execute(
+                "UPDATE background_jobs
+                 SET status = 'running', lease_owner = ?1, lease_expires_at = ?2, updated_at = ?3
+                 WHERE id = ?4 AND status = 'queued'",
+                params![owner, expires_at, now, id],
+            )?;
+            if updated > 0 {
+                self.connection
+                    .query_row(
+                        "SELECT id, workspace, command_or_prompt, schedule, status, log_path, created_at, updated_at, exit_code
+                         FROM background_jobs WHERE id = ?1",
+                        params![id],
+                        job_from_row,
+                    )
+                    .optional()
+                    .map_err(Into::into)
+            } else {
+                Ok(None)
+            }
+        })();
+        match outcome {
+            Ok(job) => {
+                self.connection.execute_batch("COMMIT;")?;
+                Ok(job)
+            }
+            Err(err) => {
+                let _ = self.connection.execute_batch("ROLLBACK;");
+                Err(err)
+            }
+        }
     }
 
-    /// Recover jobs left in `running` state after an unclean worker exit by
-    /// moving them back to `queued`.
+    /// Atomically claim the next queued job with a default 5-minute lease.
+    pub fn claim_next_queued_job(&self, workspace: Option<&str>) -> Result<Option<BackgroundJob>> {
+        self.claim_next_queued_job_with_lease(workspace, "default", 300)
+    }
+
+    /// Extend the lease heartbeat for a running job owned by `owner`.
+    pub fn heartbeat_job_lease(&self, id: &str, owner: &str, lease_secs: i64) -> Result<bool> {
+        let now = timestamp_now()?;
+        let expires_at = now.saturating_add(lease_secs.max(1));
+        let changed = self.connection.execute(
+            "UPDATE background_jobs
+             SET lease_expires_at = ?1, updated_at = ?2
+             WHERE id = ?3 AND status = 'running' AND lease_owner = ?4",
+            params![expires_at, now, id, owner],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Recover jobs left in `running` state whose lease has expired.
+    /// Active jobs owned by a live worker (unexpired lease) are NEVER reclaimed.
     pub fn recover_interrupted_jobs(&self) -> Result<usize> {
         let now = timestamp_now()?;
         let changed = self.connection.execute(
-            "UPDATE background_jobs SET status = 'queued', updated_at = ?1 WHERE status = 'running'",
+            "UPDATE background_jobs
+             SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?1
+             WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?1)",
             params![now],
         )?;
         Ok(changed)
@@ -510,10 +551,25 @@ mod tests {
                 log_path: p2.to_string_lossy().into_owned(),
             })
             .unwrap();
-        let claimed = store.claim_next_queued_job(Some("/ws")).unwrap().unwrap();
+        let claimed = store
+            .claim_next_queued_job_with_lease(Some("/ws"), "worker-a", 60)
+            .unwrap()
+            .unwrap();
         assert_eq!(claimed.id, "q-1");
         assert_eq!(claimed.status, JobStatus::Running);
         assert!(store.claim_next_queued_job(Some("/ws")).unwrap().is_none());
+        // Live lease is NOT reclaimed.
+        assert_eq!(store.recover_interrupted_jobs().unwrap(), 0);
+        assert!(store.heartbeat_job_lease("q-1", "worker-a", 120).unwrap());
+        assert!(!store.heartbeat_job_lease("q-1", "worker-b", 120).unwrap());
+        // Force lease expiry and confirm recovery re-queues the job.
+        store
+            .connection
+            .execute(
+                "UPDATE background_jobs SET lease_expires_at = 0 WHERE id = 'q-1'",
+                [],
+            )
+            .unwrap();
         assert_eq!(store.recover_interrupted_jobs().unwrap(), 1);
         assert_eq!(
             store.get_job("q-1").unwrap().unwrap().status,

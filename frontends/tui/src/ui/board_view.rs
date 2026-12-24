@@ -321,7 +321,7 @@ impl BoardView {
             let label = match prompt {
                 BoardPrompt::NewTask => " New task title ",
                 BoardPrompt::EditTask { .. } => " Edit task title ",
-                BoardPrompt::AssignAgent { .. } => " Assign agent (blank clears) ",
+                BoardPrompt::AssignAgent { .. } => " Assign agent label (blank clears) ",
             };
             let input_block = Block::default()
                 .borders(Borders::ALL)

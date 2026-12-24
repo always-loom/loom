@@ -53,6 +53,42 @@ impl SandboxLaunch {
         args: &[String],
         allowed_env: &[String],
     ) -> Result<Self> {
+        Self::prepare_with_network(
+            os,
+            policy,
+            &crate::NetworkPolicy::Deny,
+            workspace,
+            program,
+            args,
+            allowed_env,
+        )
+    }
+
+    /// Prepare a sandboxed launch with an explicit [`crate::NetworkPolicy`]
+    /// decoupled from filesystem [`SandboxPolicy`].
+    ///
+    /// Granting network access never escalates filesystem policy to `Full`.
+    /// Rejects `AllowPorts` on backends that cannot enforce per-port rules.
+    pub fn prepare_with_network(
+        os: Os,
+        policy: SandboxPolicy,
+        network_policy: &crate::NetworkPolicy,
+        workspace: impl AsRef<Path>,
+        program: impl AsRef<Path>,
+        args: &[String],
+        allowed_env: &[String],
+    ) -> Result<Self> {
+        if policy != SandboxPolicy::Full {
+            if let crate::NetworkPolicy::AllowPorts(ports) = network_policy {
+                let cap = crate::NetworkCapability::for_os(os);
+                if !cap.enforces_port_limits {
+                    return Err(nonius_protocol::NoniusError::Config(format!(
+                        "network policy AllowPorts({ports:?}) cannot be enforced on {os:?}: {}",
+                        cap.summary
+                    )));
+                }
+            }
+        }
         let workspace = workspace.as_ref().to_path_buf();
         let program = program.as_ref();
         let (backend, program, args) = if policy == SandboxPolicy::Full {

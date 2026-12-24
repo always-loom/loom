@@ -372,6 +372,10 @@ impl ToolContext {
         &self.permissions
     }
 
+    pub fn network_policy(&self) -> &nonius_sandbox::NetworkPolicy {
+        self.permissions.network_policy()
+    }
+
     pub(crate) async fn authorize_file_write_preview(
         &self,
         tool: &str,

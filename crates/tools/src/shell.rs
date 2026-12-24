@@ -113,12 +113,14 @@ impl Tool for ShellTool {
 
         let mut args = self.selection.command_args.clone();
         args.push(arguments.command);
-        let launch = SandboxLaunch::prepare(
+        let launch = SandboxLaunch::prepare_with_network(
             context.os(),
             context.sandbox_policy(),
+            context.network_policy(),
             context.workspace_root(),
             &self.selection.program,
             &args,
+            &[],
         )?;
         let program = launch.program().to_owned();
         let args = launch.args().to_vec();

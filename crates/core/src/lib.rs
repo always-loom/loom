@@ -1056,6 +1056,19 @@ impl Core {
             }
         }
         let _ = index.refresh();
+        // Redact secrets BEFORE writing the code-index cache to disk so inline
+        // credentials never persist in `$NONIUS_HOME/code-index/*.json`.
+        let Ok(scanner) = build_secret_scanner(&self.config) else {
+            return String::new();
+        };
+        for entry in index.files.values_mut() {
+            for sym in &mut entry.symbols {
+                sym.signature = scanner.redact(&sym.signature);
+            }
+            for imp in &mut entry.imports {
+                *imp = scanner.redact(imp);
+            }
+        }
         if let Some(ref path) = cache_path {
             let _ = index.save_cache(path);
         }
@@ -1063,10 +1076,7 @@ impl Core {
         if raw.is_empty() {
             return raw;
         }
-        match build_secret_scanner(&self.config) {
-            Ok(scanner) => scanner.redact(&raw),
-            Err(_) => String::new(),
-        }
+        scanner.redact(&raw)
     }
 
     /// Enqueue a durable background job stored in SQLite with a bounded log under `$NONIUS_HOME/jobs/`.

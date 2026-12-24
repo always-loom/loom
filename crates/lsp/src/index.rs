@@ -79,14 +79,8 @@ impl WorkspaceCodeIndex {
                 .unwrap_or(0);
             let size = meta.len();
 
-            if let Some(existing) = self.files.get(&rel) {
-                if existing.mtime_nanos == mtime_nanos && existing.size == size {
-                    seen.insert(rel);
-                    continue;
-                }
-            }
-
             let Ok(content) = fs::read_to_string(&abs) else {
+                // Drop stale entry if file became unreadable or non-UTF-8.
                 continue;
             };
             let content_hash = fnv1a_64(content.as_bytes());
@@ -402,6 +396,14 @@ mod tests {
         assert_eq!(index.refresh().unwrap(), 1);
         assert!(index.symbols_matching("alpha").is_empty());
         assert_eq!(index.symbols_matching("bravo").len(), 1);
+
+        // Preserve identical mtime_nanos and size (simulate coarse FS clock).
+        let orig_mtime = fs::metadata(&file).unwrap().modified().unwrap();
+        fs::write(&file, "pub fn delta() {}\n").unwrap();
+        let _ = fs::File::open(&file).and_then(|f| f.set_modified(orig_mtime));
+        assert_eq!(index.refresh().unwrap(), 1);
+        assert!(index.symbols_matching("bravo").is_empty());
+        assert_eq!(index.symbols_matching("delta").len(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

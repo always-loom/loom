@@ -336,6 +336,7 @@ pub struct App {
     worktree_modal: Option<WorktreeModalState>,
     board_view: Option<BoardView>,
     code_review: Option<ui_diff_view::CodeReviewState>,
+    code_review_comment: Option<String>,
     session_modal: Option<SessionModalState>,
     onboarding: Option<OnboardingState>,
     diagnostics: Option<diagnostics::DiagnosticsCardState>,
@@ -408,6 +409,7 @@ impl App {
             worktree_modal: None,
             board_view: None,
             code_review: None,
+            code_review_comment: None,
             session_modal: None,
             onboarding: None,
             diagnostics: None,
@@ -539,10 +541,35 @@ impl App {
             };
         }
         if let Some(review) = self.code_review.as_mut() {
+            if let Some(draft) = self.code_review_comment.as_mut() {
+                match key.code {
+                    KeyCode::Esc => self.code_review_comment = None,
+                    KeyCode::Backspace => {
+                        draft.pop();
+                    }
+                    KeyCode::Enter => {
+                        let text = self.code_review_comment.take().unwrap_or_default();
+                        let hunk = review
+                            .files
+                            .get(review.active_file)
+                            .map_or(0, |(_, d)| d.selected);
+                        if !review.add_comment(hunk, None, text) {
+                            self.push_notice("Comment ignored (empty or invalid hunk).".into());
+                        }
+                    }
+                    KeyCode::Char(c) => draft.push(c),
+                    _ => {}
+                }
+                return AppAction::None;
+            }
             match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => self.code_review = None,
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    self.code_review = None;
+                    self.code_review_comment = None;
+                }
                 KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => review.next_file(),
                 KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => review.prev_file(),
+                KeyCode::Char('c') => self.code_review_comment = Some(String::new()),
                 KeyCode::Char(' ')
                 | KeyCode::Down
                 | KeyCode::Char('j')
@@ -557,6 +584,7 @@ impl App {
                 KeyCode::Char('x') => {
                     let prompt = review.build_fix_request();
                     self.code_review = None;
+                    self.code_review_comment = None;
                     if let Some(prompt) = prompt {
                         return AppAction::Submit(prompt);
                     }
@@ -2700,22 +2728,41 @@ impl App {
         if let Some(review) = &self.code_review {
             let area = frame.area();
             frame.render_widget(ratatui::widgets::Clear, area);
-            let title = format!(
-                " Code Review (/diff) [{}/{}] {} — Tab file, j/k hunk, Space toggle, a all, d reject, x request fix, Esc close ",
-                review.active_file + 1,
-                review.file_count().max(1),
-                review.active_file_name().unwrap_or("patch")
-            );
+            let title = if let Some(draft) = &self.code_review_comment {
+                format!(" Inline Comment (Enter save, Esc cancel): {draft} ")
+            } else {
+                format!(
+                    " Uncommitted /diff [{}/{}] {} ({} notes) — Tab file, j/k hunk, Space toggle, c comment, a/d all, x fix req, Esc close ",
+                    review.active_file + 1,
+                    review.file_count().max(1),
+                    review.active_file_name().unwrap_or("patch"),
+                    review.comments.len()
+                )
+            };
             let block = ratatui::widgets::Block::default()
                 .borders(ratatui::widgets::Borders::ALL)
                 .title(title)
                 .border_style(theme.border_focused);
-            let lines = review
+            let (lines, scroll_y) = review
                 .files
                 .get(review.active_file)
-                .map(|(_, d)| ui_diff_view::render_inline_diff(d, &theme))
+                .map(|(_, d)| {
+                    let lines = ui_diff_view::render_inline_diff(d, &theme);
+                    let target_row: usize = d.file_headers.len()
+                        + d.hunks
+                            .iter()
+                            .take(d.selected)
+                            .map(|h| h.lines.len() + 1)
+                            .sum::<usize>();
+                    let view_h = area.height.saturating_sub(2) as usize;
+                    let scroll = target_row.saturating_sub(view_h / 3) as u16;
+                    (lines, scroll)
+                })
                 .unwrap_or_default();
-            frame.render_widget(Paragraph::new(lines).block(block), area);
+            frame.render_widget(
+                Paragraph::new(lines).block(block).scroll((scroll_y, 0)),
+                area,
+            );
         }
         if let Some(modal) = &self.session_modal {
             session_modal::render_session_modal(frame, frame.area(), modal, &theme);

@@ -307,12 +307,17 @@ fn trust_project_config() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::*;
+    #[cfg(unix)]
     use std::path::Path;
+    #[cfg(unix)]
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    #[cfg(unix)]
     struct TempDir(PathBuf);
 
+    #[cfg(unix)]
     impl TempDir {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -326,12 +331,14 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(unix)]
     fn write_skill(root: &Path, name: &str, description: &str) {
         let dir = root.join(name);
         fs::create_dir_all(&dir).unwrap();

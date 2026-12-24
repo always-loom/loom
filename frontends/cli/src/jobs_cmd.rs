@@ -144,9 +144,10 @@ pub fn run(command: JobsCommand, cwd: &Path) -> Result<ExitCode> {
             if recovered > 0 {
                 println!("Recovered {recovered} interrupted job(s) to queued.");
             }
+            let worker_id = format!("worker-{}", std::process::id());
             loop {
                 let Some(job) = store
-                    .claim_next_queued_job(None)
+                    .claim_next_queued_job_with_lease(None, &worker_id, 300)
                     .map_err(|e| NoniusError::Internal(e.to_string()))?
                 else {
                     if once {

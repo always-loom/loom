@@ -421,8 +421,17 @@ impl CodeReviewState {
         let Some((file, diff)) = self.files.get(self.active_file) else {
             return false;
         };
-        if hunk_index >= diff.hunks.len() {
+        let Some(hunk) = diff.hunks.get(hunk_index) else {
             return false;
+        };
+        if let Some(target_line) = line {
+            let exists_in_hunk = hunk
+                .lines
+                .iter()
+                .any(|l| l.old_line == Some(target_line) || l.new_line == Some(target_line));
+            if !exists_in_hunk {
+                return false;
+            }
         }
         self.comments.push(InlineComment {
             file: file.clone(),
@@ -731,6 +740,7 @@ diff --git a/docs/my notes.md b/docs/my notes.md
         assert_eq!(review.file_count(), 1);
         assert_eq!(review.active_file_name(), Some("docs/my notes.md"));
         assert!(!review.add_comment(999, Some(1), "invalid hunk"));
+        assert!(!review.add_comment(0, Some(999), "invalid line"));
         assert!(review.comments.is_empty());
         assert!(review.add_comment(0, Some(1), "valid note"));
         assert_eq!(review.comments.len(), 1);

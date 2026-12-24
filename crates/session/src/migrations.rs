@@ -129,6 +129,15 @@ pub const MIGRATIONS: &[Migration] = &[
             ON background_jobs(workspace, status, updated_at DESC);
         ",
     },
+    Migration {
+        version: 8,
+        name: "background_jobs_leases",
+        sql: "
+        ALTER TABLE background_jobs ADD COLUMN lease_owner TEXT;
+        ALTER TABLE background_jobs ADD COLUMN lease_expires_at INTEGER;
+        CREATE INDEX idx_background_jobs_lease ON background_jobs(status, lease_expires_at);
+        ",
+    },
 ];
 
 #[derive(Debug)]

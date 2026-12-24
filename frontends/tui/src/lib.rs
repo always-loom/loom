@@ -758,37 +758,39 @@ async fn dispatch_action(
         },
         AppAction::BoardAction(action) => {
             use crate::ui::board_view::BoardAction;
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT_TASK_SEQ: AtomicU64 = AtomicU64::new(1);
             let result = match action {
                 BoardAction::Create { title, description } => {
-                    let id = format!(
-                        "task-{}",
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_millis())
-                            .unwrap_or(0)
-                    );
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let seq = NEXT_TASK_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let id = format!("task-{nanos}-{seq}");
                     core.create_board_task(&id, &title, &description)
-                        .map(|_| ())
+                        .map(|_| true)
                 }
                 BoardAction::Update {
                     id,
                     title,
                     description,
-                } => core
-                    .update_board_task(&id, &title, &description)
-                    .map(|_| ()),
-                BoardAction::Move { id, status } => {
-                    core.transition_board_task(&id, status).map(|_| ())
+                } => core.update_board_task(&id, &title, &description),
+                BoardAction::Move { id, status } => core.transition_board_task(&id, status),
+                BoardAction::AssignAgent { id, agent } => {
+                    core.assign_board_task_agent(&id, agent.as_deref())
                 }
-                BoardAction::AssignAgent { id, agent } => core
-                    .assign_board_task_agent(&id, agent.as_deref())
-                    .map(|_| ()),
-                BoardAction::Delete { id } => core.delete_board_task(&id).map(|_| ()),
-                BoardAction::Close | BoardAction::None => Ok(()),
+                BoardAction::Delete { id } => core.delete_board_task(&id),
+                BoardAction::Close | BoardAction::None => Ok(true),
             };
-            match result.and_then(|_| core.list_board_tasks()) {
-                Ok(tasks) => app.refresh_board_view(tasks),
+            match result {
+                Ok(false) => app.push_notice("Task no longer exists (refreshing board).".into()),
+                Ok(true) => {}
                 Err(error) => app.input_error(format!("Board action failed: {error}")),
+            }
+            match core.list_board_tasks() {
+                Ok(tasks) => app.refresh_board_view(tasks),
+                Err(error) => app.input_error(format!("Could not refresh task board: {error}")),
             }
         }
         AppAction::ResumeSession(session_id) => match core.resume_session(&session_id).await {
